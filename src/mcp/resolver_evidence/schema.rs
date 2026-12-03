@@ -2,17 +2,17 @@
 use serde_json::{Value, json};
 pub(super) fn request(batch: bool) -> Value {
     serde_json::from_str(if batch {
-        include_str!("schemas/batch-request.json")
+        include_str!("../../../verification/ops-r1/e7-r2/schemas/batch-request.schema.json")
     } else {
-        include_str!("schemas/request.json")
+        include_str!("../../../verification/ops-r1/e7-r2/schemas/request.schema.json")
     })
     .expect("reviewed schema")
 }
 pub(super) fn response(batch: bool) -> Value {
     serde_json::from_str(if batch {
-        include_str!("schemas/batch-response.json")
+        include_str!("../../../verification/ops-r1/e7-r2/schemas/batch-response.schema.json")
     } else {
-        include_str!("schemas/response.json")
+        include_str!("../../../verification/ops-r1/e7-r2/schemas/response.schema.json")
     })
     .expect("reviewed schema")
 }
@@ -30,13 +30,12 @@ pub(crate) fn advertise(tools: &mut [Value], state: &super::State) {
         let mut output = tool["outputSchema"].take();
         output["not"] =
             json!({"properties":{"contract_version":{"const":2}},"required":["contract_version"]});
-        tool["outputSchema"] =
-            json!({"type":"object","oneOf":[output,response(false),response(true)]});
+        tool["outputSchema"] = json!({"type":"object","oneOf":[output,response(false),response(true)],"$defs":response(true)["$defs"].clone()});
         tool["description"] = json!(format!(
             "{} Opt-in resolver_registrations contract_version 2: interactive discovery only, canonical_policy none. Forward route_literal (including empty route_path); reverse written_reference text (resolver_name), not canonical identity. Optional explicit source_files avoids unrelated enumeration. Required finite request-wide budget is capped by operator ceilings. Proven written facts and physical endpoints are distinct from qualified Angular interpretations and canonical registrations. Coverage may be open/unknown; all qualifications appear in both structured and text output. Exhaustive mode/canonical lookup unsupported. Homogeneous v2 batches share one ledger; mixed v1/v2 batches refuse before acquisition.",
             tool["description"].as_str().unwrap_or_default()
         ));
-        tool["resolverEvidenceCapabilities"] = json!({"contract_versions":[1,2],"modes":["interactive"],"canonical_policies":["none"],"default_contract_version":1,"activation":"operator_profile","ceiling":state.ceiling()});
+        tool["resolverEvidenceCapabilities"] = json!({"contract_versions":[1,2],"modes":["interactive"],"canonical_policies":["none"],"default_contract_version":1,"response_representation_versions":[1,2],"default_response_representation_version":1,"semantic_rule_versions":[1],"activation":"operator_profile","ceiling":state.ceiling()});
     }
 }
 /// Closed request-schema interpreter for the exact reviewed JSON Schema vocabulary.

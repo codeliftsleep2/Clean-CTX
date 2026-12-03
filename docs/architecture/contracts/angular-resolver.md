@@ -333,6 +333,117 @@ acquisition or execution, regardless of whether the legacy operation would hydra
 Pure legacy batches remain unchanged. No per-item scope or budget reset is permitted.
 
 
+
+### Opt-in response representation 2 — E7-R2 candidate
+
+This clause becomes controlling only after exact predecessor-bound governed
+admission. It does not claim implementation or field acceptance. Representation
+1 is the existing v2 response format, not a separate semantic interpretation.
+A v2 single request may explicitly set response_representation_version to 1 or 2;
+omission means 1. A homogeneous-v2 batch selects it once at the top level, with
+no item override. Missing/explicit 1 preserves existing request/response behavior.
+Contract_version remains 2. Semantic rule_version remains 1 and continues to
+identify classification/claim interpretation; representation selection never
+changes strength, applicability, identity, currentness or coverage semantics.
+Compact responses additionally carry representation_version:2. Legacy v1 dispatch,
+canonical hydration/admission, mixed-batch refusal and default activation remain
+unchanged. Advertise selection/schema support before accepting representation 2.
+
+Representation 2 adds in-item scope_tables with paths, sources, evidence and
+currentness namespaces. A table is a named array of the exact existing item type.
+Names are ASCII letters followed by letters, digits, underscore or hyphen, at
+most 64 characters. The enumerated/unexamined path arrays, read/admitted source
+arrays, coverage/search predicate source arrays and evidence arrays, and
+currentness component array may remain inline or use {"scope_ref":"kind/name"}.
+Each reference must resolve to a fully included matching-kind table in that same
+answer/item. No external, cross-request/item or implicit-retrieval reference.
+Tables contain ordinary typed entries, never nested scope references, so reference
+cycles are structurally invalid. Exact source identities retain physical path and
+hash; path-only discovery is not admitted source identity. Existing component IDs,
+spans, qualifications, source scope and supporting-reference integrity remain
+mandatory. Share identical lists without changing their order, contents or claims.
+
+Construct compact tables directly from owned producer results where possible;
+do not build a full duplicated DTO solely to compact it. Semantic consumers use
+bounded borrowed table views and one operation-local index/validation result per
+distinct table; they must not materialize expanded trees or rebuild complete
+identity/authority sets for every referring field or record. Reserve table storage,
+lookup/index capacity, scratch and encoded output against the existing ledger
+before allocating where feasible. Transfer reservations with actual owners and
+release scratch/proof owners at their existing boundaries. Representation is no
+new cache, persistent state, canonical projection or scheduling policy.
+
+Compact examined_scope adds required discovery_progress with these exact meanings:
+- directory_entry_events: successful directory entries obtained by discovery;
+  repeats and excluded/non-source entries count as events, not unique identities.
+- eligible_source_paths_discovered: unique normalized physical application source
+  paths selected by discovery and its authorized scope/exclusion policy.
+- source_snapshots_read: unique (physical path, content hash) snapshots whose full
+  source bytes were acquired; validation re-reads/chunks do not increment it and
+  syntax failure does not undo an actual complete read.
+- source_snapshots_admitted: unique (physical path, hash) source snapshots passing
+  independent source admission/currentness at the serving boundary. This does not
+  count semantic identity acquisition or validate source identity from a counter.
+- discovered_source_paths_unexamined: discovered physical source paths for which
+  complete source syntax examination was not established, including stopped or
+  malformed scans; no claim about undiscovered sources follows.
+- discovery_walk_complete: discovery finished the authorized walk without an
+  inventory error or stop. This is historical work progress, not current closure.
+- lists_complete: all established applicable scope lists and their exact contents
+  are communicated inline or through fully included typed tables. It is separate
+  from observation record withholding and from predicate/response completeness.
+All counters are request-item observations with checked unsigned 64-bit arithmetic.
+Read/enumeration/validation invocations and chunks remain separate diagnostic work
+counts. One source path may have distinct observed snapshots after mutation; do
+not conflate physical-path and path/hash cardinalities. Counts/digests never prove
+inventory membership, currentness, exact source scope or predicate closure.
+
+Before optional work, reserve the minimum truthful progress/stop envelope against
+the same request ledger, including owned DTO/table/index scratch, actual structured
+and model-facing channels, worst-case escaping and transport framing. Size it from
+the admitted query/scope strings, bounded stop/qualification forms and maximum
+counter widths, not an arbitrary guessed byte minimum. A batch protects all item
+minimum envelopes and framing in its aggregate allowance, without per-item resets.
+If that minimum cannot fit, return the existing explicit resource failure before
+acquisition. Optional expansion cannot spend the protected capacity.
+
+If full scope/support lists cannot fit, retain a bounded progress/stop envelope
+with lists_complete:false and explicit response omissions. Existing coverage.state
+reports only coverage communicated with its required exact scope/support; keep
+unsupported/uncommunicated domains open, closure_support_communicated:false and
+unknown empty conclusions. If internal validation established more coverage than
+can be communicated, disclose that distinction as response_omitted qualification,
+not a closed domain or a digest/count certificate. A bounded summary may replace
+per-source diagnostic lists only when no retained claim depends on those details;
+identify the withheld classes/counts and do not hide a material qualification.
+Preserve original cancellation/exhaustion and response-capacity stop reasons.
+Retain only positive records whose complete support and material qualifications
+fit; whole-record withholding keeps existing established=returned+withheld counts
+and observed_not_returned semantics when positives are withheld. Withheld scope
+never becomes proved absence. No unsupported positive claim or stronger identity
+may survive. If even the protected truthful envelope cannot fit, fail explicitly.
+
+Structured and model-facing channels derive from the same compact owned DTO,
+without independently strengthening or weakening its qualification. Homogeneous
+batch results use the selected representation, per-item tables and existing shared
+ledger. The batch wrapper also marks representation_version:2. Existing presentation
+and batch authority otherwise remain operative; they need no replacement clause.
+
+Required focused gates cover default representation-1 equivalence, representation
+selection versus unchanged semantic rule 1, inline/table claim equivalence, missing/
+wrong-kind/cross-item/cyclic reference refusal, no repeated expanded materialization,
+source mutation/currentness, preserved qualifications, bounded fallback, long paths,
+1,000-source empty responses, table/lookup ownership, both channels and batch totals.
+JSON Schema validates shape, not reference integrity, source proof or these gates.
+No implementation or execution result follows from admission of this design.
+
+Candidate single/batch schemas (exact review identities; changing any requires
+re-describing the candidate before owner authorization):
+- verification/ops-r1/e7-r2/schemas/batch-request.schema.json: SHA-256 `7c8e1bf4d48d8ff4d72c18e28c335e5f99831863380ff22f8dfde62f1caa3a2f`.
+- verification/ops-r1/e7-r2/schemas/batch-response.schema.json: SHA-256 `78084173e2c75f1f75713a180010356dc8f95e46807007c837d78210ade5aaa5`.
+- verification/ops-r1/e7-r2/schemas/request.schema.json: SHA-256 `e0f20418776399fcac055701c17aad29e3045f617241412be8693fc79de92af8`.
+- verification/ops-r1/e7-r2/schemas/response.schema.json: SHA-256 `a123ab51d34189fb5c528f3479376d70092ea785dfccc626382c7f45998380c6`.
+
 <!-- pcg:RESOLVER-questions:end -->
 Source: [docs/agent/ISSUE_162_ROUTE_RESOLVER_ACCEPTANCE.md](../../agent/ISSUE_162_ROUTE_RESOLVER_ACCEPTANCE.md), baseline `ec7067fd`, original section SHA-256 `40111762876a985c81d9c6da796f992dc6faa6bbee04e2e668ee98e70bf080bf`.
 

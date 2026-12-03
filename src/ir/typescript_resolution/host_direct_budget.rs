@@ -41,6 +41,12 @@ impl Host {
         path: &Path,
         file: std::fs::File,
     ) -> std::io::Result<Vec<u8>> {
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _read_time = super::source_observations::request_budget::telemetry::start(
+            super::source_observations::request_budget::telemetry::Phase::SourceRead,
+        );
+        #[cfg(feature = "resolver_evidence_v2")]
+        super::source_observations::request_budget::telemetry::opened(false);
         self.direct_work(Work::Metadata, path)?;
         let request = self.direct_budget.as_ref().expect("request-bound host");
         let expected = file.metadata()?.len();
@@ -88,6 +94,10 @@ impl Host {
         Ok(bytes)
     }
     pub(super) fn direct_entries(&mut self, path: &Path) -> Result<Vec<PathBuf>, String> {
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _directory_time = super::source_observations::request_budget::telemetry::start(
+            super::source_observations::request_budget::telemetry::Phase::Directory,
+        );
         self.direct_work(Work::Directory, path)
             .map_err(|e| e.to_string())?;
         let request = self.direct_budget.as_ref().expect("request-bound host");
@@ -106,6 +116,9 @@ impl Host {
                 break;
             };
             let path = entry.map_err(|e| e.to_string())?.path();
+            request
+                .directory_entry_obtained()
+                .map_err(|e| format!("{e:?}"))?;
             let bytes = (path.as_os_str().len() as u64)
                 .saturating_mul(4)
                 .saturating_add(128);

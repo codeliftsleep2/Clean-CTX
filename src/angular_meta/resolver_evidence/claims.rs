@@ -37,9 +37,7 @@ fn attempted(value: &mut Value, id: &str, observation: &str, state: Validation, 
         .as_array_mut()
         .expect("array")
         .push(detail);
-    value["currentness"]["components"]
-        .as_array_mut()
-        .expect("array")
+    super::scope_tables::get_mut(value, super::scope_tables::List::Currentness)
         .push(dto::validation(id, state));
 }
 fn evidence(
@@ -110,9 +108,7 @@ pub(super) fn append(
         .as_array_mut()
         .expect("array")
         .push(observation);
-    value["currentness"]["components"]
-        .as_array_mut()
-        .expect("array")
+    super::scope_tables::get_mut(value, super::scope_tables::List::Currentness)
         .push(dto::validation(&id, Validation::Current));
     let mut support = vec![id.clone()];
     let mut value_id = None;
@@ -178,9 +174,7 @@ pub(super) fn append(
             .as_array_mut()
             .expect("array")
             .push(evidence(item, &evidence_id, &id, &scope, current, role));
-        value["currentness"]["components"]
-            .as_array_mut()
-            .expect("array")
+        super::scope_tables::get_mut(value, super::scope_tables::List::Currentness)
             .push(dto::validation(&evidence_id, current));
         support.push(evidence_id.clone());
         if role {

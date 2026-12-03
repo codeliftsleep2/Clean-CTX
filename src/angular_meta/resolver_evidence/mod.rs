@@ -1,8 +1,13 @@
 //! Gated internal E6-B operation. No MCP handler, index or durable owner calls this.
 mod claims;
+pub(crate) mod compact_response;
 mod dto;
 mod inventory;
+mod inventory_retention;
+mod qualification_summary;
 mod response;
+mod response_encoding;
+mod scope_tables;
 use super::{AngularRole, Prepared};
 use crate::ir::source_observations::{
     Admitted, WrittenExpression, bounded,
@@ -127,11 +132,11 @@ impl Session {
         self.request.clone()
     }
     pub fn execute(&self, query: Query) -> Result<Output, Failure> {
-        self.execute_inner(query, || {}, None)
+        self.execute_inner(query, || {}, None, None)
     }
     #[cfg(test)]
     fn before_serving(&self, query: Query, hook: impl FnOnce()) -> Result<Output, Failure> {
-        self.execute_inner(query, hook, None)
+        self.execute_inner(query, hook, None, None)
     }
     /// Borrow the immutable session source-exclusion policy; no new traversal.
     #[cfg(feature = "resolver_evidence_v2")]
@@ -140,13 +145,41 @@ impl Session {
         query: Query,
         policy: &crate::config::CleanCtxConfig,
     ) -> Result<Output, Failure> {
-        self.execute_inner(query, || {}, Some(policy))
+        self.execute_inner(query, || {}, Some(policy), None)
+    }
+    /// Explicit response representation; default execution remains inline.
+    pub fn execute_representation(&self, query: Query, version: u8) -> Result<Output, Failure> {
+        if version == 1 {
+            return self.execute(query);
+        }
+        if version != 2 {
+            return Err(Failure::Invalid(
+                "unsupported response representation".into(),
+            ));
+        }
+        let plan = compact_response::Plan::new(&self.request, &query, &self.roots)?;
+        self.execute_inner(query, || {}, None, Some(plan))
+    }
+    #[cfg(feature = "resolver_evidence_v2")]
+    pub(crate) fn plan_compact(&self, query: &Query) -> Result<compact_response::Plan, Failure> {
+        query.validate(&self.roots)?;
+        compact_response::Plan::new(&self.request, query, &self.roots)
+    }
+    #[cfg(feature = "resolver_evidence_v2")]
+    pub(crate) fn execute_compact_with_policy(
+        &self,
+        query: Query,
+        policy: &crate::config::CleanCtxConfig,
+        plan: compact_response::Plan,
+    ) -> Result<Output, Failure> {
+        self.execute_inner(query, || {}, Some(policy), Some(plan))
     }
     fn execute_inner(
         &self,
         query: Query,
         before_serving: impl FnOnce(),
         policy: Option<&crate::config::CleanCtxConfig>,
+        compact: Option<compact_response::Plan>,
     ) -> Result<Output, Failure> {
         query.validate(&self.roots)?;
         let started = Instant::now();
@@ -157,7 +190,9 @@ impl Session {
             },
             true,
         )?;
-        response::preflight(&self.request, &query, &self.roots)?;
+        if compact.is_none() {
+            response::preflight(&self.request, &query, &self.roots)?;
+        }
         let inventory_started = Instant::now();
         let mut timings = serde_json::Map::new();
         timings.insert(
@@ -167,7 +202,14 @@ impl Session {
         let inventory = match inventory::collect(&self.request, &self.roots, &query, policy) {
             Ok(inventory) => inventory,
             Err(Failure::Budget(stop)) => {
-                return response::empty(&self.request, &query, &self.roots, stop, base_reservation);
+                return response::empty(
+                    &self.request,
+                    &query,
+                    &self.roots,
+                    stop,
+                    base_reservation,
+                    compact,
+                );
             }
             Err(e) => return Err(e),
         };
@@ -175,6 +217,15 @@ impl Session {
             "inventory_us".into(),
             serde_json::json!(inventory_started.elapsed().as_micros()),
         );
+        let mut progress = compact_response::Progress {
+            directory_entry_events: inventory.accounting.directory_entries_enumerated as u64,
+            eligible_source_paths_discovered: inventory.accounting.eligible_sources_discovered,
+            discovery_walk_complete: inventory.complete,
+            lists_complete: inventory.accounting.eligible_sources_discovered
+                == inventory.files.len() as u64,
+            ..Default::default()
+        };
+        let mut examined = 0u64;
         let mut sources = Vec::new();
         let mut failures = inventory.omissions.clone();
         let mut stopped = self.request.snapshot().last_stop;
@@ -182,13 +233,19 @@ impl Session {
         let mut source_late = 0u64;
         if stopped.is_none() {
             for file in &inventory.files {
-                match bounded::capture(&self.request, &self.roots, file) {
+                match bounded::capture_progress(
+                    &self.request,
+                    &self.roots,
+                    file,
+                    &mut progress.source_snapshots_read,
+                ) {
                     Ok(capture) => {
                         stopped = capture.completed_after_stop;
                         source_late += u64::from(stopped.is_some());
                         let (candidate, retained) = capture.into_parts();
                         match candidate {
                             Ok(candidate) => {
+                                examined += u64::from(bounded::candidate_scan_complete(&candidate));
                                 let admitted = match self.request.admit(candidate) {
                                     Ok(admitted) => admitted,
                                     Err(stop) => {
@@ -257,6 +314,9 @@ impl Session {
             "source_completed_after_stop".into(),
             serde_json::json!(source_late),
         );
+        progress.discovered_source_paths_unexamined = progress
+            .eligible_source_paths_discovered
+            .saturating_sub(examined);
         let optional_time = Instant::now();
         let (mut direct_us, mut role_us, mut direct_attempts, mut role_attempts) =
             (0u128, 0u128, 0u64, 0u64);
@@ -330,6 +390,8 @@ impl Session {
                 stopped,
                 timings,
                 base_reservation,
+                compact,
+                progress,
             },
         )
     }
@@ -352,6 +414,8 @@ struct WorkResult {
     stopped: Option<Stop>,
     timings: serde_json::Map<String, serde_json::Value>,
     base_reservation: Permit,
+    compact: Option<compact_response::Plan>,
+    progress: compact_response::Progress,
 }
 
 #[cfg(test)]
@@ -362,3 +426,11 @@ mod tests;
 pub(crate) fn execution_snapshot(request: &Request) -> serde_json::Value {
     dto::execution(request, request.snapshot().last_stop)
 }
+
+#[cfg(all(test, feature = "resolver_evidence_v2"))]
+#[path = "../../tests/ir/resolver_evidence_e7_r1.rs"]
+mod e7_r1_tests;
+
+#[cfg(all(test, feature = "resolver_evidence_v2"))]
+#[path = "../../tests/ir/resolver_evidence_e7_r2.rs"]
+mod e7_r2_tests;

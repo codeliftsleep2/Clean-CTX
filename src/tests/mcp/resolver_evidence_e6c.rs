@@ -583,3 +583,6 @@ fn e6c_public_finalization_memory_is_reserved_before_optional_expansion() {
     assert_eq!(value["execution"]["state"], "exhausted");
     drop(competing);
 }
+
+#[path = "resolver_evidence_e7_r2.rs"]
+mod compact_tests;

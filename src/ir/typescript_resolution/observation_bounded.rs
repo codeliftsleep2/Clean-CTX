@@ -90,15 +90,36 @@ fn candidate_cost(candidate: &Candidate) -> Result<u64, Stop> {
     Ok(bytes)
 }
 pub(crate) fn dto_cost(source: &Admitted) -> Result<u64, Stop> {
-    candidate_cost(&source.candidate)?
+    let candidate = candidate_cost(&source.candidate)?;
+    let proof = proof_cost(&source.candidate.witnesses)?;
+    // The serving Boundary clones this proof once; witnesses are never rendered.
+    // Only observation/omission/source data needs the existing JSON-copy envelope.
+    let rendered = candidate
+        .checked_sub(proof)
+        .ok_or(Stop::RetainedBytes)?
         .checked_mul(16)
-        .and_then(|v| v.checked_add(16384))
-        .ok_or(Stop::RetainedBytes)
+        .and_then(|n| n.checked_add(16384))
+        .ok_or(Stop::RetainedBytes)?;
+    let total = proof.checked_add(rendered).ok_or(Stop::RetainedBytes)?;
+    #[cfg(feature = "resolver_evidence_v2")]
+    super::request_budget::telemetry::source_retention(
+        proof,
+        rendered,
+        candidate
+            .checked_mul(16)
+            .and_then(|n| n.checked_add(16384))
+            .ok_or(Stop::RetainedBytes)?,
+    );
+    Ok(total)
 }
-pub(crate) fn capture(
+pub(crate) fn candidate_scan_complete(candidate: &Candidate) -> bool {
+    candidate.scan_stop.is_none()
+}
+pub(crate) fn capture_progress(
     request: &Request,
     roots: &[PathBuf],
     file: &Path,
+    reads: &mut u64,
 ) -> Result<Reserved<Result<Candidate, Refusal>>, Stop> {
     assert!(request.is_integrated());
     let active = request.reserve_optional(Cost::default())?;
@@ -122,6 +143,13 @@ pub(crate) fn capture(
         .as_ref()
         .filter(|p| application_path(&host.roots, p))
         .and_then(|p| if host.file(p) { host.read(p) } else { None });
+    if host
+        .witnesses
+        .iter()
+        .any(|w| matches!(w, Witness::Content { .. }))
+    {
+        *reads = reads.checked_add(1).ok_or(Stop::Units)?;
+    }
     if let Some(stop) = host.direct_failure {
         return Err(stop);
     }
@@ -151,8 +179,18 @@ pub(crate) fn capture(
     crate::ir::typescript_resolution::e1_metrics::parse(&source, bytes.len());
     #[cfg(feature = "resolver_evidence_v2")]
     super::request_budget::telemetry::parse(&source);
-    let result = super::super::syntax_frontend::parse(&mut parser, &bytes)
+    let tree = {
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _parse_time =
+            super::request_budget::telemetry::start(super::request_budget::telemetry::Phase::Parse);
+        super::super::syntax_frontend::parse(&mut parser, &bytes)
+    };
+    let result = tree
         .map(|(tree, _)| {
+            #[cfg(feature = "resolver_evidence_v2")]
+            let _extraction_time = super::request_budget::telemetry::start(
+                super::request_budget::telemetry::Phase::Extraction,
+            );
             let mut scan_stop = None;
             let (observations, omissions) = super::extract_with(tree.root_node(), &bytes, || {
                 match request.reserve_input(Cost {
@@ -198,6 +236,8 @@ fn content(request: &Request, path: &Path, expected_hash: &str) -> Result<bool, 
     let Ok(mut file) = std::fs::File::open(path) else {
         return Ok(false);
     };
+    #[cfg(feature = "resolver_evidence_v2")]
+    super::request_budget::telemetry::opened(true);
     #[cfg(windows)]
     {
         request.work(Work::Physical, true)?;
@@ -267,6 +307,10 @@ impl<'a> Boundary<'a> {
     }
     pub(crate) fn validate(&mut self, witnesses: &[Witness]) -> Result<Reserved<bool>, Stop> {
         let start = std::time::Instant::now();
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _timer = super::request_budget::telemetry::start(
+            super::request_budget::telemetry::Phase::Admission,
+        );
         let result = self.validate_inner(witnesses, false);
         self.elapsed += start.elapsed();
         result
@@ -275,6 +319,10 @@ impl<'a> Boundary<'a> {
     /// envelope through this boundary and response lifetime, including cache clones.
     pub(crate) fn pre_reserved(&mut self, witnesses: &[Witness]) -> Result<Reserved<bool>, Stop> {
         let start = std::time::Instant::now();
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _timer = super::request_budget::telemetry::start(
+            super::request_budget::telemetry::Phase::Serving,
+        );
         let result = self.validate_inner(witnesses, true);
         self.elapsed += start.elapsed();
         result

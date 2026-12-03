@@ -187,23 +187,50 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
         true,
     )?;
     let retained = vec![ingress_credit, public_credit];
+    let representation = args["response_representation_version"]
+        .as_u64()
+        .unwrap_or(1);
+    // Protect every item minimum in the same ledger before the first inventory.
+    let mut plans = Vec::new();
+    if representation == 2 {
+        for item in &items {
+            plans.push(session.plan_compact(&query(item, args))?);
+        }
+    }
+    let mut plans = plans.into_iter();
+    let mut retained = retained;
     let mut values = Vec::new();
     let mut outputs: Vec<Output> = Vec::new();
     for item in items {
         let q = query(item, args);
-        let result = session.execute_with_policy(q, &state.config);
+        let result = if representation == 2 {
+            session.execute_compact_with_policy(
+                q,
+                &state.config,
+                plans.next().expect("prepaid item"),
+            )
+        } else {
+            session.execute_with_policy(q, &state.config)
+        };
         let outcome = match result {
             Ok(output) => {
                 eprintln!(
                     "[resolver-evidence-v2] stages={}",
                     serde_json::json!({"id":id,"item":item.get("id"),"costs":output.measurements()})
                 );
-                let mut value = output.dto().value().clone();
+                let mut value = if representation == 2 {
+                    let (value, permits) = output.into_public();
+                    retained.extend(permits);
+                    value
+                } else {
+                    let value = output.dto().value().clone();
+                    outputs.push(output);
+                    value
+                };
                 value["execution"]["requested_limits"] =
                     serde_json::to_value(&requested).expect("budget");
                 value["execution"]["effective_limits"] =
                     serde_json::to_value(&effective).expect("budget");
-                outputs.push(output);
                 Ok(value)
             }
             Err(e) => Err(Error::from(e)),
@@ -220,7 +247,10 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
     let mut execution = execution::execution_snapshot(&request);
     execution["requested_limits"] = serde_json::to_value(requested).expect("budget");
     execution["effective_limits"] = serde_json::to_value(effective).expect("budget");
-    let dto = json!({"schema":"clean-ctx/workspace-query-batch-answer","contract_version":2,"request_id":id.to_string(),"scope":{"workspace_root":args["workspaceRoot"],"additional_roots":state.config.additional_roots,"within_path":args.get("withinPath").cloned().unwrap_or(Value::Null)},"execution":execution,"results":values});
+    let mut dto = json!({"schema":"clean-ctx/workspace-query-batch-answer","contract_version":2,"request_id":id.to_string(),"scope":{"workspace_root":args["workspaceRoot"],"additional_roots":state.config.additional_roots,"within_path":args.get("withinPath").cloned().unwrap_or(Value::Null)},"execution":execution,"results":values});
+    if representation == 2 {
+        dto["representation_version"] = json!(2);
+    }
     transport::prepare(id, dto, &request, credit, wire_capacity, retained, outputs)
 }
 

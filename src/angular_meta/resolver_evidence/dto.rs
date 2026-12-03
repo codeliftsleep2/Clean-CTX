@@ -12,14 +12,25 @@ use std::{
 
 pub struct OwnedDto {
     value: Value,
+    scope_validation_work: (u64, u64),
 }
 impl OwnedDto {
     pub fn value(&self) -> &Value {
         &self.value
     }
+    #[cfg(feature = "resolver_evidence_v2")]
+    pub(crate) fn into_value(self) -> Value {
+        self.value
+    }
+    pub(super) fn scope_validation_work(&self) -> (u64, u64) {
+        self.scope_validation_work
+    }
     pub(crate) fn checked(value: Value) -> Result<Self, Failure> {
-        validate(&value)?;
-        Ok(Self { value })
+        let scope_validation_work = validate(&value)?;
+        Ok(Self {
+            value,
+            scope_validation_work,
+        })
     }
 }
 pub(super) fn source(path: &Path, hash: &str) -> Value {
@@ -138,7 +149,14 @@ pub(super) fn validation(id: &str, state: super::super::Validation) -> Value {
 fn invalid(message: &str) -> Failure {
     Failure::Integrity(message.into())
 }
-pub(super) fn validate(value: &Value) -> Result<(), Failure> {
+pub(super) fn validate(value: &Value) -> Result<(u64, u64), Failure> {
+    if value.get("representation_version").is_some_and(|v| v != 2) {
+        return Err(invalid("unsupported representation"));
+    }
+    let scope_validation_work = super::scope_tables::validate(value)?;
+    if value["rule_version"] != 1 {
+        return Err(invalid("unsupported semantic rule"));
+    }
     if value["contract_version"] != 2
         || value["query"]["mode"] != "interactive"
         || value["query"]["canonical_policy"] != "none"
@@ -157,22 +175,14 @@ pub(super) fn validate(value: &Value) -> Result<(), Failure> {
         .ok_or_else(|| invalid("missing interpretations"))?;
     let mut ids = BTreeSet::new();
     let mut mapping = BTreeMap::new();
-    for s in value["examined_scope"]["read"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    for s in super::scope_tables::get(value, super::scope_tables::List::Read)?.iter() {
         ids.insert(format!(
             "source:{}@{}",
             s["path"].as_str().unwrap_or_default(),
             s["sha256"].as_str().unwrap_or_default()
         ));
     }
-    for s in value["examined_scope"]["admitted"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    for s in super::scope_tables::get(value, super::scope_tables::List::Admitted)?.iter() {
         ids.insert(format!(
             "source:{}@{}",
             s["path"].as_str().unwrap_or_default(),
@@ -194,6 +204,13 @@ pub(super) fn validate(value: &Value) -> Result<(), Failure> {
             .ok_or_else(|| invalid("missing component ID"))?;
         if !ids.insert(id.to_owned()) {
             return Err(invalid("duplicate component ID"));
+        }
+    }
+    let mut current_states = BTreeMap::<&str, bool>::new();
+    for status in super::scope_tables::get(value, super::scope_tables::List::Currentness)? {
+        if let Some(id) = status["component"].as_str() {
+            let entry = current_states.entry(id).or_default();
+            *entry |= status["state"] == "current";
         }
     }
     for o in observations {
@@ -224,11 +241,10 @@ pub(super) fn validate(value: &Value) -> Result<(), Failure> {
             o["source"]["path"].as_str().unwrap_or_default(),
             o["source"]["sha256"].as_str().unwrap_or_default()
         );
-        if !value["currentness"]["components"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|s| s["component"] == source_id && s["state"] == "current")
+        if !current_states
+            .get(source_id.as_str())
+            .copied()
+            .unwrap_or(false)
         {
             return Err(invalid("written claim lacks current source admission"));
         }
@@ -306,11 +322,7 @@ pub(super) fn validate(value: &Value) -> Result<(), Failure> {
             return Err(invalid("dangling supporting evidence"));
         }
     }
-    for status in value["currentness"]["components"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    for status in super::scope_tables::get(value, super::scope_tables::List::Currentness)?.iter() {
         let id = status["component"]
             .as_str()
             .ok_or_else(|| invalid("missing currentness component"))?;
@@ -327,6 +339,57 @@ pub(super) fn validate(value: &Value) -> Result<(), Failure> {
         {
             return Err(invalid("dangling currentness component"));
         }
+    }
+    if super::scope_tables::compact(value) {
+        let mut seen = std::collections::BTreeSet::new();
+        for domain in [
+            "inventory",
+            "supported_written_source",
+            "angular",
+            "workspace",
+            "search_conclusion",
+        ] {
+            let section = if domain == "search_conclusion" {
+                &value[domain]
+            } else {
+                &value["coverage"][domain]
+            };
+            for (list, kind) in [
+                (&section["predicate"]["sources"], "sources"),
+                (&section["evidence"], "evidence"),
+            ] {
+                let items = super::scope_tables::resolve(value, list, kind)?;
+                if !seen.insert(items.as_ptr() as usize) {
+                    continue;
+                }
+                for item in items {
+                    let key = if kind == "sources" {
+                        source_id(
+                            std::path::Path::new(
+                                item["path"]
+                                    .as_str()
+                                    .ok_or_else(|| invalid("source path"))?,
+                            ),
+                            item["sha256"]
+                                .as_str()
+                                .ok_or_else(|| invalid("source hash"))?,
+                        )
+                    } else {
+                        item.as_str()
+                            .ok_or_else(|| invalid("evidence ID"))?
+                            .to_string()
+                    };
+                    if !ids.contains(&key) {
+                        return Err(invalid("cross-item scope evidence"));
+                    }
+                }
+            }
+        }
+        let _ = super::scope_tables::resolve(
+            value,
+            &value["search_conclusion"]["predicate"]["sources"],
+            "sources",
+        )?;
     }
     let counts = &value["matching_records"];
     let n = counts["established"]
@@ -356,5 +419,5 @@ pub(super) fn validate(value: &Value) -> Result<(), Failure> {
     {
         return Err(invalid("withheld positives presented as empty"));
     }
-    Ok(())
+    Ok(scope_validation_work)
 }

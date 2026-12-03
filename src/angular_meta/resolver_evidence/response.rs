@@ -1,21 +1,21 @@
 //! Serving-boundary validation, predicate reconciliation and bounded owned serialization.
-use super::{Failure, Prepared, Query, WorkResult, claims, dto};
+use super::{
+    Failure, Prepared, Query, WorkResult, claims, dto,
+    scope_tables::{self, List},
+};
 use crate::ir::source_observations::{
     bounded,
     request_budget::{Cost, Permit, Request, Stop},
 };
 use serde_json::{Value, json};
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
+pub(super) use super::response_encoding::{count, preflight, serialize};
 pub struct Output {
-    dto: dto::OwnedDto,
-    bytes: Vec<u8>,
-    measurements: Value,
-    _reservations: Vec<Permit>,
+    pub(super) dto: dto::OwnedDto,
+    pub(super) bytes: Vec<u8>,
+    pub(super) measurements: Value,
+    pub(super) _reservations: Vec<Permit>,
 }
 impl Output {
     pub fn dto(&self) -> &dto::OwnedDto {
@@ -23,6 +23,10 @@ impl Output {
     }
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+    #[cfg(feature = "resolver_evidence_v2")]
+    pub(crate) fn into_public(self) -> (Value, Vec<Permit>) {
+        (self.dto.into_value(), self._reservations)
     }
     pub fn measurements(&self) -> &Value {
         &self.measurements
@@ -42,7 +46,11 @@ pub(super) fn empty(
     roots: &[PathBuf],
     stop: Stop,
     reservation: Permit,
+    compact: Option<super::compact_response::Plan>,
 ) -> Result<Output, Failure> {
+    if let Some(plan) = compact {
+        return plan.empty(request, stop, reservation);
+    }
     serialize(
         request,
         dto::base(request, query, roots, Some(stop)),
@@ -62,28 +70,39 @@ pub(super) fn finish(
         stopped,
         mut timings,
         base_reservation,
+        compact,
+        mut progress,
     } = work;
     let validation_time = Instant::now();
     let mut boundary = bounded::Boundary::new(request);
     let mut reservations = vec![base_reservation];
-    reservations.push(
-        inventory
-            .dto_reservation
-            .take()
-            .expect("reserved inventory DTO"),
-    );
+    reservations.append(&mut inventory.dto_reservations);
+    timings.insert("inventory_retention".into(), json!(inventory.accounting));
     let mut source_current = Vec::with_capacity(sources.len());
     for source in &sources {
         source_current.push(super::super::validated(
             boundary.pre_reserved(bounded::witnesses(&source.source)),
         ));
     }
-    let inventory_current = match boundary.pre_reserved(&inventory.witnesses) {
-        Ok(result) => current(result)?,
-        Err(_) => false,
-    };
+    let inventory_current = inventory.proof_ready
+        && match boundary.pre_reserved(&inventory.witnesses) {
+            Ok(result) => current(result)?,
+            Err(_) => false,
+        };
     request.checkpoint_final()?;
     let mut value = dto::base(request, query, &inventory.roots, stopped);
+    if compact.is_some() {
+        scope_tables::initialize(
+            &mut value,
+            source_current
+                .iter()
+                .all(|s| *s == super::super::Validation::Current),
+        );
+    }
+    progress.source_snapshots_admitted = source_current
+        .iter()
+        .filter(|s| **s == super::super::Validation::Current)
+        .count() as u64;
     if !inventory_current {
         value["failures"]
             .as_array_mut()
@@ -95,7 +114,15 @@ pub(super) fn finish(
             "inventory currentness could not be established; source claims validate independently",
         ));
     }
-    value["examined_scope"]["enumerated"] = json!(inventory.files);
+    value["examined_scope"]["inventory_omissions"] = json!(
+        inventory
+            .omissions
+            .iter()
+            .map(|detail| dto::issue("inventory_incomplete", "inventory", "request", detail))
+            .collect::<Vec<_>>()
+    );
+    *scope_tables::get_mut(&mut value, List::Enumerated) =
+        inventory.files.iter().map(|p| json!(p)).collect();
     value["examined_scope"]["excluded"] = json!(
         inventory
             .excluded
@@ -125,15 +152,10 @@ pub(super) fn finish(
         reservations.push(source.dto_reservation);
         let source_id = dto::source_id(source.source.source(), source.source.source_hash());
         let identity = dto::source(source.source.source(), source.source.source_hash());
-        value["examined_scope"]["read"]
-            .as_array_mut()
-            .expect("array")
-            .push(identity.clone());
+        scope_tables::get_mut(&mut value, List::Read).push(identity.clone());
         let state = source_current[source_index];
         let valid = state == super::super::Validation::Current;
-        value["currentness"]["components"]
-            .as_array_mut()
-            .expect("array")
+        scope_tables::get_mut(&mut value, List::Currentness)
             .push(dto::validation(&source_id, state));
         if !valid {
             complete = false;
@@ -152,10 +174,9 @@ pub(super) fn finish(
                 ));
             continue;
         }
-        value["examined_scope"]["admitted"]
-            .as_array_mut()
-            .expect("array")
-            .push(identity);
+        if !scope_tables::shared_admission(&value) {
+            scope_tables::get_mut(&mut value, List::Admitted).push(identity);
+        }
         if !bounded::scan_complete(&source.source) {
             complete = false;
             if let Some(stop) = bounded::scan_stop(&source.source) {
@@ -259,39 +280,60 @@ pub(super) fn finish(
             )?;
         }
     }
-    for file in &inventory.files {
-        if !value["examined_scope"]["read"]
+    if scope_tables::compact(&value) {
+        let mut unexamined = Vec::new();
+        let read = scope_tables::get(&value, List::Read)?;
+        let mut next = 0;
+        for file in &inventory.files {
+            if read
+                .get(next)
+                .is_some_and(|s| s["path"].as_str() == file.to_str())
+            {
+                next += 1;
+            } else {
+                unexamined.push(json!(file));
+            }
+        }
+        *scope_tables::get_mut(&mut value, List::Unexamined) = unexamined;
+    } else {
+        for file in &inventory.files {
+            if !scope_tables::get(&value, List::Read)?
+                .iter()
+                .any(|s| s["path"].as_str() == file.to_str())
+            {
+                scope_tables::get_mut(&mut value, List::Unexamined).push(json!(file));
+            }
+        }
+    }
+    let (identities, refs) = if scope_tables::compact(&value) {
+        scope_tables::closure(&mut value)?;
+        (
+            value["examined_scope"]["admitted"].clone(),
+            scope_tables::reference("evidence", "admitted"),
+        )
+    } else {
+        let identities = value["examined_scope"]["admitted"].clone();
+        let refs = identities
             .as_array()
             .expect("array")
             .iter()
-            .any(|s| s["path"].as_str() == file.to_str())
-        {
-            value["examined_scope"]["unexamined"]
-                .as_array_mut()
-                .expect("array")
-                .push(json!(file));
-        }
-    }
-    let identities = value["examined_scope"]["admitted"].clone();
-    let refs = identities
-        .as_array()
-        .expect("array")
-        .iter()
-        .map(|s| {
-            json!(format!(
-                "source:{}@{}",
-                s["path"].as_str().expect("path"),
-                s["sha256"].as_str().expect("hash")
-            ))
-        })
-        .collect::<Vec<_>>();
+            .map(|s| {
+                json!(format!(
+                    "source:{}@{}",
+                    s["path"].as_str().expect("path"),
+                    s["sha256"].as_str().expect("hash")
+                ))
+            })
+            .collect::<Vec<_>>();
+        (identities, json!(refs))
+    };
     for (domain, closed) in [
         ("inventory", inventory.complete && inventory_current),
         ("supported_written_source", complete),
     ] {
         value["coverage"][domain]["state"] = json!(if closed { "closed" } else { "open" });
         value["coverage"][domain]["predicate"]["sources"] = identities.clone();
-        value["coverage"][domain]["evidence"] = json!(refs);
+        value["coverage"][domain]["evidence"] = refs.clone();
     }
     value["response_completeness"]["closure_support_communicated"] = json!(complete);
     let count = value["observations"].as_array().expect("array").len() as u64;
@@ -306,7 +348,14 @@ pub(super) fn finish(
     });
     value["search_conclusion"]["predicate"] =
         dto::predicate(query, identities, "supported_written_mapping");
-    value["search_conclusion"]["evidence"] = json!(refs);
+    value["search_conclusion"]["evidence"] = refs;
+    if compact.is_some() {
+        value["examined_scope"]["discovery_progress"] =
+            serde_json::to_value(progress).expect("fixed counters");
+        let (tables, entries) = scope_tables::work(&value);
+        timings.insert("scope_tables".into(), json!(tables));
+        timings.insert("scope_table_entries".into(), json!(entries));
+    }
     timings.insert(
         "serving_validation_and_dto_us".into(),
         json!(validation_time.elapsed().as_micros()),
@@ -326,187 +375,9 @@ pub(super) fn finish(
     );
     drop(boundary);
     drop(inventory);
-    serialize(request, value, reservations, Value::Object(timings))
-}
-
-struct Counter<'a> {
-    request: &'a Request,
-    bytes: u64,
-}
-impl Write for Counter<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.request
-            .checkpoint_final()
-            .map_err(|e| io::Error::other(format!("serialization: {e:?}")))?;
-        self.bytes = self
-            .bytes
-            .checked_add(bytes.len() as u64)
-            .ok_or_else(|| io::Error::other("response overflow"))?;
-        Ok(bytes.len())
+    if let Some(plan) = compact {
+        plan.finish(request, value, reservations, Value::Object(timings))
+    } else {
+        serialize(request, value, reservations, Value::Object(timings))
     }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-fn count(request: &Request, value: &Value) -> Result<u64, Failure> {
-    let mut writer = Counter { request, bytes: 0 };
-    serde_json::to_writer(&mut writer, value).map_err(|_| {
-        Failure::Budget(request.snapshot().last_stop.unwrap_or(Stop::ResponseBytes))
-    })?;
-    Ok(writer.bytes)
-}
-pub(super) fn preflight(
-    request: &Request,
-    query: &Query,
-    roots: &[PathBuf],
-) -> Result<(), Failure> {
-    let base = dto::base(request, query, roots, None);
-    if count(request, &base)?
-        .checked_add(512)
-        .ok_or(Stop::ResponseBytes)?
-        > request.response_available()
-    {
-        return Err(Failure::Budget(request.stop(Stop::ResponseBytes)));
-    }
-    Ok(())
-}
-fn serialize(
-    request: &Request,
-    mut value: Value,
-    mut reservations: Vec<Permit>,
-    mut measurements: Value,
-) -> Result<Output, Failure> {
-    let started = Instant::now();
-    request.checkpoint_final()?;
-    let _quantum = request.reserve_finalization(Cost::default())?;
-    value["execution"] = dto::execution(request, request.snapshot().last_stop);
-    if measurements["source_completed_after_stop"]
-        .as_u64()
-        .unwrap_or(0)
-        > 0
-    {
-        value["execution"]["completed_after_stop"].as_array_mut().expect("array").push(json!({"stage":"source_capture","elapsed_ms":request.snapshot().elapsed.as_millis(),"charged_bytes":request.snapshot().used.source_bytes}));
-    }
-    let available = request.response_available();
-    let required = count(request, &value)?
-        .checked_add(512)
-        .ok_or(Stop::ResponseBytes)?;
-    if required > available {
-        let mut removed = 0u64;
-        let mut saved = 0u64;
-        while saved < required.saturating_sub(available).saturating_add(2048) {
-            let Some(record) = value["observations"].as_array_mut().expect("array").pop() else {
-                break;
-            };
-            saved = saved
-                .checked_add(count(request, &record)?)
-                .ok_or(Stop::ResponseBytes)?;
-            let id = record["id"].as_str().expect("id");
-            let mut removed_ids = vec![id.to_string()];
-            for f in value["failures"].as_array().expect("array") {
-                if f["affected"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().any(|x| x == id))
-                {
-                    removed_ids.extend(
-                        f["affected"]
-                            .as_array()
-                            .expect("array")
-                            .iter()
-                            .filter_map(|x| x.as_str())
-                            .filter(|s| s.starts_with("attempt:"))
-                            .map(str::to_owned),
-                    );
-                }
-            }
-            for field in ["direct_evidence", "interpretations"] {
-                let mut keep = Vec::new();
-                for child in value[field].as_array_mut().expect("array").drain(..) {
-                    if child["source_claim"] == id {
-                        removed_ids.push(child["id"].as_str().expect("id").to_string());
-                        saved = saved
-                            .checked_add(count(request, &child)?)
-                            .ok_or(Stop::ResponseBytes)?;
-                    } else {
-                        keep.push(child);
-                    }
-                }
-                value[field] = Value::Array(keep);
-            }
-            value["currentness"]["components"]
-                .as_array_mut()
-                .expect("array")
-                .retain(|c| !removed_ids.iter().any(|id| c["component"] == id.as_str()));
-            value["failures"]
-                .as_array_mut()
-                .expect("array")
-                .retain(|f| {
-                    !f["affected"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|item| item.as_str() == Some(id)))
-                });
-            removed += 1;
-        }
-        if removed > 0 {
-            let returned = value["observations"].as_array().expect("array").len();
-            value["matching_records"]["returned"] = json!(returned);
-            value["matching_records"]["withheld"] = json!(removed);
-            value["response_completeness"]["state"] = json!("partial");
-            value["response_omissions"] = json!([{"reason":"response capacity; complete matching records withheld","count":removed,"affected":["request"]}]);
-            if returned == 0 {
-                value["search_conclusion"]["state"] = json!("observed_not_returned");
-            }
-        }
-    }
-    let size = count(request, &value)?
-        .checked_add(512)
-        .ok_or(Stop::ResponseBytes)?;
-    if size > available {
-        return Err(Failure::Budget(request.stop(Stop::ResponseBytes)));
-    }
-    // Base/source/support DTO envelopes already own tree, lookup and encoded
-    // buffer capacity. Keep those permits through Output; do not double charge.
-    let permit = request.reserve_nested(
-        Cost {
-            response_bytes: size,
-            ..Cost::default()
-        },
-        true,
-    )?;
-    let completed = value["execution"]["completed_after_stop"].clone();
-    value["execution"] = dto::execution(request, request.snapshot().last_stop);
-    value["execution"]["completed_after_stop"] = completed;
-    if value["matching_records"]["withheld"].as_u64().unwrap_or(0) > 0 {
-        value["execution"]["state"] = json!("exhausted");
-        value["execution"]["stops"]
-            .as_array_mut()
-            .expect("array")
-            .push(dto::issue(
-                "response_bytes",
-                "response_preparation",
-                "request",
-                "complete records withheld",
-            ));
-    }
-    let dto = dto::OwnedDto::checked(value)?;
-    let mut bytes = Vec::with_capacity(
-        usize::try_from(size).map_err(|_| Failure::Budget(Stop::ResponseBytes))?,
-    );
-    serde_json::to_writer(&mut bytes, dto.value())
-        .map_err(|e| Failure::Integrity(e.to_string()))?;
-    if bytes.len() as u64 > size {
-        return Err(Failure::Budget(request.stop(Stop::ResponseBytes)));
-    }
-    request.checkpoint_final()?;
-    measurements["serialization_us"] = json!(started.elapsed().as_micros());
-    measurements["response_bytes"] = json!(bytes.len());
-    measurements["deadline_overshoot_us"] =
-        json!(request.snapshot().deadline_overshoot.as_micros());
-    reservations.push(permit);
-    Ok(Output {
-        dto,
-        bytes,
-        measurements,
-        _reservations: reservations,
-    })
 }

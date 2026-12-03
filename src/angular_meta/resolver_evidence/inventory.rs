@@ -16,7 +16,9 @@ pub(super) struct Inventory {
     pub roots: Vec<PathBuf>,
     pub complete: bool,
     pub _reservations: Vec<Permit>,
-    pub dto_reservation: Option<Permit>,
+    pub dto_reservations: Vec<Permit>,
+    pub proof_ready: bool,
+    pub accounting: super::inventory_retention::Accounting,
 }
 fn excluded(roots: &[PathBuf], path: &Path) -> bool {
     !bounded::application_path(roots, path)
@@ -27,6 +29,7 @@ pub(super) fn collect(
     query: &Query,
     policy: Option<&crate::config::CleanCtxConfig>,
 ) -> Result<Inventory, Failure> {
+    let entry_start = request.directory_entry_events();
     let _active = request.reserve_optional(Cost::default())?;
     let mut host = bounded::BoundedHost::new(request, roots).map_err(|e| {
         request
@@ -64,7 +67,9 @@ pub(super) fn collect(
         roots: host.roots().to_vec(),
         complete: true,
         _reservations: Vec::new(),
-        dto_reservation: None,
+        dto_reservations: Vec::new(),
+        proof_ready: false,
+        accounting: Default::default(),
     };
     let mut pending = if let Some(files) = &query.source_files {
         files
@@ -92,6 +97,7 @@ pub(super) fn collect(
                         "dependency/build/cache source refused".into(),
                     ));
                 }
+                result.reserve_dto_path(request, &path)?;
                 result
                     .excluded
                     .push((path.clone(), "dependency/build/cache".into()));
@@ -105,6 +111,7 @@ pub(super) fn collect(
                             "Explicit source excluded by session policy".into(),
                         ));
                     }
+                    result.reserve_dto_path(request, &path)?;
                     result
                         .excluded
                         .push((path.clone(), "session source-exclusion policy".into()));
@@ -115,12 +122,16 @@ pub(super) fn collect(
             if !host.allows_path(&path) {
                 return Err(Failure::Invalid("source outside trusted roots".into()));
             }
-            let metadata =
-                std::fs::symlink_metadata(&path).map_err(|e| Failure::Invalid(e.to_string()))?;
+            let metadata = {
+                #[cfg(feature = "resolver_evidence_v2")]
+                let _timer = crate::ir::source_observations::request_budget::telemetry::start(crate::ir::source_observations::request_budget::telemetry::Phase::InventoryMetadata);
+                std::fs::symlink_metadata(&path).map_err(|e| Failure::Invalid(e.to_string()))?
+            };
             if metadata.file_type().is_symlink() {
                 if query.source_files.is_some() {
                     return Err(Failure::Invalid("explicit symlink source refused".into()));
                 }
+                result.reserve_dto_path(request, &path)?;
                 result
                     .excluded
                     .push((path.clone(), "symlink not traversed".into()));
@@ -136,6 +147,7 @@ pub(super) fn collect(
                         "physical dependency source refused".into(),
                     ));
                 }
+                result.reserve_dto_path(request, &path)?;
                 result
                     .excluded
                     .push((path.clone(), "physical dependency target".into()));
@@ -166,6 +178,7 @@ pub(super) fn collect(
                     host.failure()
                         .map_or_else(|| Failure::Invalid(e), Failure::Budget)
                 })?;
+                result.accounting.directory_entries_enumerated += entries.len();
                 for entry in entries {
                     let permit = request.reserve_input(Cost {
                         units: 1,
@@ -185,6 +198,8 @@ pub(super) fn collect(
                 Some("ts" | "tsx")
             ) && !result.files.contains(&physical)
             {
+                result.accounting.eligible_sources_discovered += 1;
+                result.reserve_dto_path(request, &physical)?;
                 let permit = request.reserve_input(Cost {
                     retained_bytes: bounded::path_cost(&physical)?,
                     ..Cost::default()
@@ -224,29 +239,13 @@ pub(super) fn collect(
             .omissions
             .push(format!("{} unexamined inventory entries", pending.len()));
     }
+    result.accounting.directory_entries_enumerated =
+        usize::try_from(request.directory_entry_events() - entry_start)
+            .map_err(|_| Stop::Units)?;
     result.files.sort();
     let (proof, held) = host.into_parts();
     result._reservations.extend(held);
-    let retained = request.reserve_nested(
-        Cost {
-            retained_bytes: bounded::proof_cost(&proof)?,
-            ..Cost::default()
-        },
-        true,
-    )?;
-    result._reservations.push(retained);
-    result.witnesses = proof;
-    result.dto_reservation = Some(
-        request.reserve_nested(
-            Cost {
-                retained_bytes: bounded::proof_cost(&result.witnesses)?
-                    .checked_mul(16)
-                    .ok_or(Stop::RetainedBytes)?,
-                ..Cost::default()
-            },
-            true,
-        )?,
-    );
+    result.finalize_proof(request, proof);
     Ok(result)
 }
 

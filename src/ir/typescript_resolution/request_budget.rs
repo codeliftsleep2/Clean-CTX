@@ -101,6 +101,7 @@ struct State {
     work: WorkCounts,
     retained_released: u64,
     response_reserved: u64,
+    directory_entry_events: u64,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct WorkCounts {
@@ -230,6 +231,7 @@ impl Request {
                     work: WorkCounts::default(),
                     retained_released: 0,
                     response_reserved: 0,
+                    directory_entry_events: 0,
                 }),
                 integrated: false,
             }),
@@ -304,6 +306,21 @@ impl Request {
         } else {
             Stop::Units
         })?;
+        Ok(())
+    }
+    pub(crate) fn directory_entry_events(&self) -> u64 {
+        self.inner
+            .state
+            .lock()
+            .expect("budget lock")
+            .directory_entry_events
+    }
+    pub(crate) fn directory_entry_obtained(&self) -> Result<(), Stop> {
+        let mut state = self.inner.state.lock().expect("budget lock");
+        state.directory_entry_events = state
+            .directory_entry_events
+            .checked_add(1)
+            .ok_or(Stop::Units)?;
         Ok(())
     }
     pub fn cancel_optional(&self) {
@@ -526,7 +543,7 @@ impl Request {
 #[path = "../../tests/ir/written_source_budget_e3.rs"]
 mod tests;
 
-#[cfg(feature = "resolver_evidence_v2")]
+#[cfg(feature = "angular")]
 #[path = "response_capacity.rs"]
 pub(crate) mod response_capacity;
 

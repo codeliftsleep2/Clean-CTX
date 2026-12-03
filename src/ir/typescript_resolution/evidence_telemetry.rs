@@ -6,6 +6,18 @@ pub(crate) struct Counts {
     bytes_read: u64,
     validation_bytes: u64,
     read_events: u64,
+    source_dto_bytes: u64,
+    source_validation_lookup_bytes: u64,
+    source_predecessor_dto_estimate: u64,
+    source_read_opens: u64,
+    validation_read_opens: u64,
+    source_read_us: u64,
+    parse_us: u64,
+    extraction_us: u64,
+    admission_validation_us: u64,
+    serving_validation_us: u64,
+    inventory_metadata_us: u64,
+    directory_acquisition_us: u64,
     parses: u64,
     dependency_parses: u64,
     program_attempts: u64,
@@ -82,3 +94,64 @@ pub(crate) fn witness() {
 #[cfg(test)]
 #[path = "../../tests/ir/e6c_legacy_probe.rs"]
 pub(crate) mod legacy_probe;
+
+/// Nested timings are attribution spans, not additive wall-clock partitions.
+#[derive(Clone, Copy)]
+pub(crate) enum Phase {
+    SourceRead,
+    Parse,
+    Extraction,
+    Admission,
+    Serving,
+    InventoryMetadata,
+    Directory,
+}
+pub(crate) struct Timer {
+    phase: Phase,
+    start: Option<std::time::Instant>,
+}
+pub(crate) fn start(phase: Phase) -> Timer {
+    Timer {
+        phase,
+        start: CURRENT.with(|c| c.borrow().is_some().then(std::time::Instant::now)),
+    }
+}
+impl Drop for Timer {
+    fn drop(&mut self) {
+        let Some(start) = self.start else {
+            return;
+        };
+        let us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        event(|c| {
+            let slot = match self.phase {
+                Phase::SourceRead => &mut c.source_read_us,
+                Phase::Parse => &mut c.parse_us,
+                Phase::Extraction => &mut c.extraction_us,
+                Phase::Admission => &mut c.admission_validation_us,
+                Phase::Serving => &mut c.serving_validation_us,
+                Phase::InventoryMetadata => &mut c.inventory_metadata_us,
+                Phase::Directory => &mut c.directory_acquisition_us,
+            };
+            *slot = slot.saturating_add(us);
+        });
+    }
+}
+pub(crate) fn opened(validation: bool) {
+    event(|c| {
+        if validation {
+            c.validation_read_opens += 1;
+        } else {
+            c.source_read_opens += 1;
+        }
+    });
+}
+
+pub(crate) fn source_retention(proof: u64, rendered: u64, predecessor: u64) {
+    event(|c| {
+        c.source_dto_bytes = c.source_dto_bytes.saturating_add(rendered);
+        c.source_validation_lookup_bytes = c.source_validation_lookup_bytes.saturating_add(proof);
+        c.source_predecessor_dto_estimate = c
+            .source_predecessor_dto_estimate
+            .saturating_add(predecessor);
+    });
+}
