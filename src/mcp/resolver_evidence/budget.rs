@@ -105,8 +105,8 @@ impl Budget {
                 );
             }
         }
-        // The public adapter executes source/support work sequentially per request.
-        v["active_expensive_tasks"] = serde_json::json!(1);
+        // E8 capture honors the caller/operator minimum computed above.
+        // A ceiling of one still selects the serial production path.
         for (part, total) in [
             ("elapsed_ms", "elapsed_ms"),
             ("validation_bytes", "validation_bytes"),

@@ -1,4 +1,5 @@
 //! Gated internal E6-B operation. No MCP handler, index or durable owner calls this.
+mod capture_window;
 mod claims;
 pub(crate) mod compact_response;
 mod dto;
@@ -231,80 +232,109 @@ impl Session {
         let mut stopped = self.request.snapshot().last_stop;
         let capture_time = Instant::now();
         let mut source_late = 0u64;
-        if stopped.is_none() {
-            for file in &inventory.files {
-                match bounded::capture_progress(
-                    &self.request,
-                    &self.roots,
-                    file,
-                    &mut progress.source_snapshots_read,
-                ) {
-                    Ok(capture) => {
-                        stopped = capture.completed_after_stop;
-                        source_late += u64::from(stopped.is_some());
-                        let (candidate, retained) = capture.into_parts();
-                        match candidate {
-                            Ok(candidate) => {
-                                examined += u64::from(bounded::candidate_scan_complete(&candidate));
-                                let admitted = match self.request.admit(candidate) {
-                                    Ok(admitted) => admitted,
-                                    Err(stop) => {
-                                        stopped = Some(stop);
-                                        failures.push(format!(
-                                            "{} admission: {stop:?}",
-                                            file.display()
-                                        ));
-                                        break;
-                                    }
-                                };
-                                if let Some(stop) = admitted.completed_after_stop {
-                                    return Err(Failure::Budget(stop));
-                                }
-                                let (admitted, validation_permit) = admitted.into_parts();
-                                drop(validation_permit);
-                                match admitted {
-                                    Ok(source) => {
-                                        let dto_reservation = match self.request.reserve_nested(
-                                            Cost {
-                                                retained_bytes: bounded::dto_cost(&source)?,
-                                                ..Cost::default()
-                                            },
-                                            true,
-                                        ) {
-                                            Ok(permit) => permit,
-                                            Err(stop) => {
-                                                stopped = Some(stop);
-                                                failures.push(format!(
-                                                    "{} response ownership: {stop:?}",
-                                                    file.display()
-                                                ));
-                                                break;
-                                            }
-                                        };
-                                        sources.push(Source {
-                                            source,
-                                            _retained: retained,
-                                            dto_reservation,
-                                            support: Vec::new(),
-                                        });
-                                    }
-                                    Err(error) => {
-                                        failures.push(format!("{}: {error:?}", file.display()))
-                                    }
-                                }
-                            }
-                            Err(error) => failures.push(format!("{}: {error:?}", file.display())),
-                        }
-                    }
-                    Err(stop) => {
-                        stopped = Some(stop);
-                        failures.push(format!("{}: {stop:?}", file.display()));
-                    }
+        let capture_context = if stopped.is_none() && !inventory.files.is_empty() {
+            match bounded::CaptureContext::new(&self.request, &self.roots) {
+                Ok(Some(context)) => Some(context),
+                Ok(None) => {
+                    failures.push("capture root identity unavailable".into());
+                    None
                 }
-                if stopped.is_some() {
-                    break;
+                Err(stop) => {
+                    stopped = Some(stop);
+                    None
                 }
             }
+        } else {
+            None
+        };
+        let parallel = self.request.limits().active_tasks > 1 && inventory.files.len() > 1;
+        if let Some(context) = &capture_context {
+            let capture_counts = capture_window::run(
+                &self.request,
+                context,
+                &inventory.files,
+                |file, capture| -> Result<bool, Failure> {
+                    match capture {
+                        Ok(capture) => {
+                            stopped = capture.completed_after_stop;
+                            let (candidate, retained) = capture.into_parts();
+                            match candidate {
+                                Ok(candidate) => {
+                                    examined +=
+                                        u64::from(bounded::candidate_scan_complete(&candidate));
+                                    let admitted = match self.request.admit(candidate) {
+                                        Ok(admitted) => admitted,
+                                        Err(stop) => {
+                                            stopped = Some(stop);
+                                            failures.push(format!(
+                                                "{} admission: {stop:?}",
+                                                file.display()
+                                            ));
+                                            return Ok(false);
+                                        }
+                                    };
+                                    if let Some(stop) = admitted.completed_after_stop {
+                                        return Err(Failure::Budget(stop));
+                                    }
+                                    let (admitted, validation_permit) = admitted.into_parts();
+                                    drop(validation_permit);
+                                    match admitted {
+                                        Ok(source) => {
+                                            let dto_reservation = match self.request.reserve_nested(
+                                                Cost {
+                                                    retained_bytes: bounded::dto_cost(&source)?,
+                                                    ..Cost::default()
+                                                },
+                                                true,
+                                            ) {
+                                                Ok(permit) => permit,
+                                                Err(stop) => {
+                                                    stopped = Some(stop);
+                                                    failures.push(format!(
+                                                        "{} response ownership: {stop:?}",
+                                                        file.display()
+                                                    ));
+                                                    return Ok(false);
+                                                }
+                                            };
+                                            if parallel && let Err(stop) = self.request.checkpoint()
+                                            {
+                                                stopped = Some(stop);
+                                                return Ok(false);
+                                            }
+                                            sources.push(Source {
+                                                source,
+                                                _retained: retained,
+                                                dto_reservation,
+                                                support: Vec::new(),
+                                            });
+                                        }
+                                        Err(error) => {
+                                            failures.push(format!("{}: {error:?}", file.display()))
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    failures.push(format!("{}: {error:?}", file.display()))
+                                }
+                            }
+                        }
+                        Err(stop) => {
+                            stopped = Some(stop);
+                            failures.push(format!("{}: {stop:?}", file.display()));
+                        }
+                    }
+                    Ok(stopped.is_none())
+                },
+            )?;
+            source_late = capture_counts.completed_after_stop;
+            progress.source_snapshots_read = capture_counts.snapshots_read;
+            if parallel {
+                // Speculative scans count as work, never as admitted evidence.
+                examined = capture_counts.complete_scans;
+                progress.lists_complete &= capture_counts.snapshots_read == sources.len() as u64;
+            }
+            timings.insert("capture_window".into(), serde_json::json!(capture_counts));
         }
         timings.insert(
             "source_acquisition_us".into(),

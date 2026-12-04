@@ -1,5 +1,5 @@
+use super::filesystem::{Operation, measure};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -87,8 +87,10 @@ impl Witness {
             Self::Missing { path } => {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| s.metadata += 1);
-                std::fs::symlink_metadata(path)
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                measure(Operation::SymlinkMetadata, || {
+                    std::fs::symlink_metadata(path)
+                })
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             }
             Self::Kind {
                 path,
@@ -97,14 +99,14 @@ impl Witness {
             } => {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| s.metadata += 1);
-                std::fs::metadata(path).is_ok_and(|metadata| {
+                measure(Operation::Metadata, || std::fs::metadata(path)).is_ok_and(|metadata| {
                     metadata.is_file() == *file && metadata.is_dir() == *directory
                 })
             }
             Self::Physical { path, target } => {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| s.canonicalizations += 1);
-                path.canonicalize()
+                measure(Operation::Canonicalize, || path.canonicalize())
                     .is_ok_and(|current| shape(&current) == shape(target))
             }
             Self::Unreadable { .. } | Self::OutsideScope { .. } => false,
@@ -127,7 +129,7 @@ pub(crate) struct Host {
     pub(super) sources: BTreeMap<PathBuf, Option<Arc<str>>>,
     pub(super) witnesses: super::acquisition_inputs::InputLog,
     pub(super) source_inputs: BTreeMap<PathBuf, Arc<super::acquisition_inputs::SourceInput>>,
-    source_receipts: BTreeMap<PathBuf, super::acquisition_inputs::Inputs>,
+    pub(super) source_receipts: BTreeMap<PathBuf, super::acquisition_inputs::Inputs>,
     pub(super) shared_inputs: Vec<super::shared_acquisition::BoundProgram>,
     pub(super) supplied_inputs: BTreeMap<PathBuf, Arc<str>>,
 }
@@ -143,7 +145,7 @@ impl Host {
         let path = self
             .normalized(path)
             .ok_or("Directory outside authorized scope")?;
-        match std::fs::metadata(&path) {
+        match measure(Operation::Metadata, || std::fs::metadata(&path)) {
             Ok(metadata) => {
                 let directory = metadata.is_dir();
                 self.witnesses.push(Witness::Kind {
@@ -228,8 +230,7 @@ impl Host {
                         .map_err(|error| error.to_string())?
                         .join(root)
                 };
-                route
-                    .canonicalize()
+                measure(Operation::Canonicalize, || route.canonicalize())
                     .map_err(|error| error.to_string())
                     .and_then(|path| {
                         if path.to_str().is_none() || route.to_str().is_none() {
@@ -244,7 +245,11 @@ impl Host {
         if aliases.is_empty() {
             return Err("TypeScript resolution requires explicit authorized roots".into());
         }
-        Ok(Self {
+        Ok(Self::from_aliases(aliases))
+    }
+
+    pub(super) fn from_aliases(aliases: Vec<(PathBuf, PathBuf)>) -> Self {
+        Self {
             #[cfg(feature = "written_source_observations")]
             direct_budget: None,
             #[cfg(feature = "written_source_observations")]
@@ -272,7 +277,7 @@ impl Host {
             supplied_inputs: BTreeMap::new(),
             aliases,
             sources: BTreeMap::new(),
-        })
+        }
     }
 
     pub(crate) fn admits(&self, path: &Path) -> bool {
@@ -349,9 +354,12 @@ impl Host {
                 ancestor,
             )
             .ok()?;
-            match std::fs::symlink_metadata(ancestor) {
+            match measure(Operation::SymlinkMetadata, || {
+                std::fs::symlink_metadata(ancestor)
+            }) {
                 Ok(_) => {
-                    let target = match ancestor.canonicalize() {
+                    let target = match measure(Operation::Canonicalize, || ancestor.canonicalize())
+                    {
                         Ok(target) => target,
                         Err(_) => {
                             self.witnesses.push(Witness::Unreadable {
@@ -399,138 +407,6 @@ impl Host {
         Some(physical)
     }
 
-    pub(crate) fn read(&mut self, path: &Path) -> Option<Arc<str>> {
-        use super::acquisition_inputs::{SourceInput, source_receipt};
-        let scope = self.witnesses.begin();
-        self.witnesses.roots();
-        let normalized = self.normalized(path);
-        let Some(path) = normalized else {
-            self.witnesses.finish(scope);
-            return None;
-        };
-        if let Some(source) = self.sources.get(&path).cloned() {
-            if let Some(inputs) = self.source_receipts.get(&path) {
-                self.witnesses.attribute(inputs);
-            } else {
-                self.witnesses.attribute(&Arc::from([]));
-            }
-            self.witnesses.finish(scope);
-            return source;
-        }
-        let shared = self
-            .shared_inputs
-            .iter()
-            .find_map(|bound| {
-                bound
-                    .sources
-                    .get(&path)
-                    .or_else(|| bound.proof.sources.get(&path))
-            })
-            .cloned();
-        if let Some(input) = shared {
-            self.witnesses.attribute(&source_receipt(&input));
-            let source = Arc::clone(&input.bytes);
-            self.source_inputs.insert(path.clone(), input);
-            self.source_receipts
-                .insert(path.clone(), source_receipt(&self.source_inputs[&path]));
-            self.sources.insert(path, Some(Arc::clone(&source)));
-            self.witnesses.finish(scope);
-            return Some(source);
-        }
-        #[cfg(all(test, feature = "angular"))]
-        crate::ops_r1_observation::record(8, 1);
-        let source = match self.read_bytes(&path) {
-            Ok(bytes) => {
-                self.witnesses.push(Witness::Content {
-                    path: path.clone(),
-                    hash: crate::cache::content_hash(&bytes),
-                });
-                match String::from_utf8(bytes) {
-                    Ok(source) => Some(Arc::<str>::from(source)),
-                    Err(_) => {
-                        self.witnesses
-                            .push(Witness::Unreadable { path: path.clone() });
-                        None
-                    }
-                }
-            }
-            Err(error) => {
-                self.witnesses
-                    .push(if error.kind() == std::io::ErrorKind::NotFound {
-                        Witness::Missing { path: path.clone() }
-                    } else {
-                        Witness::Unreadable { path: path.clone() }
-                    });
-                None
-            }
-        };
-        let backing = self.witnesses.finish(scope);
-        self.source_receipts
-            .insert(path.clone(), Arc::clone(&backing));
-        if let Some(bytes) = source.as_ref() {
-            let input = Arc::new(SourceInput {
-                path: path.clone(),
-                bytes: Arc::clone(bytes),
-                supplied: false,
-                accounted: scope != usize::MAX,
-                backing,
-            });
-            self.witnesses.source(&input);
-            self.source_inputs.insert(path.clone(), input);
-            self.source_receipts
-                .insert(path.clone(), source_receipt(&self.source_inputs[&path]));
-        }
-        self.sources.insert(path, source.clone());
-        source
-    }
-
-    fn read_bytes(&mut self, path: &Path) -> std::io::Result<Vec<u8>> {
-        #[cfg(feature = "written_source_observations")]
-        self.direct_work(
-            super::source_observations::request_budget::Work::Metadata,
-            path,
-        )?;
-        let mut file = std::fs::File::open(path)?;
-        #[cfg(windows)]
-        {
-            #[cfg(feature = "written_source_observations")]
-            self.direct_work(
-                super::source_observations::request_budget::Work::Physical,
-                path,
-            )?;
-            let target = super::host_windows::opened_path(&file)?;
-            if target.to_str().is_none() {
-                self.witnesses.push(Witness::Unreadable { path: target });
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "Opened source has no lossless UTF-8 identity",
-                ));
-            }
-            if !self.admits(&target) {
-                self.witnesses.push(Witness::OutsideScope { path: target });
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "Opened source outside authorized roots",
-                ));
-            }
-            self.witnesses.push(Witness::Physical {
-                path: path.to_path_buf(),
-                target,
-            });
-        }
-        #[cfg(feature = "written_source_observations")]
-        if self.direct_budget.is_some() {
-            return self.read_direct_bytes(path, file);
-        }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        #[cfg(test)]
-        super::e1_metrics::read(path, bytes.len(), false);
-        #[cfg(feature = "resolver_evidence_v2")]
-        super::source_observations::request_budget::telemetry::read(bytes.len(), false);
-        Ok(bytes)
-    }
-
     pub(crate) fn file(&mut self, path: &Path) -> bool {
         #[cfg(feature = "written_source_observations")]
         if self
@@ -545,10 +421,14 @@ impl Host {
         let Some(path) = self.normalized(path) else {
             return false;
         };
-        match std::fs::metadata(&path) {
+        self.file_normalized(&path)
+    }
+
+    pub(super) fn file_normalized(&mut self, path: &Path) -> bool {
+        match measure(Operation::Metadata, || std::fs::metadata(path)) {
             Ok(metadata) => {
                 self.witnesses.push(Witness::Kind {
-                    path,
+                    path: path.to_path_buf(),
                     file: metadata.is_file(),
                     directory: metadata.is_dir(),
                 });
@@ -557,9 +437,13 @@ impl Host {
             Err(error) => {
                 self.witnesses
                     .push(if error.kind() == std::io::ErrorKind::NotFound {
-                        Witness::Missing { path }
+                        Witness::Missing {
+                            path: path.to_path_buf(),
+                        }
                     } else {
-                        Witness::Unreadable { path }
+                        Witness::Unreadable {
+                            path: path.to_path_buf(),
+                        }
                     });
                 false
             }
@@ -586,7 +470,7 @@ pub(super) fn lexical(path: &Path) -> PathBuf {
 }
 
 fn directory_entries(path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut entries = std::fs::read_dir(path)?
+    let mut entries = measure(Operation::ReadDirectory, || std::fs::read_dir(path))?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<std::io::Result<Vec<_>>>()?;
     entries.sort();

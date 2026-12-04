@@ -217,7 +217,14 @@ impl WithinPath {
         // A path that cannot be observed (not yet created, or deleted since) is
         // treated as a SUBTREE boundary, which for a file path still admits
         // exactly the occurrences whose provenance equals it.
-        let exact_file = std::fs::metadata(&resolved).is_ok_and(|metadata| metadata.is_file());
+        #[cfg(feature = "resolver_evidence_v2")]
+        let metadata = crate::ir::typescript_resolution::filesystem::measure(
+            crate::ir::typescript_resolution::filesystem::Operation::Metadata,
+            || std::fs::metadata(&resolved),
+        );
+        #[cfg(not(feature = "resolver_evidence_v2"))]
+        let metadata = std::fs::metadata(&resolved);
+        let exact_file = metadata.is_ok_and(|metadata| metadata.is_file());
         let path = canonical_root(&resolved.to_string_lossy());
         let parts = path_components(Path::new(&path));
         Self {

@@ -23,7 +23,10 @@ pub(super) fn opened_path(file: &File) -> io::Result<PathBuf> {
         };
         // SAFETY: file owns a live handle. For capacity zero Win32 only returns
         // the required length; otherwise buffer owns capacity writable UTF-16s.
-        let length = unsafe { final_path(file.as_raw_handle(), output, capacity, 0) };
+        let length =
+            super::filesystem::measure(super::filesystem::Operation::FinalPath, || unsafe {
+                final_path(file.as_raw_handle(), output, capacity, 0)
+            });
         if length == 0 {
             return Err(io::Error::last_os_error());
         }

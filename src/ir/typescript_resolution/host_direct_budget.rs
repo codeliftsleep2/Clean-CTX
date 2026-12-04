@@ -1,5 +1,6 @@
 //! Request-bound host input quanta for opt-in direct evidence only.
 use super::Host;
+use super::filesystem::{Operation, measure};
 use super::source_observations::request_budget::{Cost, Work};
 use std::{
     io::Read,
@@ -39,17 +40,13 @@ impl Host {
     pub(super) fn read_direct_bytes(
         &mut self,
         path: &Path,
-        file: std::fs::File,
+        mut file: std::fs::File,
     ) -> std::io::Result<Vec<u8>> {
-        #[cfg(feature = "resolver_evidence_v2")]
-        let _read_time = super::source_observations::request_budget::telemetry::start(
-            super::source_observations::request_budget::telemetry::Phase::SourceRead,
-        );
         #[cfg(feature = "resolver_evidence_v2")]
         super::source_observations::request_budget::telemetry::opened(false);
         self.direct_work(Work::Metadata, path)?;
         let request = self.direct_budget.as_ref().expect("request-bound host");
-        let expected = file.metadata()?.len();
+        let expected = measure(Operation::HandleMetadata, || file.metadata())?.len();
         let bounded = expected
             .checked_add(1)
             .ok_or_else(|| std::io::Error::other("source size overflow"))?;
@@ -68,18 +65,20 @@ impl Host {
             })?;
         let mut bytes =
             Vec::with_capacity(usize::try_from(bounded).map_err(std::io::Error::other)?);
-        let mut reader = file.take(bounded);
+        let mut remaining = bounded;
         let mut chunk = [0u8; 4096];
-        loop {
+        while remaining > 0 {
             request.checkpoint().map_err(|e| {
                 self.direct_failure = Some(e);
                 std::io::Error::other(format!("read budget: {e:?}"))
             })?;
-            let n = reader.read(&mut chunk)?;
+            let size = remaining.min(chunk.len() as u64) as usize;
+            let n = measure(Operation::Read, || file.read(&mut chunk[..size]))?;
             if n == 0 {
                 break;
             }
             bytes.extend_from_slice(&chunk[..n]);
+            remaining -= n as u64;
         }
         #[cfg(test)]
         super::e1_metrics::read(path, bytes.len(), false);
@@ -102,7 +101,8 @@ impl Host {
             .map_err(|e| e.to_string())?;
         let request = self.direct_budget.as_ref().expect("request-bound host");
         let mut entries = Vec::new();
-        let mut directory = std::fs::read_dir(path).map_err(|e| e.to_string())?;
+        let mut directory = measure(Operation::ReadDirectory, || std::fs::read_dir(path))
+            .map_err(|e| e.to_string())?;
         loop {
             request.work(Work::DirectoryEntry, false).map_err(|e| {
                 self.direct_failure = Some(e);
@@ -112,7 +112,7 @@ impl Host {
                 self.direct_failure = Some(e);
                 format!("direct directory budget: {e:?}")
             })?;
-            let Some(entry) = directory.next() else {
+            let Some(entry) = measure(Operation::DirectoryNext, || directory.next()) else {
                 break;
             };
             let path = entry.map_err(|e| e.to_string())?.path();

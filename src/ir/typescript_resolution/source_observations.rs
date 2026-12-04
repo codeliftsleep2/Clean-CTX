@@ -7,6 +7,8 @@ pub mod direct_identity;
 pub use crate::angular_meta::written_claim_composition as claim_composition;
 #[path = "observation_bounded.rs"]
 pub(crate) mod bounded;
+#[path = "capture_bounded.rs"]
+mod capture_bounded;
 #[path = "request_budget.rs"]
 pub mod request_budget;
 use std::{

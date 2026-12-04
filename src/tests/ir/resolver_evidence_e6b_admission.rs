@@ -5,7 +5,11 @@ use super::*;
 fn e6b_later_admission_exhaustion_preserves_earlier_current_source() {
     let root = fixture();
     write(root.path(), "b.ts", POSITIVE);
-    let session = Session::new(vec![root.path().to_path_buf()], limits()).unwrap();
+    // This invariant injects pressure between serial captures/admissions.
+    // Parallel window exhaustion and withholding have separate E8 controls.
+    let mut cap = limits();
+    cap.active_tasks = 1;
+    let session = Session::new(vec![root.path().to_path_buf()], cap).unwrap();
     let request = session.ledger();
     let competing = std::sync::Arc::new(std::sync::Mutex::new(None));
     let held = competing.clone();

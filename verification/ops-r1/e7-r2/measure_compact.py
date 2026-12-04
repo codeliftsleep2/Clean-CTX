@@ -24,7 +24,7 @@ def module(name, relative):
     return value
 
 
-def main(binary, output, workspace_root=None, retained_mib=512, response_mib=(4, 32), allow_retention_refusal=False):
+def main(binary, output, workspace_root=None, retained_mib=512, response_mib=(4, 32), allow_retention_refusal=False, workers=1):
     client = module("e6c_client", "verification/ops-r1/e6c/stdio.py")
     output.mkdir(exist_ok=False)
     root = workspace_root or output / "workspace"
@@ -38,7 +38,7 @@ def main(binary, output, workspace_root=None, retained_mib=512, response_mib=(4,
         assert root.is_dir() and len(list(root.glob("feature*/source.ts"))) == 1000
     budget = copy.deepcopy(client.BUDGET)
     budget.update(elapsed_ms=45000, source_bytes=32 << 20, support_bytes=2 << 20,
-                  retained_bytes=retained_mib << 20, active_expensive_tasks=1,
+                  retained_bytes=retained_mib << 20, active_expensive_tasks=workers,
                   traversal_units=2000000, traversal_edges=200000,
                   validation_bytes=64 << 20, validation_checks=200000)
     budget["finalization"].update(elapsed_ms=10000, validation_bytes=32 << 20,
@@ -85,6 +85,7 @@ def main(binary, output, workspace_root=None, retained_mib=512, response_mib=(4,
                               representation=representation, error=answer.get("error"))
                 if "result" in answer:
                     value = answer["result"]["structuredContent"]
+                    assert value["execution"]["effective_limits"]["active_expensive_tasks"] == workers, "Experimental worker limit was not effective"
                     jsonschema.validate(value, response_schema)
                     jsonschema.validate(value, tool["outputSchema"])
                     model = answer["result"]["content"][0]["text"]
@@ -157,7 +158,8 @@ if __name__ == "__main__":
     parser.add_argument("--retained-mib", type=int, default=512)
     parser.add_argument("--response-mib", type=int, nargs="+", default=[4, 32])
     parser.add_argument("--allow-retention-refusal", action="store_true")
+    parser.add_argument("--workers", type=int, choices=[1, 2, 4, 8], default=1)
     options = parser.parse_args()
     main(options.binary.resolve(strict=True), options.output.resolve(),
          options.workspace_root.resolve(strict=True) if options.workspace_root else None,
-         options.retained_mib, options.response_mib, options.allow_retention_refusal)
+         options.retained_mib, options.response_mib, options.allow_retention_refusal, options.workers)

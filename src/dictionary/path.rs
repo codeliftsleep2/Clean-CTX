@@ -43,7 +43,14 @@ pub struct PathDictionary {
 /// Unresolvable paths (deleted files, synthetic strings used by tests)
 /// fall back to the raw argument unchanged.
 pub(crate) fn canonical_identity_key(path: &str) -> String {
-    match std::fs::canonicalize(path) {
+    #[cfg(feature = "resolver_evidence_v2")]
+    let canonical = crate::ir::typescript_resolution::filesystem::measure(
+        crate::ir::typescript_resolution::filesystem::Operation::Canonicalize,
+        || std::fs::canonicalize(path),
+    );
+    #[cfg(not(feature = "resolver_evidence_v2"))]
+    let canonical = std::fs::canonicalize(path);
+    match canonical {
         Ok(canon) => {
             let s = canon.to_string_lossy();
             #[cfg(windows)]

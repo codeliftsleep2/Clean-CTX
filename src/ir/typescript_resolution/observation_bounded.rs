@@ -1,6 +1,7 @@
 //! Integrated-only source acquisition and capped witness validation. V1 is untouched.
+use super::super::filesystem::{Operation, measure};
 use super::request_budget::{Cost, Permit, Request, Reserved, Stop, Work};
-use super::{Admitted, Candidate, Host, Refusal, Witness};
+use super::{Admitted, Candidate, Host, Witness};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -49,48 +50,8 @@ pub(crate) fn path_cost(path: &Path) -> Result<u64, Stop> {
         .and_then(|v| v.checked_add(256))
         .ok_or(Stop::RetainedBytes)
 }
-fn candidate_cost(candidate: &Candidate) -> Result<u64, Stop> {
-    let mut bytes = proof_cost(&candidate.witnesses)?
-        .checked_add(path_cost(&candidate.source)?)
-        .ok_or(Stop::RetainedBytes)?;
-    bytes = bytes
-        .checked_add(
-            (candidate.observations.capacity() as u64)
-                .checked_mul(std::mem::size_of::<super::MappingObservation>() as u64)
-                .ok_or(Stop::RetainedBytes)?,
-        )
-        .ok_or(Stop::RetainedBytes)?;
-    bytes = bytes
-        .checked_add(
-            (candidate.omissions.capacity() as u64)
-                .checked_mul(std::mem::size_of::<super::Omission>() as u64)
-                .ok_or(Stop::RetainedBytes)?,
-        )
-        .ok_or(Stop::RetainedBytes)?;
-    for record in &candidate.observations {
-        let text = match &record.expression {
-            super::WrittenExpression::ReferenceText { text, .. } => text.capacity(),
-            super::WrittenExpression::Unsupported {
-                text, syntax_kind, ..
-            } => text
-                .capacity()
-                .checked_add(syntax_kind.capacity())
-                .ok_or(Stop::RetainedBytes)?,
-        };
-        let n = record
-            .key
-            .capacity()
-            .checked_add(record.route_path.capacity())
-            .and_then(|v| v.checked_add(text))
-            .ok_or(Stop::RetainedBytes)?;
-        bytes = bytes
-            .checked_add((n as u64).checked_mul(2).ok_or(Stop::RetainedBytes)?)
-            .ok_or(Stop::RetainedBytes)?;
-    }
-    Ok(bytes)
-}
 pub(crate) fn dto_cost(source: &Admitted) -> Result<u64, Stop> {
-    let candidate = candidate_cost(&source.candidate)?;
+    let candidate = super::capture_bounded::candidate_cost(&source.candidate)?;
     let proof = proof_cost(&source.candidate.witnesses)?;
     // The serving Boundary clones this proof once; witnesses are never rendered.
     // Only observation/omission/source data needs the existing JSON-copy envelope.
@@ -115,125 +76,13 @@ pub(crate) fn dto_cost(source: &Admitted) -> Result<u64, Stop> {
 pub(crate) fn candidate_scan_complete(candidate: &Candidate) -> bool {
     candidate.scan_stop.is_none()
 }
-pub(crate) fn capture_progress(
-    request: &Request,
-    roots: &[PathBuf],
-    file: &Path,
-    reads: &mut u64,
-) -> Result<Reserved<Result<Candidate, Refusal>>, Stop> {
-    assert!(request.is_integrated());
-    let active = request.reserve_optional(Cost::default())?;
-    for _ in roots {
-        request.work(Work::Physical, false)?;
-    }
-    let mut host = match Host::new(roots) {
-        Ok(host) => host,
-        Err(_) => {
-            return Ok(request.hold(
-                Err(Refusal::UnreadableOrUnauthorized),
-                active,
-                request.checkpoint().err(),
-            ));
-        }
-    };
-    host.direct_budget = Some(request.clone());
-    host.direct_source = true;
-    let source = host.normalized(file);
-    let bytes = source
-        .as_ref()
-        .filter(|p| application_path(&host.roots, p))
-        .and_then(|p| if host.file(p) { host.read(p) } else { None });
-    if host
-        .witnesses
-        .iter()
-        .any(|w| matches!(w, Witness::Content { .. }))
-    {
-        *reads = reads.checked_add(1).ok_or(Stop::Units)?;
-    }
-    if let Some(stop) = host.direct_failure {
-        return Err(stop);
-    }
-    let (Some(source), Some(bytes)) = (source, bytes) else {
-        return Ok(request.hold(
-            Err(Refusal::UnreadableOrUnauthorized),
-            active,
-            request.checkpoint().err(),
-        ));
-    };
-    let parsed = request.reserve_input(Cost {
-        units: 1,
-        retained_bytes: envelope(bytes.len(), 64)?,
-        ..Cost::default()
-    })?;
-    let language = if matches!(
-        source.extension().and_then(|x| x.to_str()),
-        Some("tsx" | "jsx")
-    ) {
-        tree_sitter_typescript::LANGUAGE_TSX.into()
-    } else {
-        crate::compression::language::safe_typescript_language().ok_or(Stop::Units)?
-    };
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).map_err(|_| Stop::Units)?;
-    #[cfg(test)]
-    crate::ir::typescript_resolution::e1_metrics::parse(&source, bytes.len());
-    #[cfg(feature = "resolver_evidence_v2")]
-    super::request_budget::telemetry::parse(&source);
-    let tree = {
-        #[cfg(feature = "resolver_evidence_v2")]
-        let _parse_time =
-            super::request_budget::telemetry::start(super::request_budget::telemetry::Phase::Parse);
-        super::super::syntax_frontend::parse(&mut parser, &bytes)
-    };
-    let result = tree
-        .map(|(tree, _)| {
-            #[cfg(feature = "resolver_evidence_v2")]
-            let _extraction_time = super::request_budget::telemetry::start(
-                super::request_budget::telemetry::Phase::Extraction,
-            );
-            let mut scan_stop = None;
-            let (observations, omissions) = super::extract_with(tree.root_node(), &bytes, || {
-                match request.reserve_input(Cost {
-                    units: 1,
-                    ..Cost::default()
-                }) {
-                    Ok(_charge) => true,
-                    Err(stop) => {
-                        scan_stop = Some(stop);
-                        false
-                    }
-                }
-            });
-            Candidate {
-                source,
-                source_hash: crate::cache::content_hash(bytes.as_bytes()),
-                observations,
-                omissions,
-                witnesses: host.witnesses.into_vec(),
-                source_bytes: bytes.len(),
-                scan_stop,
-            }
-        })
-        .ok_or(Refusal::MalformedSource);
-    let retained = request.reserve_input(Cost {
-        retained_bytes: result
-            .as_ref()
-            .ok()
-            .map(candidate_cost)
-            .transpose()?
-            .unwrap_or(0),
-        ..Cost::default()
-    })?;
-    drop(parsed);
-    #[cfg(test)]
-    test_hooks::after_capture(file);
-    drop(active);
-    Ok(request.hold(result, retained, request.checkpoint().err()))
-}
+#[cfg(test)]
+pub(crate) use super::capture_bounded::e8_hooks;
+pub(crate) use super::capture_bounded::{CaptureContext, capture_progress};
 
 fn content(request: &Request, path: &Path, expected_hash: &str) -> Result<bool, Stop> {
     request.work(Work::Metadata, true)?;
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok(mut file) = measure(Operation::Open, || std::fs::File::open(path)) else {
         return Ok(false);
     };
     #[cfg(feature = "resolver_evidence_v2")]
@@ -245,7 +94,7 @@ fn content(request: &Request, path: &Path, expected_hash: &str) -> Result<bool, 
             return Ok(false);
         };
         request.work(Work::Physical, true)?;
-        let Ok(current) = path.canonicalize() else {
+        let Ok(current) = measure(Operation::Canonicalize, || path.canonicalize()) else {
             return Ok(false);
         };
         if super::super::host::shape(&opened) != super::super::host::shape(&current) {
@@ -253,7 +102,7 @@ fn content(request: &Request, path: &Path, expected_hash: &str) -> Result<bool, 
         }
     }
     request.work(Work::Metadata, true)?;
-    let Ok(metadata) = file.metadata() else {
+    let Ok(metadata) = measure(Operation::HandleMetadata, || file.metadata()) else {
         return Ok(false);
     };
     let expected = metadata.len();
@@ -274,7 +123,7 @@ fn content(request: &Request, path: &Path, expected_hash: &str) -> Result<bool, 
             },
             true,
         )?;
-        let Ok(n) = file.read(&mut buffer[..size]) else {
+        let Ok(n) = measure(Operation::Read, || file.read(&mut buffer[..size])) else {
             return Ok(false);
         };
         if n == 0 {
@@ -306,6 +155,10 @@ impl<'a> Boundary<'a> {
         }
     }
     pub(crate) fn validate(&mut self, witnesses: &[Witness]) -> Result<Reserved<bool>, Stop> {
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _fs_phase = super::request_budget::telemetry::filesystem_phase(
+            super::request_budget::telemetry::FilesystemPhase::Admission,
+        );
         let start = std::time::Instant::now();
         #[cfg(feature = "resolver_evidence_v2")]
         let _timer = super::request_budget::telemetry::start(
@@ -318,6 +171,10 @@ impl<'a> Boundary<'a> {
     /// The integrated Source/DTO owner holds the implementation-computed allocation
     /// envelope through this boundary and response lifetime, including cache clones.
     pub(crate) fn pre_reserved(&mut self, witnesses: &[Witness]) -> Result<Reserved<bool>, Stop> {
+        #[cfg(feature = "resolver_evidence_v2")]
+        let _fs_phase = super::request_budget::telemetry::filesystem_phase(
+            super::request_budget::telemetry::FilesystemPhase::Serving,
+        );
         let start = std::time::Instant::now();
         #[cfg(feature = "resolver_evidence_v2")]
         let _timer = super::request_budget::telemetry::start(
@@ -377,14 +234,16 @@ impl<'a> Boundary<'a> {
                 Witness::Content { path, hash } => content(request, path, hash)?,
                 Witness::Physical { path, target } => {
                     request.work(Work::Physical, true)?;
-                    path.canonicalize().is_ok_and(|p| {
+                    measure(Operation::Canonicalize, || path.canonicalize()).is_ok_and(|p| {
                         super::super::host::shape(&p) == super::super::host::shape(target)
                     })
                 }
                 Witness::Missing { path } => {
                     request.work(Work::Metadata, true)?;
-                    std::fs::symlink_metadata(path)
-                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    measure(Operation::SymlinkMetadata, || {
+                        std::fs::symlink_metadata(path)
+                    })
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                 }
                 Witness::Kind {
                     path,
@@ -392,18 +251,21 @@ impl<'a> Boundary<'a> {
                     directory,
                 } => {
                     request.work(Work::Metadata, true)?;
-                    std::fs::metadata(path)
+                    measure(Operation::Metadata, || std::fs::metadata(path))
                         .is_ok_and(|m| m.is_file() == *file && m.is_dir() == *directory)
                 }
                 Witness::Directory { path, entries } => {
                     request.work(Work::Directory, true)?;
                     let mut current = Vec::new();
                     let mut retained: Vec<Permit> = Vec::new();
-                    if let Ok(mut directory) = std::fs::read_dir(path) {
+                    if let Ok(mut directory) =
+                        measure(Operation::ReadDirectory, || std::fs::read_dir(path))
+                    {
                         let mut readable = true;
                         loop {
                             request.work(Work::DirectoryEntry, true)?;
-                            let Some(item) = directory.next() else {
+                            let Some(item) = measure(Operation::DirectoryNext, || directory.next())
+                            else {
                                 break;
                             };
                             let Ok(item) = item else {

@@ -24,10 +24,12 @@ pub(crate) mod declaration_facets;
 mod declaration_groups;
 mod declared_scopes;
 pub(crate) mod demanded_occurrences;
+pub(crate) mod filesystem;
 mod global_bindings;
 mod host;
 #[cfg(feature = "written_source_observations")]
 mod host_direct_budget;
+mod host_read;
 #[cfg(windows)]
 mod host_windows;
 #[cfg(test)]

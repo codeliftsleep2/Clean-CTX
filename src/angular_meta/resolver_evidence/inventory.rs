@@ -29,6 +29,10 @@ pub(super) fn collect(
     query: &Query,
     policy: Option<&crate::config::CleanCtxConfig>,
 ) -> Result<Inventory, Failure> {
+    #[cfg(feature = "resolver_evidence_v2")]
+    let _fs_phase = crate::ir::source_observations::request_budget::telemetry::filesystem_phase(
+        crate::ir::source_observations::request_budget::telemetry::FilesystemPhase::Inventory,
+    );
     let entry_start = request.directory_entry_events();
     let _active = request.reserve_optional(Cost::default())?;
     let mut host = bounded::BoundedHost::new(request, roots).map_err(|e| {
@@ -71,7 +75,7 @@ pub(super) fn collect(
         proof_ready: false,
         accounting: Default::default(),
     };
-    let mut pending = if let Some(files) = &query.source_files {
+    let pending = if let Some(files) = &query.source_files {
         files
             .iter()
             .map(|p| {
@@ -85,10 +89,11 @@ pub(super) fn collect(
     } else {
         host.roots().to_vec()
     };
+    let mut pending: std::collections::BinaryHeap<_> =
+        pending.into_iter().map(std::cmp::Reverse).collect();
+    let mut physical_files = std::collections::BTreeSet::new();
     let mut directories = std::collections::BTreeSet::new();
-    while !pending.is_empty() {
-        pending.sort_by(|a, b| b.cmp(a));
-        let path = pending.pop().expect("pending path");
+    while let Some(std::cmp::Reverse(path)) = pending.pop() {
         let step = (|| -> Result<(), Failure> {
             request.work(Work::Exclusion, false)?;
             if excluded(roots, &path) {
@@ -125,7 +130,11 @@ pub(super) fn collect(
             let metadata = {
                 #[cfg(feature = "resolver_evidence_v2")]
                 let _timer = crate::ir::source_observations::request_budget::telemetry::start(crate::ir::source_observations::request_budget::telemetry::Phase::InventoryMetadata);
-                std::fs::symlink_metadata(&path).map_err(|e| Failure::Invalid(e.to_string()))?
+                crate::ir::typescript_resolution::filesystem::measure(
+                    crate::ir::typescript_resolution::filesystem::Operation::SymlinkMetadata,
+                    || std::fs::symlink_metadata(&path),
+                )
+                .map_err(|e| Failure::Invalid(e.to_string()))?
             };
             if metadata.file_type().is_symlink() {
                 if query.source_files.is_some() {
@@ -187,7 +196,7 @@ pub(super) fn collect(
                         ..Cost::default()
                     })?;
                     result._reservations.push(permit);
-                    pending.push(entry);
+                    pending.push(std::cmp::Reverse(entry));
                 }
             } else if !metadata.is_file() {
                 return Err(Failure::Invalid(
@@ -196,15 +205,18 @@ pub(super) fn collect(
             } else if matches!(
                 physical.extension().and_then(|v| v.to_str()),
                 Some("ts" | "tsx")
-            ) && !result.files.contains(&physical)
+            ) && !physical_files.contains(&physical)
             {
                 result.accounting.eligible_sources_discovered += 1;
                 result.reserve_dto_path(request, &physical)?;
                 let permit = request.reserve_input(Cost {
-                    retained_bytes: bounded::path_cost(&physical)?,
+                    retained_bytes: bounded::path_cost(&physical)?
+                        .checked_mul(2)
+                        .ok_or(Stop::RetainedBytes)?,
                     ..Cost::default()
                 })?;
                 result._reservations.push(permit);
+                physical_files.insert(physical.clone());
                 result.files.push(physical);
             } else if query.source_files.is_some() {
                 return Err(Failure::Invalid(
@@ -240,8 +252,7 @@ pub(super) fn collect(
             .push(format!("{} unexamined inventory entries", pending.len()));
     }
     result.accounting.directory_entries_enumerated =
-        usize::try_from(request.directory_entry_events() - entry_start)
-            .map_err(|_| Stop::Units)?;
+        usize::try_from(request.directory_entry_events() - entry_start).map_err(|_| Stop::Units)?;
     result.files.sort();
     let (proof, held) = host.into_parts();
     result._reservations.extend(held);

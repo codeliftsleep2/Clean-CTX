@@ -30,3 +30,23 @@ Additional separate outstanding items, recorded without investigation:
 
 Legacy grammar, failed acquisition sharing and witness validation amplification
 remain separate, unauthorized backlog work. Neither incident is closed.
+
+## E8 owner disposition — superseding status, prior evidence retained
+
+The owner accepts E8-A and E8-B for their demonstrated focused-local scope and
+freezes implementation. Originating verification is authorized for the originating
+engineer and remains pending. Both #190 and #191 remain open.
+
+| Item | Current disposition | Remaining boundary |
+| --- | --- | --- |
+| E8-A filesystem telemetry / redundant-work elimination | Implemented and focused-local-verified; separately attributable improvement accepted | Originating verification pending; no further implementation or repeated local gates |
+| E8-B bounded parallel capture | Implemented and focused-local-verified; separately attributable improvement accepted | Originating compact widths 1/4/8 and one 4-MiB width-four case authorized; defaults unchanged |
+| Invalid R2 B attribution | Rejected; historical receipts preserved | Corrected R3 evidence is the accepted local evidence; do not reuse R2 B measurements |
+| Validation amplification / remaining freshness work | Prior measured evidence retained; independent content-validation passes preserved | No stat-only substitution or shared mutable freshness cache; no additional optimization |
+| Ineligible-file stat/canonicalization skipping | Not implemented; prior proof-boundary limitation retained | No new investigation or implementation authorized |
+| Worker synchronization / persistent pool | No further work authorized | Do not infer a production default or further optimization from the local fixture |
+
+All other backlog entries above remain retained without initiating work. Historical
+E7 first-run attribution remains history; the E8 field run classifies naturally
+observed open costs without attributing the unidentified mechanism to Defender.
+Current instructions: [E8 originating handoff](../e8/ORIGINATING_AGENT_HANDOFF.md).

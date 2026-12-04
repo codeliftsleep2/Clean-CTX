@@ -160,13 +160,14 @@ fn e6c_operator_caps_and_default_advertisement_are_explicit() {
     let state = state();
     let mut a = args(root.path());
     a["budget"]["source_bytes"] = json!(4194304);
+    a["budget"]["active_expensive_tasks"] = json!(8);
     let response = call(&state, a);
     let v = dto(&response);
     assert_eq!(v["execution"]["requested_limits"]["source_bytes"], 4194304);
     assert_eq!(v["execution"]["effective_limits"]["source_bytes"], 2097152);
     assert_eq!(
         v["execution"]["effective_limits"]["active_expensive_tasks"],
-        1
+        2
     );
     let tools = crate::mcp::tools::tool_list_for_state(&state);
     let tool = tools
@@ -589,3 +590,6 @@ mod compact_tests;
 
 #[path = "resolver_evidence_e7_r3.rs"]
 mod transport_tests;
+
+#[path = "resolver_evidence_e8.rs"]
+mod e8;
