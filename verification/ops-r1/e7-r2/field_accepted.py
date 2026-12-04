@@ -1,4 +1,4 @@
-"""Originating-machine E7-R2 invocation; one explicitly chosen case, no retries.
+"""Originating-machine E7-R3 invocation; one explicitly chosen case, no retries.
 
 Reuses the established 60-second / 512-MiB aggregate Job Object field driver.
 This verification wrapper never builds or modifies the accepted executable.
@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import sys
 
-EXPECTED = "9bdc144a47cc7329444278a41850047cb8fe97fc6de4c63ce9c7bfa271fb9272"
+EXPECTED = "9c4f4212cc263ddce428bfa5a3b87b98d78289c6b83668077b70cc8eb29e0055"
 HERE = Path(__file__).resolve().parent
 
 
@@ -34,7 +34,7 @@ def prepare(args, driver):
     assert not output.is_relative_to(workspace), "Receipts stay outside application sources"
     output.mkdir(parents=True, exist_ok=False)
     identities = {"original_request_sha256": driver.sha(args.request_json), "cases": {}}
-    for case, representation in [("A", 1), ("B", 2), ("C", 2)]:
+    for case, representation in [("B", 2), ("C", 2)]:
         request = copy.deepcopy(original)
         item = request["params"]["arguments"]
         item["response_representation_version"] = representation
@@ -50,7 +50,7 @@ def prepare(args, driver):
 def main():
     driver = load_driver()
     if len(sys.argv) > 1 and sys.argv[1] == "prepare":
-        parser = argparse.ArgumentParser(description="Derive only A/B/C request differences; does not start MCP")
+        parser = argparse.ArgumentParser(description="Derive only B/C request differences; does not start MCP")
         parser.add_argument("--request-json", type=Path, required=True)
         parser.add_argument("--output", type=Path, required=True)
         prepare(parser.parse_args(sys.argv[2:]), driver)
@@ -65,7 +65,7 @@ def main():
             receipt_path = output / "receipt.json"
             if receipt_path.exists():
                 receipt = driver.load(receipt_path)
-                receipt["category"] = "E7-R2 accepted executable; one originating MCP request, not incident closure"
+                receipt["category"] = "E7-R3 accepted executable; one originating MCP request, not incident closure"
                 driver.save(receipt_path, receipt)
             response_path = output / "actual-mcp/absent-discovery.response.json"
             if response_path.exists():

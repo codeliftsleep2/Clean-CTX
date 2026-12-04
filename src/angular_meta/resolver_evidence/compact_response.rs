@@ -21,6 +21,7 @@ pub(crate) struct Plan {
     memory: Permit,
     credit: ResponseCredit,
     capacity: u64,
+    transport_memory: Option<Permit>,
 }
 fn maximum_widths(value: &mut Value) {
     match value {
@@ -97,6 +98,7 @@ impl Plan {
             .checked_add(1024)
             .ok_or(Stop::ResponseBytes)?;
         let credit = request.response_capacity(capacity)?;
+        let transport_memory = request.public_transport_memory(capacity)?;
         let _validation = request.reserve_nested(
             Cost {
                 validation_checks: scope_tables::metered_work(&fallback)?,
@@ -114,6 +116,7 @@ impl Plan {
             memory,
             credit,
             capacity,
+            transport_memory,
         })
     }
     pub(super) fn finish(
@@ -140,6 +143,7 @@ impl Plan {
             memory,
             credit,
             capacity,
+            transport_memory,
         } = self;
         // Other batch items' minimum credits remain protected throughout.
         credit.commit(0)?;
@@ -147,15 +151,16 @@ impl Plan {
             Ok(output) => {
                 drop(fallback);
                 drop(memory);
+                drop(transport_memory);
                 Ok(output)
             }
-            Err(Failure::Budget(Stop::ResponseBytes)) => {
+            Err(Failure::Budget(stop @ (Stop::ResponseBytes | Stop::RetainedBytes))) => {
                 super::qualification_summary::append(&mut fallback, &qualification_counts);
                 let issue = dto::issue(
-                    "response_bytes",
+                    dto::stop_code(stop),
                     "response_preparation",
                     "request",
-                    "Complete material scope/support cannot fit",
+                    "Complete material scope/support cannot fit its response or retention allowance",
                 );
                 fallback["execution"]["stops"]
                     .as_array_mut()
@@ -165,11 +170,18 @@ impl Plan {
                 measurements["protected_fallback"] = json!(true);
                 measurements["fallback_scope_validation_prepaid"] = json!(true);
                 measurements["protected_response_bytes"] = json!(capacity);
-                response::serialize(request, fallback, vec![memory], measurements)
+                super::response_encoding::serialize_prepaid(
+                    request,
+                    fallback,
+                    vec![memory],
+                    measurements,
+                    transport_memory,
+                )
             }
             Err(error) => {
                 drop(fallback);
                 drop(memory);
+                drop(transport_memory);
                 Err(error)
             }
         }

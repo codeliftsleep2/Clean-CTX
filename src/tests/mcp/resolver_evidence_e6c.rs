@@ -586,3 +586,6 @@ fn e6c_public_finalization_memory_is_reserved_before_optional_expansion() {
 
 #[path = "resolver_evidence_e7_r2.rs"]
 mod compact_tests;
+
+#[path = "resolver_evidence_e7_r3.rs"]
+mod transport_tests;

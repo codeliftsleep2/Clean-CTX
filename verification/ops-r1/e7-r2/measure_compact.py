@@ -24,18 +24,21 @@ def module(name, relative):
     return value
 
 
-def main(binary, output):
+def main(binary, output, workspace_root=None, retained_mib=512, response_mib=(4, 32), allow_retention_refusal=False):
     client = module("e6c_client", "verification/ops-r1/e6c/stdio.py")
     output.mkdir(exist_ok=False)
-    root = output / "workspace"
-    root.mkdir()
+    root = workspace_root or output / "workspace"
     text = "export const unsupported={...other};/*" + " " * 17000 + "*/"
-    for n in range(1000):
-        client.write(root, f"feature{n:04}_{'x'*64}/source.ts", text)
-    client.write(root, "node_modules/@types/node/index.d.ts", "declare class Broken {")
+    if workspace_root is None:
+        root.mkdir()
+        for n in range(1000):
+            client.write(root, f"feature{n:04}_{'x'*64}/source.ts", text)
+        client.write(root, "node_modules/@types/node/index.d.ts", "declare class Broken {")
+    else:
+        assert root.is_dir() and len(list(root.glob("feature*/source.ts"))) == 1000
     budget = copy.deepcopy(client.BUDGET)
     budget.update(elapsed_ms=45000, source_bytes=32 << 20, support_bytes=2 << 20,
-                  retained_bytes=512 << 20, active_expensive_tasks=1,
+                  retained_bytes=retained_mib << 20, active_expensive_tasks=1,
                   traversal_units=2000000, traversal_edges=200000,
                   validation_bytes=64 << 20, validation_checks=200000)
     budget["finalization"].update(elapsed_ms=10000, validation_bytes=32 << 20,
@@ -48,7 +51,7 @@ def main(binary, output):
     results = []
     comparable = {}
     private_module = module("field_memory", "verification/ops-r1/e7-r2/field_once.py")
-    for allowance in [4 << 20, 32 << 20]:
+    for allowance in [mib << 20 for mib in response_mib]:
         ceiling = copy.deepcopy(budget)
         ceiling["response_bytes"] = allowance
         ceiling["finalization"]["response_bytes"] = allowance
@@ -101,8 +104,10 @@ def main(binary, output):
                     if representation == 2:
                         assert value["examined_scope"]["discovery_progress"]["eligible_source_paths_discovered"] == 1000
                 else:
-                    assert representation == 1 and allowance == 4 << 20, answer
+                    assert (representation == 1 and allowance == 4 << 20) or allow_retention_refusal, answer
                     assert answer["error"]["code"] == -32004
+                    if allow_retention_refusal and allowance != 4 << 20:
+                        assert "RetainedBytes" in answer["error"]["message"], answer
                 receipt = connection.receipts[-1]
                 window = [s["working_set_bytes"] for s in connection.samples if receipt["started_seconds"] <= s["time"] <= receipt["ended_seconds"]] if connection.samples and "time" in connection.samples[0] else []
                 record.update(wire_bytes=receipt["wire_bytes"], roundtrip_us=receipt["roundtrip_us"], query_window_peak_working_set=max(window,default=None))
@@ -117,6 +122,16 @@ def main(binary, output):
                 (s["working_set_bytes"] for s in connection.samples), default=0)
             diagnostics = (output / label / "stderr.txt").read_text(encoding="utf-8")
             for line in diagnostics.splitlines():
+                if line.startswith("[resolver-evidence-v2] transport_framing_reservation="):
+                    record["transport_reservations"] = {
+                        key: int(value) for key, value in
+                        (part.split("=", 1) for part in line.split()[1:])
+                    }
+                if line.startswith("[resolver-evidence-v2] wire_bytes="):
+                    record["transport_buffers"] = {
+                        key: int(value) for key, value in
+                        (part.split("=", 1) for part in line.split()[1:])
+                    }
                 if line.startswith("[resolver-evidence-v2] stages="):
                     record["stages"] = json.loads(line.split("stages=", 1)[1])["costs"]
                 if line.startswith("[resolver-evidence-v2] counts="):
@@ -124,9 +139,9 @@ def main(binary, output):
                     record["counts"] = counts
                     assert counts["program_attempts"] == counts["automatic_type_calls"] == counts["dependency_parses"] == 0
             results.append(record)
-    for field in ["observations", "interpretations", "direct_evidence", "obligations", "failures", "matching_records"]:
+    for field in ["observations", "interpretations", "direct_evidence", "obligations", "failures", "matching_records"] if len(comparable) == 2 else []:
         assert comparable[1][field] == comparable[2][field], field
-    for domain in ["inventory", "supported_written_source", "angular", "workspace"]:
+    for domain in ["inventory", "supported_written_source", "angular", "workspace"] if len(comparable) == 2 else []:
         assert comparable[1]["coverage"][domain]["state"] == comparable[2]["coverage"][domain]["state"]
         assert comparable[1]["coverage"][domain]["omissions"] == comparable[2]["coverage"][domain]["omissions"]
     client.save(output / "comparison.json", results)
@@ -138,5 +153,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--workspace-root", type=Path)
+    parser.add_argument("--retained-mib", type=int, default=512)
+    parser.add_argument("--response-mib", type=int, nargs="+", default=[4, 32])
+    parser.add_argument("--allow-retention-refusal", action="store_true")
     options = parser.parse_args()
-    main(options.binary.resolve(strict=True), options.output.resolve())
+    main(options.binary.resolve(strict=True), options.output.resolve(),
+         options.workspace_root.resolve(strict=True) if options.workspace_root else None,
+         options.retained_mib, options.response_mib, options.allow_retention_refusal)

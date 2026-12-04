@@ -4,7 +4,7 @@ pub(crate) mod schema;
 mod state;
 mod transport;
 use crate::ir::source_observations::{
-    claim_composition::execution::{self, Output, Query, Session},
+    claim_composition::execution::{self, Query, Session},
     request_budget::{Cost, Limits, Request, Stop},
 };
 use crate::mcp::McpState;
@@ -133,6 +133,7 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
     roots.extend(state.config.additional_roots.iter().map(PathBuf::from));
     let session = Session::new(roots, effective.limits()?)?;
     let request = session.ledger();
+    request.enable_public_transport();
     state.resolver_evidence.bind(id, &request)?;
     let items = if batch {
         args["queries"]
@@ -160,12 +161,18 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
         .checked_sub(capacity)
         .ok_or_else(|| Error::resource("Response capacity overflow"))?;
     let credit = request.response_capacity(wire_capacity)?;
-    // Prepay copies and final wire storage before optional acquisition can use
-    // remaining memory. All item DTO copies share this one finite envelope.
-    let public_memory = capacity
-        .checked_mul(32)
-        .and_then(|n| n.checked_add(wire_capacity.checked_mul(4)?))
-        .ok_or(Stop::RetainedBytes)?;
+    // Protect only batch/root framing here. Each produced item prepays its own
+    // text/escaped-wire buffers, and each compact Plan protects a minimum.
+    let public_memory = framing.checked_mul(8).ok_or(Stop::RetainedBytes)?;
+    eprintln!(
+        "[resolver-evidence-v2] transport_framing_reservation={} predecessor_public_reservation={} response_allowance={}",
+        public_memory,
+        capacity
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(wire_capacity.checked_mul(4)?))
+            .ok_or(Stop::RetainedBytes)?,
+        effective.response_bytes
+    );
     let public_credit = request.reserve_nested(
         Cost {
             retained_bytes: public_memory,
@@ -200,7 +207,7 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
     let mut plans = plans.into_iter();
     let mut retained = retained;
     let mut values = Vec::new();
-    let mut outputs: Vec<Output> = Vec::new();
+    let mut transport_memory = public_memory;
     for item in items {
         let q = query(item, args);
         let result = if representation == 2 {
@@ -218,15 +225,15 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
                     "[resolver-evidence-v2] stages={}",
                     serde_json::json!({"id":id,"item":item.get("id"),"costs":output.measurements()})
                 );
-                let mut value = if representation == 2 {
-                    let (value, permits) = output.into_public();
-                    retained.extend(permits);
-                    value
-                } else {
-                    let value = output.dto().value().clone();
-                    outputs.push(output);
-                    value
-                };
+                // Both formats transfer the same owned tree. No inline clone
+                // or obsolete encoded-body owner survives into transport.
+                let (mut value, permits, memory) = output.into_public();
+                retained.extend(permits);
+                let memory = memory.expect("public item buffer reservation");
+                transport_memory = transport_memory
+                    .checked_add(memory.reserved_bytes())
+                    .ok_or(Stop::RetainedBytes)?;
+                retained.push(memory);
                 value["execution"]["requested_limits"] =
                     serde_json::to_value(&requested).expect("budget");
                 value["execution"]["effective_limits"] =
@@ -237,7 +244,15 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
         };
         if !batch {
             let dto = outcome?;
-            return transport::prepare(id, dto, &request, credit, wire_capacity, retained, outputs);
+            return transport::prepare(
+                id,
+                dto,
+                &request,
+                credit,
+                wire_capacity,
+                retained,
+                transport_memory,
+            );
         }
         values.push(match outcome{
             Ok(value)=>json!({"id":item["id"],"type":"resolver_registrations","contract_version":2,"status":"ok","result":value}),
@@ -251,7 +266,15 @@ fn execute(id: &Value, args: &Value, state: &McpState) -> Result<transport::Fram
     if representation == 2 {
         dto["representation_version"] = json!(2);
     }
-    transport::prepare(id, dto, &request, credit, wire_capacity, retained, outputs)
+    transport::prepare(
+        id,
+        dto,
+        &request,
+        credit,
+        wire_capacity,
+        retained,
+        transport_memory,
+    )
 }
 
 #[cfg(test)]

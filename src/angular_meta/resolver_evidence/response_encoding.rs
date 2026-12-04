@@ -55,9 +55,18 @@ pub(super) fn preflight(
 }
 pub(super) fn serialize(
     request: &Request,
+    value: Value,
+    reservations: Vec<Permit>,
+    measurements: Value,
+) -> Result<Output, Failure> {
+    serialize_prepaid(request, value, reservations, measurements, None)
+}
+pub(super) fn serialize_prepaid(
+    request: &Request,
     mut value: Value,
     mut reservations: Vec<Permit>,
     mut measurements: Value,
+    prepaid_transport: Option<Permit>,
 ) -> Result<Output, Failure> {
     let started = Instant::now();
     request.checkpoint_final()?;
@@ -166,6 +175,14 @@ pub(super) fn serialize(
     if size > available {
         return Err(Failure::Budget(request.stop(Stop::ResponseBytes)));
     }
+    // Reserve actual body-derived public buffers while Plan still owns its
+    // independent minimum. Retention denial can then take the protected path.
+    let transport_memory = match prepaid_transport {
+        Some(permit) => Some(permit),
+        None => request.public_transport_memory(size)?,
+    };
+    measurements["public_buffer_reservation"] =
+        serde_json::json!(transport_memory.as_ref().map_or(0, Permit::reserved_bytes));
     // Base/source/support DTO envelopes already own tree, lookup and encoded
     // buffer capacity. Keep those permits through Output; do not double charge.
     let permit = request.reserve_nested(
@@ -251,5 +268,6 @@ pub(super) fn serialize(
         bytes,
         measurements,
         _reservations: reservations,
+        transport_memory,
     })
 }

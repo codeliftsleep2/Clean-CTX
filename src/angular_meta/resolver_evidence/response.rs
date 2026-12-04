@@ -16,6 +16,7 @@ pub struct Output {
     pub(super) bytes: Vec<u8>,
     pub(super) measurements: Value,
     pub(super) _reservations: Vec<Permit>,
+    pub(super) transport_memory: Option<Permit>,
 }
 impl Output {
     pub fn dto(&self) -> &dto::OwnedDto {
@@ -25,8 +26,12 @@ impl Output {
         &self.bytes
     }
     #[cfg(feature = "resolver_evidence_v2")]
-    pub(crate) fn into_public(self) -> (Value, Vec<Permit>) {
-        (self.dto.into_value(), self._reservations)
+    pub(crate) fn into_public(self) -> (Value, Vec<Permit>, Option<Permit>) {
+        (
+            self.dto.into_value(),
+            self._reservations,
+            self.transport_memory,
+        )
     }
     pub fn measurements(&self) -> &Value {
         &self.measurements

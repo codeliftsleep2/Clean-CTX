@@ -2,6 +2,9 @@
 use super::*;
 use serde_json::json;
 use std::{path::Path, time::Duration};
+
+#[path = "resolver_evidence_e7_r3.rs"]
+mod transport_reservation_tests;
 fn limits(response: u64) -> Limits {
     Limits {
         total: Cost {

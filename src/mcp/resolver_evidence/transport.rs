@@ -1,5 +1,5 @@
 //! Lossless structured/model channels from one qualified DTO, with metered wire bytes.
-use super::{Cost, Error, Output, Request, Stop};
+use super::{Cost, Error, Request, Stop};
 use crate::ir::source_observations::request_budget::Permit;
 use serde::Serialize;
 use serde_json::Value;
@@ -7,7 +7,6 @@ use std::io::{self, Write};
 pub(super) struct Frame {
     pub wire: String,
     _retained: Vec<Permit>,
-    _outputs: Vec<Output>,
 }
 #[derive(Serialize)]
 struct Text<'a> {
@@ -29,6 +28,7 @@ struct Rpc<'a> {
 struct Counter<'a> {
     request: &'a Request,
     bytes: u64,
+    escaped: u64,
 }
 impl Write for Counter<'_> {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
@@ -39,11 +39,61 @@ impl Write for Counter<'_> {
             .bytes
             .checked_add(b.len() as u64)
             .ok_or_else(|| io::Error::other("wire overflow"))?;
+        for byte in b {
+            self.escaped = self
+                .escaped
+                .checked_add(match byte {
+                    b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
+                    0..=31 => 6,
+                    _ => 1,
+                })
+                .ok_or_else(|| io::Error::other("escaped wire overflow"))?;
+        }
         Ok(b.len())
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+struct Buffer<'a> {
+    request: &'a Request,
+    bytes: Vec<u8>,
+    limit: usize,
+}
+impl Write for Buffer<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.request
+            .checkpoint_final()
+            .map_err(|s| io::Error::other(format!("{s:?}")))?;
+        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(io::Error::other("prepaid buffer exceeded"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+fn encode(request: &Request, value: &impl Serialize, capacity: u64) -> Result<String, Error> {
+    let limit = usize::try_from(capacity).map_err(|_| Error::resource("Buffer overflow"))?;
+    let mut buffer = Buffer {
+        request,
+        bytes: Vec::with_capacity(limit),
+        limit,
+    };
+    serde_json::to_writer(&mut buffer, value).map_err(|e| Error::resource(e.to_string()))?;
+    String::from_utf8(buffer.bytes).map_err(|e| Error::invalid(e.to_string()))
+}
+fn count<'a>(request: &'a Request, value: &impl Serialize) -> Result<Counter<'a>, Error> {
+    let mut counter = Counter {
+        request,
+        bytes: 0,
+        escaped: 0,
+    };
+    serde_json::to_writer(&mut counter, value)
+        .map_err(|_| Error::resource("Deadline/overflow during transport counting"))?;
+    Ok(counter)
 }
 pub(super) fn framing_capacity(id: &Value, args: &Value, items: usize) -> Result<u64, Error> {
     // Retain a complete fixed error for every later item, plus both root scopes
@@ -75,20 +125,33 @@ pub(super) fn prepare(
     credit: crate::ir::source_observations::request_budget::response_capacity::ResponseCredit,
     capacity: u64,
     mut retained: Vec<Permit>,
-    outputs: Vec<Output>,
+    memory_capacity: u64,
 ) -> Result<Frame, Error> {
     let quantum = request.reserve_finalization(Cost::default())?;
-    let text = serde_json::to_string(&dto).map_err(|e| Error::invalid(e.to_string()))?;
-    let mut counter = Counter { request, bytes: 1 }; // newline framing
-    serde_json::to_writer(&mut counter, &rpc(id, &dto, &text))
-        .map_err(|_| Error::resource("Deadline/overflow during transport counting"))?;
-    let charged = counter.bytes.checked_add(512).ok_or(Stop::ResponseBytes)?;
+    // Count both channels without allocating a first text copy. Counted JSON
+    // includes escaped source strings exactly, including quotes/backslashes.
+    let body = count(request, &dto)?;
+    let envelope = count(request, &rpc(id, &dto, ""))?;
+    let charged = envelope
+        .bytes
+        .checked_add(body.escaped)
+        .and_then(|v| v.checked_add(513))
+        .ok_or(Stop::ResponseBytes)?;
     if charged > capacity {
         return Err(Error::resource(
             "Minimum truthful structured/text response exceeds public capacity",
         ));
     }
-    // The adapter reserved all DTO-copy and wire capacity before optional work.
+    let text_capacity = body.bytes.checked_add(512).ok_or(Stop::RetainedBytes)?;
+    if text_capacity
+        .checked_add(charged)
+        .ok_or(Stop::RetainedBytes)?
+        > memory_capacity
+    {
+        return Err(Error::resource(
+            "Actual public buffers exceed owned item/framing reservations",
+        ));
+    }
     retained.push(quantum);
     credit.commit(charged)?;
     // Refresh aggregate transport accounting without changing any claim, scope,
@@ -102,9 +165,8 @@ pub(super) fn prepare(
     ] {
         dto["execution"][key] = snapshot[key].clone();
     }
-    let text = serde_json::to_string(&dto).map_err(|e| Error::invalid(e.to_string()))?;
-    let wire =
-        serde_json::to_string(&rpc(id, &dto, &text)).map_err(|e| Error::invalid(e.to_string()))?;
+    let text = encode(request, &dto, text_capacity)?;
+    let wire = encode(request, &rpc(id, &dto, &text), charged)?;
     if wire.len() as u64 + 1 > charged {
         return Err(Error::resource(
             "Transport framing exceeded its reservation",
@@ -112,15 +174,17 @@ pub(super) fn prepare(
     }
     request.checkpoint_final()?;
     eprintln!(
-        "[resolver-evidence-v2] wire_bytes={} charged_wire_bytes={} retained_peak={} active_peak={}",
+        "[resolver-evidence-v2] wire_bytes={} charged_wire_bytes={} retained_peak={} active_peak={} public_buffer_reservation={} text_capacity={} wire_capacity={}",
         wire.len() + 1,
         charged,
         request.snapshot().retained_peak,
-        request.snapshot().active_peak
+        request.snapshot().active_peak,
+        memory_capacity,
+        text_capacity,
+        charged
     );
     Ok(Frame {
         wire,
         _retained: retained,
-        _outputs: outputs,
     })
 }

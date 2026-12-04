@@ -102,6 +102,8 @@ struct State {
     retained_released: u64,
     response_reserved: u64,
     directory_entry_events: u64,
+    #[cfg(feature = "angular")]
+    public_transport: bool,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct WorkCounts {
@@ -232,6 +234,8 @@ impl Request {
                     retained_released: 0,
                     response_reserved: 0,
                     directory_entry_events: 0,
+                    #[cfg(feature = "angular")]
+                    public_transport: false,
                 }),
                 integrated: false,
             }),
