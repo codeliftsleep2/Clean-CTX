@@ -234,7 +234,13 @@ impl Session {
         let mut source_late = 0u64;
         let capture_context = if stopped.is_none() && !inventory.files.is_empty() {
             match bounded::CaptureContext::new(&self.request, &self.roots) {
-                Ok(Some(context)) => Some(context),
+                Ok(Some(context)) => {
+                    Some(context.with_predicate(if query.direction == "forward" {
+                        crate::ir::source_observations::Predicate::RouteLiteral(&query.selector)
+                    } else {
+                        crate::ir::source_observations::Predicate::WrittenReference(&query.selector)
+                    }))
+                }
                 Ok(None) => {
                     failures.push("capture root identity unavailable".into());
                     None

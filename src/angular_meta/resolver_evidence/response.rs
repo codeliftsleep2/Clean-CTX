@@ -4,7 +4,7 @@ use super::{
     scope_tables::{self, List},
 };
 use crate::ir::source_observations::{
-    bounded,
+    Relevance, bounded,
     request_budget::{Cost, Permit, Request, Stop},
 };
 use serde_json::{Value, json};
@@ -151,6 +151,9 @@ pub(super) fn finish(
         && inventory_current
         && sources.len() == inventory.files.len()
         && !sources.is_empty();
+    let mut irrelevant = 0u64;
+    let mut potential = 0u64;
+    let mut direct = 0u64;
     // Validate every independently owned source before optional proof work can
     // consume remaining validation capacity. Credits were reserved before expansion.
     for (source_index, source) in sources.into_iter().enumerate() {
@@ -196,22 +199,31 @@ pub(super) fn finish(
                     ));
             }
         }
-        if !source.source.omissions().is_empty() {
-            complete = false;
-            for omission in source.source.omissions() {
-                value["coverage"]["supported_written_source"]["omissions"]
-                    .as_array_mut()
-                    .expect("array")
-                    .push(dto::issue(
-                        "unsupported_container",
-                        "written_source_scan",
-                        &source_id,
-                        format!(
-                            "{:?} at {}..{}",
-                            omission.reason, omission.span.start, omission.span.end
-                        ),
-                    ));
+        for omission in source.source.omissions() {
+            match omission.relevance {
+                Some(Relevance::Irrelevant) => {
+                    irrelevant += 1;
+                    continue;
+                }
+                Some(Relevance::Potential) => potential += 1,
+                Some(Relevance::Direct) => direct += 1,
+                None => {}
             }
+            complete = false;
+            value["coverage"]["supported_written_source"]["omissions"]
+                .as_array_mut()
+                .expect("array")
+                .push(dto::issue(
+                    "unsupported_container",
+                    "written_source_scan",
+                    &source_id,
+                    format!(
+                        "{} at {}..{}",
+                        omission.reason.public_detail(),
+                        omission.span.start,
+                        omission.span.end
+                    ),
+                ));
         }
         for support in source.support {
             let mut bytes = 0u64;
@@ -361,6 +373,14 @@ pub(super) fn finish(
         timings.insert("scope_tables".into(), json!(tables));
         timings.insert("scope_table_entries".into(), json!(entries));
     }
+    timings.insert(
+        "omission_relevance".into(),
+        json!({
+            "provably_irrelevant": irrelevant,
+            "potentially_relevant": potential,
+            "directly_relevant": direct,
+        }),
+    );
     timings.insert(
         "serving_validation_and_dto_us".into(),
         json!(validation_time.elapsed().as_micros()),

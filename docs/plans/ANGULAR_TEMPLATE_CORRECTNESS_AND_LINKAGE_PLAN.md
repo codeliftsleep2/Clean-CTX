@@ -327,7 +327,7 @@ Completion: Component and Template queries link correctly regardless of filename
 1. Preserve neutral UsesSelector facts for component elements under both legacy and modern control flow.
 2. Produce facts from the ordered model, never rendered skeleton text.
 3. Own neutral facts by the template file.
-4. Resolve unique selector declarations within effective scope.
+4. Derive the exact owner's Angular visibility from admitted composition and match supported selectors within that set.
 5. Derive typed UsesComponent at query time unless dependency tracking is explicitly approved.
 6. Hydrate component declarations when the query contract authorizes it and merge hydration diagnostics.
 7. Keep absent or ambiguous selectors neutral.
@@ -542,7 +542,7 @@ This section supersedes assumptions in the earlier Phase 4-6 outline where the l
 | External Template | Structured `templateUrl` plus the declaring TypeScript path resolves the target. The authoritative public name is the existing canonical physical/semantic-owner path. Workspace-relative paths are presentation only; basename and final-segment identities are rejected. |
 | Inline Template | Structured `template:` owned by one Component declaration. Its authoritative name is the declaring file's canonical physical/semantic-owner path plus a deterministic Component-scoped inline discriminator. |
 | Selector reference | Required `angular/SelectorRef/<written-element-selector>`. It is neutral evidence and never a Component declaration identity. |
-| Resolved child Component | Existing `angular/Component/<class-name>` declaration occurrence reached through an authoritative `HasSelector` declaration edge and exact scope/discovery rules. |
+| Resolved child Component | The exact visible `angular/Component/<class-name>` declaration occurrence with current `HasSelector` evidence and no competing visible Component match. |
 
 ### Phase 4 contract - approved
 
@@ -571,8 +571,8 @@ This section supersedes assumptions in the earlier Phase 4-6 outline where the l
 - A plain evidence-free WorkspaceIndex triple is insufficient: same-file duplicate uses under different conditions collapse. Do not persist it until occurrence ownership is represented correctly.
 - Recommended smallest model: derive selector occurrences and typed component-use answers ephemerally during the authorized query, returning neutral occurrence records with structural context. Do not persist `UsesComponent`.
 - If durable neutral selector edges are later required, approve template-specific occurrence evidence, its edge-key identity, durable encoding, producer compatibility, and template-file lifecycle first. This would be a genuinely distinct template-source authority and may justify a distinct producer key; convenience does not.
-- Resolve a typed child only when exactly one authoritative in-scope Component declaration owns the written selector and authorized discovery completed sufficiently for that claim.
-- Zero matches, multiple matches, incomplete discovery, failed discovery, and unsupported extraction remain neutral and carry distinct diagnostics.
+- Resolve a typed child only when proved owner visibility contains one exact Component whose current `HasSelector` evidence matches the occurrence. Workspace discovery nominates sources and reports its own coverage.
+- Preserve neutral occurrence evidence in all cases. Qualify exclusions, Component conflicts, unresolved visibility, discovery failures, and unsupported extraction separately. Multiple visible matching directives may co-occur.
 - Typed refinement never removes neutral evidence.
 - A child selector change or declaration removal affects the next query-time answer without persisting a stale cross-file edge.
 - Legacy, modern, and mixed nesting use the same selector occurrence model.
@@ -646,7 +646,7 @@ angular/Template/<canonical-template-id>
 angular/SelectorRef/<written-selector>
 ```
 
-The generic MCP edge schema may omit occurrence evidence for relationships that do not have it. Every Phase 5 occurrence-derived `UsesSelector` and `UsesComponent` result MUST carry `evidence.template_occurrence`; discarding that evidence would collapse distinct same-selector uses. The response edge shape is:
+The generic MCP edge schema may omit occurrence evidence for relationships that do not have it. Every Phase 5 occurrence-derived `UsesSelector`, `UsesComponent`, and `UsesDirective` result MUST carry `evidence.template_occurrence` to distinguish separate uses of the same selector. The response edge shape is:
 
 ```json
 {
@@ -668,13 +668,15 @@ The generic MCP edge schema may omit occurrence evidence for relationships that 
     },
     "resolution": {
       "status": "unique",
-      "discovery_complete": true
+      "discovery_complete": true,
+      "visibility": "established",
+      "owner": {"domain": "angular", "entity_type": "Component", "name": "Parent", "file": "/abs/path/parent.ts"}
     }
   }
 }
 ```
 
-When and only when authorized Component discovery is complete and exactly one in-scope `HasSelector` declaration matches the written selector, the same occurrence may additionally produce:
+When complete owner visibility establishes exactly one matching Component with current `HasSelector` evidence, the same occurrence may additionally produce:
 
 ```text
 angular/Component/<parent-class>
@@ -682,35 +684,37 @@ angular/Component/<parent-class>
 angular/Component/<unique-child-class>
 ```
 
-The typed edge carries the same required occurrence evidence and never replaces the neutral edge. The authoritative neutral `UsesSelector` result remains queryable and present when `UsesComponent` adds uniquely resolved knowledge.
+Every typed edge carries the same occurrence evidence. The neutral `UsesSelector` result remains queryable alongside typed results for the occurrence.
 
 #### Resolution and diagnostics
 
-- `unique`: exactly one authoritative Component declaration and discovery complete; emit neutral plus typed evidence.
-- `unresolved`: discovery complete and zero declarations; emit neutral evidence only.
-- `ambiguous`: discovery complete and multiple declarations; emit neutral evidence plus candidate identities.
-- `incomplete`: discovery is partial; emit neutral evidence and do not type even when one candidate is currently visible.
+- `unique`: complete owner visibility and exactly one matching declaration.
+- `multiple`: complete owner visibility and multiple matching declarations, with at most one Component. Emit one typed edge per matching declaration.
+- `unresolved`: complete owner visibility and zero matches for the supported selector. The visibility qualifier is `excluded`.
+- `ambiguous`: multiple matching Components. Preserve the conflicting candidates and withhold `UsesComponent`. Complete owner visibility still permits independently established `UsesDirective` edges.
+- `incomplete`: the owner's visibility cannot be fully established. Preserve neutral occurrence evidence and disclose unresolved visibility.
 - `failed`: authorized discovery failed; emit neutral evidence with the failure diagnostic.
 - `unsupported`: the template could be read but occurrence/control extraction could not establish the required structure; do not fabricate occurrences.
 
-Capability may be established for the exact neutral occurrence query when occurrences were extracted. Typed capability may be established for returned unique refinements. Neither statement establishes workspace completeness.
+The visibility qualifier is `established` for matches in a complete owner scope, `excluded` for no match in that scope, and `unresolved` for incomplete composition or selector evidence. Workspace discovery can nominate contributors. Visibility requires admitted Angular composition for the exact template owner, including current standalone imports or NgModule declarations, imports, exports and supported transitive re-exports. These results establish only the supported occurrence in that owner scope.
 
 #### Lifecycle and ownership
 
 - The current Template source owns occurrence extraction.
 - The declaring Component supplies the parent identity through current `HasTemplate` evidence.
-- Child Component declarations supply selector candidates through current `HasSelector` evidence.
+- A shared external Template has one canonical Template identity. Resolve each exact `HasTemplate` owner independently, including when owners share an occurrence span. The resolution evidence identifies its owner.
+- Current exact Component and Directive declarations in the owner's proved visible set supply supported simple element selectors. Unsupported selector forms and unresolved, stale or cyclic composition leave visibility qualified.
 - Because the typed answer depends on all three authorities, it is recomputed per authorized query and has no arbitrary durable file owner.
 - Edit, replacement, deletion, restoration, refresh, selector change, or ambiguity changes are observed from current source/index state; no Phase 5 producer generation is introduced.
 - Response occurrence ordinals are assigned after source-order sorting and are presentation handles only. Byte spans plus Template identity are the within-snapshot occurrence key.
 
 #### Approved Phase 5 decisions
 
-1. Public relations are `UsesSelector` and `UsesComponent`.
+1. Public relations are `UsesSelector`, `UsesComponent`, and `UsesDirective` through generic relationship queries.
 2. Neutral identity is `angular/SelectorRef/<written-selector>`.
 3. Occurrence evidence is optional generically but required on every occurrence-derived Phase 5 edge.
 4. Spans are `[start_byte, end_byte)`, zero-based UTF-8 byte offsets.
-5. Each occurrence retains its neutral result and may add one typed result only after unique, complete resolution.
+5. Each occurrence retains its neutral result. Complete owner visibility permits all matching Directive refinements and at most one Component refinement. Conflicting Component matches withhold the Component refinement.
 6. All Phase 5 relationships are query-time-only: no durable selector edges, producer key, generation change, or snapshot state.
 7. Phase 5 introduces no broader shared abstraction; architectural generalization is deferred to the Meta-Layer Architectural Hardening / Semantic Synthesis investigation.
 
@@ -720,9 +724,9 @@ Capability may be established for the exact neutral occurrence query when occurr
 - Existing explicit batch retrieval remains the supported composition mechanism during Phases 4-5.
 - A singular `includeTemplate` option remains deferred. If later approved, it must define budget ownership, item-local errors, missing targets, deduplication, and response growth.
 - Exact returned `HasTemplate` or uniquely refined component-use evidence may set `capability_established=true` for that exact relation/query.
-- `source_complete=true` requires completed authorized discovery for every source class relevant to that exact query. A non-empty result is insufficient.
+- `source_complete=true` requires completed authorized discovery and the applicable current template and owner-visibility evidence for that exact query. A non-empty result is insufficient.
 - Zero results never assert absence when discovery is partial or failed.
-- Template-specific partiality reasons include: `linked_template_missing`, `component_discovery_incomplete`, `template_discovery_incomplete`, `template_parse_unsupported`, `selector_unresolved`, `selector_ambiguous`, and `semantic_publication_failed`.
+- Template-specific partiality reasons include `linked_template_missing`, `component_discovery_incomplete`, `template_discovery_incomplete`, `template_parse_unsupported`, `template_visibility_unresolved`, `selector_unresolved`, `selector_ambiguous`, and `semantic_publication_failed`.
 - Missing external targets retain their neutral `HasTemplate` reference and report missing target state.
 - Skeleton responses disclose fidelity omissions. Low declares aggregate/unordered semantics; Medium declares omitted comments; raw passthrough/verbatim remains byte-exact and uncompressed.
 - Alternative-query guidance remains available only when it points to a sound neutral query.
@@ -752,7 +756,7 @@ Capability may be established for the exact neutral occurrence query when occurr
 4. Implement `HasTemplate` through the existing structured Angular semantic producer; bump only `AngularSemantic`.
 5. Enrich the ordered authority with selector occurrence/span/control ancestry without changing its verified rendering projection.
 6. Freeze the Phase 5 occurrence response/evidence contract and add RED tests for unique, missing, ambiguous, legacy, modern, mixed, replacement, and child-selector lifecycle.
-7. Implement neutral query-time selector evidence and unique typed refinement using existing discovery/hydration mechanics.
+7. Implement neutral query-time selector evidence and owner-scoped typed refinement using existing hydration and admitted composition.
 8. Add Phase 6 coverage, diagnostics, and fidelity omission metadata locally to the Angular surfaces.
 9. Perform the final architectural audit, authoritative user-run verification gate, then one batched live MCP field pilot.
 

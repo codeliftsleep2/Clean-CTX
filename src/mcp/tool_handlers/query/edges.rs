@@ -183,6 +183,15 @@ fn try_prepare_forward_edges(
             .and_then(|value| value.as_array().cloned())
             .unwrap_or_default();
         let stored_count = edges.len();
+        #[cfg(feature = "angular")]
+        let (has_angular_declaration_evidence, host_composition) = {
+            let (queries, found, composition) =
+                super::angular_member_queries::forward(index, &resolved, scope.as_ref());
+            edges.extend(queries);
+            (found, composition)
+        };
+        #[cfg(not(feature = "angular"))]
+        let has_angular_declaration_evidence = false;
         if let (Some(exact), Some(catalog)) = (identity.exact(), angular_catalog.as_ref()) {
             edges.extend(catalog.forward(&exact.domain, &exact.entity_type, &exact.name));
         }
@@ -211,6 +220,10 @@ fn try_prepare_forward_edges(
             "count": count,
             "resolved_identity": resolved_identity,
         });
+        #[cfg(feature = "angular")]
+        if !host_composition.is_empty() {
+            structured["host_directive_composition"] = Value::Array(host_composition);
+        }
         if exact_identity {
             structured["coverage"] = exact_identity_coverage(
                 index,
@@ -225,7 +238,7 @@ fn try_prepare_forward_edges(
             &mut structured,
             &resolved,
             angular_catalog.as_deref(),
-            classification_complete,
+            classification_complete && !has_angular_declaration_evidence,
             CapabilityDirection::Forward,
         );
         if let Some(discovery) = discovery_field(&hydration) {
@@ -448,7 +461,7 @@ fn needs_angular_template_resolution(identity: &IdentityRequest) -> bool {
         exact.domain == "angular"
             && matches!(
                 exact.entity_type.as_str(),
-                "Component" | "Template" | "SelectorRef"
+                "Component" | "Directive" | "Template" | "SelectorRef"
             )
     })
 }

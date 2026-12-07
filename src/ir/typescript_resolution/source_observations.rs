@@ -9,6 +9,9 @@ pub use crate::angular_meta::written_claim_composition as claim_composition;
 pub(crate) mod bounded;
 #[path = "capture_bounded.rs"]
 mod capture_bounded;
+#[path = "observation_omissions.rs"]
+mod observation_omissions;
+pub(crate) use observation_omissions::{Predicate, Relevance};
 #[path = "request_budget.rs"]
 pub mod request_budget;
 use std::{
@@ -59,13 +62,30 @@ pub enum OmissionReason {
     DuplicatePath,
     DuplicateResolve,
     DuplicateMappingKey,
-    UnsupportedContainer,
+    UnsupportedRouteMembers,
+    NonLiteralResolve,
+    UnsupportedResolveMembers,
     UnsupportedPath,
+}
+impl OmissionReason {
+    #[cfg(feature = "angular")]
+    pub(crate) fn public_detail(&self) -> &'static str {
+        match self {
+            Self::UnsupportedRouteMembers
+            | Self::NonLiteralResolve
+            | Self::UnsupportedResolveMembers => "UnsupportedContainer",
+            Self::DuplicatePath => "DuplicatePath",
+            Self::DuplicateResolve => "DuplicateResolve",
+            Self::DuplicateMappingKey => "DuplicateMappingKey",
+            Self::UnsupportedPath => "UnsupportedPath",
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Omission {
     pub span: Span,
     pub reason: OmissionReason,
+    pub(crate) relevance: Option<Relevance>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -204,15 +224,22 @@ fn pairs<'a>(
     }
     Some(groups)
 }
-fn expression(node: tree_sitter::Node<'_>, source: &str) -> WrittenExpression {
-    fn reference(node: tree_sitter::Node<'_>) -> bool {
-        node.kind() == "identifier"
-            || (node.kind() == "member_expression"
-                && node.child_by_field_name("object").is_some_and(reference)
-                && node
-                    .child_by_field_name("property")
-                    .is_some_and(|p| p.kind() == "property_identifier"))
+fn reference(mut node: tree_sitter::Node<'_>) -> bool {
+    while node.kind() == "member_expression" {
+        if !node
+            .child_by_field_name("property")
+            .is_some_and(|property| property.kind() == "property_identifier")
+        {
+            return false;
+        }
+        let Some(object) = node.child_by_field_name("object") else {
+            return false;
+        };
+        node = object;
     }
+    node.kind() == "identifier"
+}
+fn expression(node: tree_sitter::Node<'_>, source: &str) -> WrittenExpression {
     let text = source[node.byte_range()].to_owned();
     if reference(node) {
         WrittenExpression::ReferenceText {
@@ -233,6 +260,15 @@ fn extract(root: tree_sitter::Node<'_>, source: &str) -> (Vec<MappingObservation
 fn extract_with(
     root: tree_sitter::Node<'_>,
     source: &str,
+    visit: impl FnMut() -> bool,
+) -> (Vec<MappingObservation>, Vec<Omission>) {
+    extract_for(root, source, None, visit)
+}
+
+fn extract_for(
+    root: tree_sitter::Node<'_>,
+    source: &str,
+    predicate: Option<Predicate<'_>>,
     mut visit: impl FnMut() -> bool,
 ) -> (Vec<MappingObservation>, Vec<Omission>) {
     let mut records = Vec::new();
@@ -247,23 +283,31 @@ fn extract_with(
         if object.kind() != "object" {
             continue;
         }
-        let omit = |reason| Omission {
+        let omit = |reason, relevance| Omission {
             span: Span::of(object),
             reason,
+            relevance,
         };
+        let container_relevance = || predicate.map(|p| p.container(object, source));
         let Some(fields) = pairs(object, source) else {
-            omissions.push(omit(OmissionReason::UnsupportedContainer));
+            omissions.push(omit(
+                OmissionReason::UnsupportedRouteMembers,
+                container_relevance(),
+            ));
             continue;
         };
         let (Some(paths), Some(resolves)) = (fields.get("path"), fields.get("resolve")) else {
             continue;
         };
         if paths.len() != 1 {
-            omissions.push(omit(OmissionReason::DuplicatePath));
+            omissions.push(omit(OmissionReason::DuplicatePath, container_relevance()));
             continue;
         }
         if resolves.len() != 1 {
-            omissions.push(omit(OmissionReason::DuplicateResolve));
+            omissions.push(omit(
+                OmissionReason::DuplicateResolve,
+                container_relevance(),
+            ));
             continue;
         }
         let path = paths[0].child_by_field_name("value").expect("pair value");
@@ -271,18 +315,24 @@ fn extract_with(
             .then(|| key(path, source))
             .flatten()
         else {
-            omissions.push(omit(OmissionReason::UnsupportedPath));
+            omissions.push(omit(OmissionReason::UnsupportedPath, container_relevance()));
             continue;
         };
         let resolve = resolves[0]
             .child_by_field_name("value")
             .expect("pair value");
         if resolve.kind() != "object" {
-            omissions.push(omit(OmissionReason::UnsupportedContainer));
+            omissions.push(omit(
+                OmissionReason::NonLiteralResolve,
+                predicate.map(|p| p.route_mapping(&route_path, resolve, source)),
+            ));
             continue;
         }
         let Some(mappings) = pairs(resolve, source) else {
-            omissions.push(omit(OmissionReason::UnsupportedContainer));
+            omissions.push(omit(
+                OmissionReason::UnsupportedResolveMembers,
+                predicate.map(|p| p.route_mapping(&route_path, resolve, source)),
+            ));
             continue;
         };
         for (name, mappings) in mappings {
@@ -290,6 +340,9 @@ fn extract_with(
                 omissions.push(Omission {
                     span: Span::of(resolve),
                     reason: OmissionReason::DuplicateMappingKey,
+                    relevance: predicate.map(|predicate| {
+                        predicate.duplicate_mapping(&route_path, &mappings, source)
+                    }),
                 });
                 continue;
             }
@@ -316,6 +369,10 @@ fn extract_with(
 #[cfg(test)]
 #[path = "../../tests/ir/written_source_observations_e2.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/ir/resolver_predicate_omissions.rs"]
+mod predicate_tests;
 
 #[cfg(test)]
 #[path = "../../tests/ir/written_source_observation_measurements_e2.rs"]

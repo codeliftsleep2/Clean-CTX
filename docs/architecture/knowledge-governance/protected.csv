@@ -84,6 +84,9 @@ AUTH.ANGULAR_MEMBER_IDENTITY,qualification,standing,B11-standing
 AUTH.ANGULAR_MEMBER_IDENTITY,statement,contract,B11-1
 AUTH.ANGULAR_MEMBER_IDENTITY,qualification,accepted_scope,B11-2
 AUTH.ANGULAR_MEMBER_IDENTITY,verification_obligation,exit,B11-3
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_signal_query,ANGULAR-written-signal-query
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_decorator_query,ANGULAR-written-decorator-query
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_host_directive,ANGULAR-written-host-directive
 AUTH.ANGULAR_NESTED_CONFIG,qualification,standing,B11-standing
 AUTH.ANGULAR_NESTED_CONFIG,statement,contract,B11-1
 AUTH.ANGULAR_NESTED_CONFIG,constraint,unsupported,B11-2
@@ -103,6 +106,7 @@ AUTH.ANGULAR_RESOLVER,scope,written_membership,B11-resolver-policy
 AUTH.ANGULAR_RESOLVER,constraint,native_declaration_identity,B11-resolver-policy
 AUTH.ANGULAR_RESOLVER,qualification,current_source_bounds,B11-current-source-bounds
 AUTH.ANGULAR_RESOLVER,verification_obligation,public_keys_and_current_producer,RESOLVER-questions
+AUTH.ANGULAR_RESOLVER,constraint,predicate_qualifications,RESOLVER-predicate-qualification
 AUTH.ANGULAR_ROUTE_PROVIDERS,statement,,whole
 AUTH.ANGULAR_STRING_TOKENS,qualification,standing,B11-standing
 AUTH.ANGULAR_STRING_TOKENS,statement,contract,B11-policy-1

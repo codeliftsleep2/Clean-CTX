@@ -1,0 +1,277 @@
+//! Request-local bridge from admitted composition to template selector evidence.
+use crate::angular_meta::{
+    decorators::ClassKind,
+    module_metadata::visibility::{Visibility, standalone_owner},
+};
+use crate::ir::typescript_resolution::{
+    DeclarationId, TypeScriptAuthority, declaration_facets::ExpressionValue, string_value::decode,
+};
+use crate::layers::meta::{
+    canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
+    semantic::{EntityRef, SemanticRelation},
+};
+use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Default)]
+pub(super) struct Selectors {
+    complete: bool,
+    by_tag: BTreeMap<String, Vec<EntityRef>>,
+}
+
+impl Selectors {
+    pub(super) fn complete(&self) -> bool {
+        self.complete
+    }
+
+    pub(super) fn candidates(&self, tag: &str) -> &[EntityRef] {
+        self.by_tag.get(tag).map_or(&[], Vec::as_slice)
+    }
+}
+
+type SourceSnapshots = HashMap<std::path::PathBuf, Option<(String, String)>>;
+
+#[derive(Default)]
+pub(super) struct Evidence<'a> {
+    snapshots: SourceSnapshots,
+    authorities: HashMap<String, Option<&'a TypeScriptAuthority>>,
+}
+
+impl<'a> Evidence<'a> {
+    fn authority(
+        &mut self,
+        index: &'a WorkspaceIndex,
+        file: &str,
+    ) -> Option<&'a TypeScriptAuthority> {
+        *self
+            .authorities
+            .entry(file.to_owned())
+            .or_insert_with(|| index.retained_typescript_authority(file))
+    }
+}
+
+pub(super) fn for_owner<'a>(
+    index: &'a WorkspaceIndex,
+    owner: &EntityRef,
+    scope: Option<&WorkspaceScope>,
+    inline_source_hash: Option<&str>,
+    evidence: &mut Evidence<'a>,
+) -> Option<Selectors> {
+    let file = owner.file.as_deref()?;
+    let authority = evidence.authority(index, file)?;
+    let mut owners = authority.declarations.iter().filter(|id| {
+        id.source == authority.source && id.name == owner.name && id.kind == "class_declaration"
+    });
+    let id = owners.next()?;
+    if owners.next().is_some()
+        || inline_source_hash.is_some_and(|hash| hash != id.source_hash)
+        || crate::angular_meta::class_role_authority::declaration_role(authority, id)
+            != Some(ClassKind::Component)
+    {
+        return None;
+    }
+    let standalone = standalone_owner(authority, id)?;
+    let admits = |id: &DeclarationId| {
+        scope.is_none_or(|scope| id.source.to_str().is_some_and(|file| scope.admits(file)))
+    };
+    let (composition_authority, composition_owner) = if standalone {
+        (authority, id)
+    } else {
+        let canonical = CanonicalDeclaration::from(id);
+        let mut declaring = index.reverse_edges_by_identity("angular", "Component", &owner.name)
+            .into_iter().filter(|edge| edge.relation == SemanticRelation::DeclaresInModule &&
+                matches!(&edge.object.canonical, Some(CanonicalEndpoint::Declaration { declaration, .. }) if *declaration == canonical));
+        let edge = declaring.next()?;
+        if declaring.next().is_some() {
+            return None;
+        }
+        let module_file = edge.subject.file.as_deref()?;
+        if scope.is_some_and(|scope| !scope.admits(module_file)) {
+            return None;
+        }
+        let authority = evidence.authority(index, module_file)?;
+        let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &edge.subject.canonical
+        else {
+            return None;
+        };
+        let module = authority
+            .declaration_facets
+            .iter()
+            .map(|facet| &facet.declaration)
+            .find(|id| CanonicalDeclaration::from(*id) == *declaration)?;
+        (authority, module)
+    };
+    let metadata_current =
+        |id: &DeclarationId,
+         metadata: &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet| {
+            // Escaped property spellings and indirect metadata objects have no
+            // complete field-absence proof in the retained field filter.
+            matches!(metadata.value, ExpressionValue::Object(_))
+                && argument(id, metadata, &mut evidence.snapshots)
+                    .is_some_and(|source| !source.contains('\\'))
+        };
+    let visible = Visibility::derive(
+        composition_authority,
+        composition_owner,
+        !standalone,
+        admits,
+        metadata_current,
+    );
+    if !visible.declarations.contains(id) {
+        return None;
+    }
+    let mut result = Selectors {
+        complete: visible.complete,
+        by_tag: BTreeMap::new(),
+    };
+    for id in &visible.declarations {
+        let Some((kind, metadata)) = visible.metadata(id) else {
+            result.complete = false;
+            continue;
+        };
+        let kind = match kind {
+            ClassKind::Component => "Component",
+            ClassKind::Directive => "Directive",
+            ClassKind::Pipe => continue,
+            _ => {
+                result.complete = false;
+                continue;
+            }
+        };
+        let file = crate::dictionary::path::canonical_identity_key(id.source.to_str()?);
+        if scope.is_some_and(|scope| !scope.admits(&file)) {
+            result.complete = false;
+            continue;
+        }
+        let Some(selector) = selector(id, metadata, &mut evidence.snapshots) else {
+            result.complete = false;
+            continue;
+        };
+        if kind == "Component" && !has_current_selector(index, evidence, id, &file, &selector) {
+            result.complete = false;
+            continue;
+        }
+        let mut target = EntityRef::new("angular", kind, &id.name);
+        target.file = Some(file);
+        target.canonical = Some(CanonicalEndpoint::Declaration {
+            declaration: id.into(),
+            site: None,
+        });
+        result.by_tag.entry(selector).or_default().push(target);
+    }
+    Some(result)
+}
+
+fn has_current_selector<'a>(
+    index: &'a WorkspaceIndex,
+    evidence: &mut Evidence<'a>,
+    id: &DeclarationId,
+    file: &str,
+    selector: &str,
+) -> bool {
+    // The existing public HasSelector carrier is name/file based. Join it
+    // only to the one physical declaration with that name in this snapshot.
+    let Some(authority) = evidence.authority(index, file) else {
+        return false;
+    };
+    let mut declarations = authority.declarations.iter().filter(|candidate| {
+        candidate.source == id.source
+            && candidate.name == id.name
+            && matches!(
+                candidate.kind.as_str(),
+                "class_declaration" | "abstract_class_declaration"
+            )
+    });
+    if declarations.next() != Some(id) || declarations.next().is_some() {
+        return false;
+    }
+    let edges = index.forward_edges_by_identity("angular", "Component", &id.name);
+    let mut selectors = edges.into_iter().filter(|edge| {
+        edge.relation == SemanticRelation::HasSelector && edge.subject.file.as_deref() == Some(file)
+    });
+    selectors
+        .next()
+        .is_some_and(|edge| edge.object.name == selector)
+        && selectors.next().is_none()
+}
+
+fn selector(
+    id: &DeclarationId,
+    metadata: &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
+    snapshots: &mut SourceSnapshots,
+) -> Option<String> {
+    // The admitted facet chooses the exact decorator argument. Read and hash the
+    // same bytes used for the selector, including for cross-file declarations.
+    if !matches!(metadata.value, ExpressionValue::Object(_)) {
+        return None;
+    }
+    let argument = argument(id, metadata, snapshots)?;
+    let wrapped = format!("({argument})");
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::compression::language::safe_typescript_language()?)
+        .ok()?;
+    let tree = parser.parse(&wrapped, None)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let object = root.named_child(0)?.named_child(0)?.named_child(0)?;
+    if object.kind() != "object" {
+        return None;
+    }
+    let mut found = None;
+    let mut cursor = object.walk();
+    for member in object.named_children(&mut cursor) {
+        if member.kind() == "comment" {
+            continue;
+        }
+        if member.kind() != "pair" {
+            return None;
+        }
+        let key = member.child_by_field_name("key")?;
+        let text = key.utf8_text(wrapped.as_bytes()).ok()?;
+        let key = match key.kind() {
+            "property_identifier" if !text.contains('\\') => text.to_owned(),
+            "string" => decode(text)?,
+            _ => return None,
+        };
+        if key != "selector" {
+            continue;
+        }
+        let value = member.child_by_field_name("value")?;
+        if found.is_some() || value.kind() != "string" {
+            return None;
+        }
+        found = decode(value.utf8_text(wrapped.as_bytes()).ok()?);
+        found.as_ref()?;
+    }
+    found.filter(|selector| {
+        selector
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+            && selector
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+fn argument<'a>(
+    id: &DeclarationId,
+    metadata: &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
+    snapshots: &'a mut SourceSnapshots,
+) -> Option<&'a str> {
+    let (source, hash) = snapshots
+        .entry(id.source.clone())
+        .or_insert_with(|| {
+            let source = std::fs::read_to_string(&id.source).ok()?;
+            let hash = crate::cache::content_hash(source.as_bytes());
+            Some((source, hash))
+        })
+        .as_ref()?;
+    if hash != &id.source_hash {
+        return None;
+    }
+    source.get(metadata.start..metadata.end)
+}

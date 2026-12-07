@@ -45,6 +45,8 @@ impl Catalog {
         let mut diagnostics = Vec::new();
         let mut sources = Vec::new();
         let mut seen_links = BTreeSet::new();
+        #[cfg(feature = "angular")]
+        let mut visibility_evidence = Default::default();
         for (_, _, component_name) in component_keys {
             #[cfg(test)]
             super::work_metrics::record_angular_component_considered();
@@ -69,7 +71,7 @@ impl Catalog {
                 if !seen_links.insert(link_key) {
                     continue;
                 }
-                let Some(source) = template_source(state, link) else {
+                let Some((source, inline_source_hash)) = template_source(state, link) else {
                     sources.push(TemplateSourceStatus {
                         component: link.subject.clone(),
                         template: link.object.clone(),
@@ -88,10 +90,30 @@ impl Catalog {
                 );
                 let ordered = crate::angular_meta::template_ordered::extract(&source);
                 let available = ordered.is_supported();
+                let selectors = ordered.selector_occurrences();
+                #[cfg(feature = "angular")]
+                let visibility = if available && !selectors.is_empty() {
+                    super::angular_visibility::for_owner(
+                        index,
+                        &link.subject,
+                        scope,
+                        inline_source_hash.as_deref(),
+                        &mut visibility_evidence,
+                    )
+                    .unwrap_or_default()
+                } else {
+                    Default::default()
+                };
+                #[cfg(not(feature = "angular"))]
+                let visibility = {
+                    let _ = inline_source_hash;
+                    UnavailableVisibility
+                };
+                let visibility_complete = visibility.complete();
                 sources.push(TemplateSourceStatus {
                     component: link.subject.clone(),
                     template: link.object.clone(),
-                    available,
+                    available: available && (selectors.is_empty() || visibility_complete),
                 });
                 if !available {
                     diagnostics.push(json!({
@@ -101,24 +123,35 @@ impl Catalog {
                     }));
                     continue;
                 }
-                for (ordinal, occurrence) in ordered.selector_occurrences().iter().enumerate() {
-                    let candidates =
-                        selector_candidates(index, scope, &occurrence.written_selector);
-                    let status = if !discovery_complete {
+                for (ordinal, occurrence) in selectors.iter().enumerate() {
+                    let candidates = visibility.candidates(&occurrence.written_selector);
+                    let components = candidates
+                        .iter()
+                        .filter(|candidate| candidate.entity_type == "Component")
+                        .count();
+                    let status = if components > 1 {
+                        "ambiguous"
+                    } else if !visibility_complete {
                         "incomplete"
                     } else {
                         match candidates.len() {
                             0 => "unresolved",
                             1 => "unique",
-                            _ => "ambiguous",
+                            _ => "multiple",
                         }
                     };
-                    let unique = discovery_complete && candidates.len() == 1;
-                    if status != "unique" {
+                    let visibility_status = if !visibility_complete {
+                        "unresolved"
+                    } else if candidates.is_empty() {
+                        "excluded"
+                    } else {
+                        "established"
+                    };
+                    if matches!(status, "unresolved" | "ambiguous" | "incomplete") {
                         let code = match status {
                             "unresolved" => "selector_unresolved",
                             "ambiguous" => "selector_ambiguous",
-                            _ => "component_discovery_incomplete",
+                            _ => "template_visibility_unresolved",
                         };
                         diagnostics.push(json!({
                             "code": code,
@@ -126,7 +159,7 @@ impl Catalog {
                             "template": link.object.clone(),
                             "selector": occurrence.written_selector,
                             "occurrence": ordinal,
-                            "candidates": candidates.clone(),
+                            "candidates": candidates,
                         }));
                     }
                     let evidence = json!({
@@ -134,7 +167,9 @@ impl Catalog {
                         "resolution": {
                             "status": status,
                             "discovery_complete": discovery_complete,
-                            "candidates": candidates.clone(),
+                            "candidates": candidates,
+                            "visibility": visibility_status,
+                            "owner": link.subject.clone(),
                         }
                     });
                     edges.push(json!({
@@ -149,11 +184,22 @@ impl Catalog {
                         "occurrence": ordinal,
                         "evidence": evidence.clone(),
                     }));
-                    if unique {
+                    for candidate in candidates {
+                        let relation =
+                            if visibility_complete && candidate.entity_type == "Directive" {
+                                "UsesDirective"
+                            } else if visibility_complete
+                                && candidate.entity_type == "Component"
+                                && components == 1
+                            {
+                                "UsesComponent"
+                            } else {
+                                continue;
+                            };
                         edges.push(json!({
-                            "relation": "UsesComponent",
+                            "relation": relation,
                             "subject": link.subject.clone(),
-                            "object": candidates[0],
+                            "object": candidate,
                             "layer": "angular",
                             "occurrence": ordinal,
                             "evidence": evidence,
@@ -247,43 +293,36 @@ fn identity_ref_matches(entity: &EntityRef, domain: &str, entity_type: &str, nam
     entity.domain == domain && entity.entity_type == entity_type && entity.name == name
 }
 
-fn selector_candidates(
-    index: &WorkspaceIndex,
-    scope: Option<&WorkspaceScope>,
-    selector: &str,
-) -> Vec<EntityRef> {
-    let mut seen = BTreeSet::new();
-    index
-        .resolve_selector(selector)
-        .into_iter()
-        .filter(|candidate| {
-            candidate.domain == "angular"
-                && candidate.entity_type == "Component"
-                && scope.is_none_or(|scope| {
-                    candidate
-                        .file
-                        .as_deref()
-                        .is_some_and(|file| scope.admits(file))
-                })
-        })
-        .filter(|candidate| seen.insert((candidate.name.clone(), candidate.file.clone())))
-        .cloned()
-        .collect()
+#[cfg(not(feature = "angular"))]
+struct UnavailableVisibility;
+
+#[cfg(not(feature = "angular"))]
+impl UnavailableVisibility {
+    fn complete(&self) -> bool {
+        false
+    }
+    fn candidates(&self, _: &str) -> &[EntityRef] {
+        &[]
+    }
 }
 
 fn template_source(
     state: &McpState,
     link: &crate::layers::meta::semantic::SemanticEdge,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     if link.object.name.starts_with("inline:") {
         let declaring_file = link.subject.file.as_deref()?;
         let source = state.read_source(declaring_file).ok()?;
-        inline_template(&source, &link.subject.name)
+        let template = inline_template(&source, &link.subject.name)?;
+        Some((
+            template,
+            Some(crate::cache::content_hash(source.as_bytes())),
+        ))
     } else {
         state
             .read_source(&link.object.name)
             .ok()
-            .map(|source| source.to_string())
+            .map(|source| (source.to_string(), None))
     }
 }
 

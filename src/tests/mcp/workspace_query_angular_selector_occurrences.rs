@@ -5,6 +5,9 @@ use crate::mcp::tools::dispatch_tools_call;
 use serde_json::{Value, json};
 use std::path::Path;
 
+#[path = "angular_template_visibility.rs"]
+mod visibility;
+
 fn state() -> crate::mcp::McpState {
     crate::mcp::McpState::new(crate::tests::test_config())
 }
@@ -100,6 +103,21 @@ fn write_component(path: &Path, class_name: &str, selector: &str, field: &str) {
     .expect("component fixture");
 }
 
+fn standalone_imports(path: &Path, imports: &str, declarations: &str) {
+    let source = std::fs::read_to_string(path).unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "{declarations}\n{}",
+            source.replace(
+                "@Component({",
+                &format!("@Component({{ standalone: true, imports: [{imports}],")
+            )
+        ),
+    )
+    .unwrap();
+}
+
 fn relation_edges<'a>(result: &'a Value, relation: &str) -> Vec<&'a Value> {
     result["edges"]
         .as_array()
@@ -176,6 +194,11 @@ fn repeated_modern_uses_keep_distinct_neutral_and_typed_occurrences() {
         "templateUrl: './parent.html'",
     );
     write_component(&child, "ChildComponent", "child-widget", "template: ''");
+    standalone_imports(
+        &parent,
+        "ChildComponent",
+        "import {ChildComponent} from './child';",
+    );
     publish(&state, root.path(), &child);
     publish(&state, root.path(), &parent);
 
@@ -285,6 +308,11 @@ fn unique_resolution_is_additive_while_missing_and_ambiguous_stay_neutral() {
         write_component(&path, class_name, selector, "template: ''");
         publish(&state, root.path(), &path);
     }
+    standalone_imports(
+        &parent,
+        "UniqueChild, DuplicateA, DuplicateB",
+        "import {UniqueChild} from './unique'; import {DuplicateA} from './duplicate-a'; import {DuplicateB} from './duplicate-b';",
+    );
     publish(&state, root.path(), &parent);
 
     let neutral_result = query(&state, root.path(), "Template", &canonical(&template));
@@ -339,6 +367,11 @@ fn refresh_and_selector_changes_do_not_reuse_stale_results() {
         "templateUrl: './lifecycle.html'",
     );
     write_component(&child, "LifecycleChild", "old-widget", "template: ''");
+    standalone_imports(
+        &parent,
+        "LifecycleChild",
+        "import {LifecycleChild} from './lifecycle-child';",
+    );
     publish(&state, root.path(), &child);
     publish(&state, root.path(), &parent);
     let initial = query(&state, root.path(), "Component", "LifecycleParent");
@@ -358,6 +391,7 @@ fn refresh_and_selector_changes_do_not_reuse_stale_results() {
 
     write_component(&child, "LifecycleChild", "new-widget", "template: ''");
     publish(&state, root.path(), &child);
+    publish(&state, root.path(), &parent);
     let retyped = query(&state, root.path(), "Component", "LifecycleParent");
     assert_eq!(relation_edges(&retyped, "UsesComponent").len(), 1);
 

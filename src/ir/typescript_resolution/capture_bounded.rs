@@ -3,7 +3,7 @@
 use super::bounded::test_hooks;
 use super::bounded::{application_path, envelope, path_cost, proof_cost};
 use super::request_budget::{Cost, Permit, Request, Reserved, Stop, Work};
-use super::{Candidate, Host, Refusal, Witness};
+use super::{Candidate, Host, Predicate, Refusal, Witness};
 use std::path::{Path, PathBuf};
 
 pub(super) fn candidate_cost(candidate: &Candidate) -> Result<u64, Stop> {
@@ -48,12 +48,13 @@ pub(super) fn candidate_cost(candidate: &Candidate) -> Result<u64, Stop> {
 }
 /// Immutable route/physical-root pairings; every source owns a fresh witness log.
 /// Root witnesses are independently revalidated at admission and serving.
-pub(crate) struct CaptureContext {
+pub(crate) struct CaptureContext<'a> {
     aliases: Vec<(PathBuf, PathBuf)>,
     host_bytes: u64,
     _owner: Permit,
+    predicate: Option<Predicate<'a>>,
 }
-impl CaptureContext {
+impl<'a> CaptureContext<'a> {
     pub(crate) fn new(request: &Request, roots: &[PathBuf]) -> Result<Option<Self>, Stop> {
         let bytes = roots.iter().try_fold(4096u64, |n, p| {
             n.checked_add(path_cost(p)?.checked_mul(8).ok_or(Stop::RetainedBytes)?)
@@ -88,12 +89,19 @@ impl CaptureContext {
             aliases: host.aliases,
             host_bytes,
             _owner: owner,
+            predicate: None,
         }))
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn with_predicate(mut self, predicate: Predicate<'a>) -> Self {
+        self.predicate = Some(predicate);
+        self
     }
 }
 pub(crate) fn capture_progress(
     request: &Request,
-    context: &CaptureContext,
+    context: &CaptureContext<'_>,
     file: &Path,
     reads: &mut u64,
 ) -> Result<Reserved<Result<Candidate, Refusal>>, Stop> {
@@ -179,8 +187,11 @@ pub(crate) fn capture_progress(
                 super::request_budget::telemetry::Phase::Extraction,
             );
             let mut scan_stop = None;
-            let (observations, omissions) = super::extract_with(tree.root_node(), &bytes, || {
-                match request.reserve_input(Cost {
+            let (observations, omissions) = super::extract_for(
+                tree.root_node(),
+                &bytes,
+                context.predicate,
+                || match request.reserve_input(Cost {
                     units: 1,
                     ..Cost::default()
                 }) {
@@ -189,8 +200,8 @@ pub(crate) fn capture_progress(
                         scan_stop = Some(stop);
                         false
                     }
-                }
-            });
+                },
+            );
             Candidate {
                 source,
                 source_hash: crate::cache::content_hash(bytes.as_bytes()),

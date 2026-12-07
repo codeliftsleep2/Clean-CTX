@@ -10,6 +10,14 @@ type CapturedInvocationSites = (
     Vec<(usize, usize)>,
 );
 
+fn is_angular_query_decorator(package: &str, export: &str) -> bool {
+    package == "@angular/core"
+        && matches!(
+            export,
+            "ViewChild" | "ContentChild" | "ViewChildren" | "ContentChildren"
+        )
+}
+
 pub(super) fn capture(
     resolver: &mut Resolver,
     file: &Path,
@@ -26,6 +34,9 @@ pub(super) fn capture(
         return (sites, packages, selected);
     };
     let mut pending = vec![tree.root_node()];
+    let field_queries = apis
+        .iter()
+        .any(|(package, export)| is_angular_query_decorator(package, export));
     while let Some(node) = pending.pop() {
         let mut cursor = node.walk();
         pending.extend(node.named_children(&mut cursor));
@@ -38,8 +49,21 @@ pub(super) fn capture(
         let Ok(span) = SourceSpan::new(callee.start_byte(), callee.end_byte()) else {
             continue;
         };
-        let Some(resolution @ Resolution::Resolved(_)) =
-            resolver.value_reference_for_invocation(file, source, span)
+        let field_decorator = node.parent().is_some_and(|parent| {
+            parent.kind() == "decorator"
+                && parent
+                    .parent()
+                    .is_some_and(|field| field.kind() == "public_field_definition")
+        });
+        if field_decorator && !field_queries {
+            continue;
+        }
+        let lookup = if field_decorator {
+            Resolver::value_reference_for_field_decorator
+        } else {
+            Resolver::value_reference_for_invocation
+        };
+        let Some(resolution @ Resolution::Resolved(_)) = lookup(resolver, file, source, span)
         else {
             continue;
         };
@@ -51,24 +75,47 @@ pub(super) fn capture(
         if !proof.iter().any(|package| {
             apis.iter()
                 .any(|(name, export)| package.name == *name && package.declaration.name == *export)
+                && (!field_decorator
+                    || is_angular_query_decorator(&package.name, &package.declaration.name))
         }) {
             continue;
         }
-        selected.push((callee.start_byte(), callee.end_byte()));
+        if !field_decorator {
+            selected.push((callee.start_byte(), callee.end_byte()));
+        }
         sites.push((callee.start_byte(), callee.end_byte(), resolution));
         packages.extend(proof);
         if let Some(arguments) = node.child_by_field_name("arguments") {
             let mut cursor = arguments.walk();
-            for argument in arguments
-                .named_children(&mut cursor)
-                .filter(|a| matches!(a.kind(), "identifier" | "member_expression"))
-            {
+            let mut references = Vec::new();
+            for argument in arguments.named_children(&mut cursor) {
+                if matches!(argument.kind(), "identifier" | "member_expression") {
+                    references.push(argument);
+                } else if field_decorator && argument.kind() == "object" {
+                    let mut cursor = argument.walk();
+                    for property in argument
+                        .named_children(&mut cursor)
+                        .filter(|node| node.kind() == "pair")
+                    {
+                        let name = property
+                            .child_by_field_name("key")
+                            .and_then(|key| key.utf8_text(source.as_bytes()).ok());
+                        if matches!(name, Some("read" | "'read'" | "\"read\""))
+                            && let Some(value) =
+                                property.child_by_field_name("value").filter(|node| {
+                                    matches!(node.kind(), "identifier" | "member_expression")
+                                })
+                        {
+                            references.push(value);
+                        }
+                    }
+                }
+            }
+            for argument in references {
                 let Ok(span) = SourceSpan::new(argument.start_byte(), argument.end_byte()) else {
                     continue;
                 };
-                if let Some(resolution) =
-                    resolver.value_reference_for_invocation(file, source, span)
-                {
+                if let Some(resolution) = lookup(resolver, file, source, span) {
                     sites.push((argument.start_byte(), argument.end_byte(), resolution));
                 }
             }

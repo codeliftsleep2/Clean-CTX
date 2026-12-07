@@ -207,6 +207,16 @@ fn selector_resolution_diagnostics_are_explicit_and_neutral() {
         write_component(&child, class_name, "duplicate-child", "template: ''");
         publish(&state, root.path(), &child);
     }
+    let source = std::fs::read_to_string(&parent).unwrap();
+    let source = source.replace(
+        "@Component({",
+        "@Component({ standalone: true, imports: [DuplicateA, DuplicateB],",
+    );
+    std::fs::write(
+        &parent,
+        format!("import {{DuplicateA}} from './a'; import {{DuplicateB}} from './b';\n{source}"),
+    )
+    .unwrap();
     publish(&state, root.path(), &parent);
 
     let result = query(&state, root.path(), "Template", &canonical(&template));
@@ -249,6 +259,16 @@ fn reverse_component_use_does_not_overstate_parent_template_discovery() {
     );
     write_component(&child, "ReverseChild", "reverse-child", "template: ''");
     publish(&state, root.path(), &child);
+    let source = std::fs::read_to_string(&parent).unwrap();
+    let source = source.replace(
+        "@Component({",
+        "@Component({ standalone: true, imports: [ReverseChild],",
+    );
+    std::fs::write(
+        &parent,
+        format!("import {{ReverseChild}} from './reverse-child';\n{source}"),
+    )
+    .unwrap();
     publish(&state, root.path(), &parent);
 
     let response = call(

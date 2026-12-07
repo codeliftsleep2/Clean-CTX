@@ -26,7 +26,7 @@ const STACK_BYTES: usize = 2 << 20;
 
 pub(super) fn run(
     request: &Request,
-    context: &bounded::CaptureContext,
+    context: &bounded::CaptureContext<'_>,
     files: &[PathBuf],
     mut admit: impl FnMut(&Path, Capture) -> Result<bool, Failure>,
 ) -> Result<Counts, Failure> {

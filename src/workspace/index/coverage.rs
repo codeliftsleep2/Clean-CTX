@@ -76,7 +76,7 @@ impl WorkspaceIndex {
             .collect()
     }
 
-    #[cfg(all(test, feature = "typescript"))]
+    #[cfg(any(feature = "angular", all(test, feature = "typescript")))]
     pub(crate) fn retained_typescript_authority(
         &self,
         file: &str,

@@ -7,10 +7,15 @@ controls, scoped all-feature Clippy and local stdio comparisons. Distinct A/B
 executables, complete material evidence equivalence and actual peaks 1/2/4/8 were
 verified from receipts. B's eight-worker local median round-trip reductions versus
 serial were 24.73% inline / 26.99% compact, with higher retained reservations.
-The owner accepts this demonstrated focused-local scope and freezes implementation.
-Originating field verification is authorized for the originating engineer; results
-and owner disposition remain pending. CI and field acceptance are not established.
-No runtimes were agent-run.
+The owner now accepts E8-A/B for demonstrated local and originating-workspace
+behavior, based on [field report 7422698042](https://github.com/codeliftsleep2/Clean-CTX/issues/191#issuecomment-7422698042).
+The report concerns an originating release rebuild of `3471c2bf`, not exact-artifact
+acceptance of the pinned local executable. Implementation is frozen. The
+[limited interactive Claude pilot](INTERACTIVE_PILOT_HANDOFF.md) is authorized for
+the originating engineer at explicit v2 / compact 2 / experimental effective width
+four with existing protections. Interactive evidence remains pending; absence
+discovery does not establish interactive utility. CI is not established by these
+receipts. No runtimes were agent-run.
 
 Historical failures remain in the report: R1's frozen-control module path failed
 compilation; R2 repaired it and verified A, but its B evidence was invalid because
@@ -132,7 +137,8 @@ The public lifecycle was statically traced through
 `mcp/resolver_evidence::handle/execute -> Session -> inventory/capture windows ->
 Request::admit -> response::finish -> bounded serving validation -> existing
 owned DTO/prepared transport`. Actual binary/stdio reachability was verified by
-the R3 local operator run; originating-workspace verification remains pending.
+the R3 local operator run; originating-workspace behavior is corroborated by the
+reported rebuild. Interactive utility remains pending.
 No canonical index, durable cache, v1 acquisition path or response schema changed.
 
 ## Completed operator execution — command provenance
@@ -174,9 +180,9 @@ Reference per-call filesystem telemetry is unavailable; the frozen tracked seria
 capture control provides before/after capture counts. Whole-inventory before-call
 counts remain unavailable rather than inferred as measured.
 
-## Originating-agent handoff — owner-authorized execution
+## Originating field protocol — completed; interactive transition authorized
 
-The originating engineer may proceed using the existing E8 driver, compact
+The completed originating protocol used the existing E8 driver, compact
 representation, actual Angular workspace and previously successful allowances.
 Compare effective widths 1/4/8, plus one bounded 4-MiB compact case at width four.
 Preserve the 60-second watchdog and 512-MiB aggregate committed-memory protection.
@@ -185,8 +191,13 @@ conditions; process startup is not evidence of cold sources. Do not attribute a
 cold-serial/warm-parallel difference entirely to concurrency. No endpoint-protection
 or cache-setting changes, artificial purging, retries or resource escalation.
 Required evidence, timing/retention coverage limits, rebuild identity handling
-and the exact command are consolidated in the originating-agent handoff. Keep
-proprietary evidence on that machine and return field results for owner disposition.
+and the original command are retained in the originating-agent handoff. Field
+results were returned and accepted for demonstrated scope; do not repeat the
+benchmark case set. The cold width-four observation was outside the predeclared
+set, and differing cold-open averages prevent exclusive concurrency attribution.
+Use the interactive pilot handoff for the authorized next activity. Keep all
+proprietary evidence on the originating machine and return pilot results for
+owner disposition; no additional optimization increment is authorized.
 
 ## Authority and verification limits
 
@@ -200,6 +211,9 @@ those copies are archives, while all new regression definitions live under
 
 Static syntax formatting, changed-file UTF-8/BOM/size inspection and diff inspection
 are separate from compilation/tests. A and B have operator receipts establishing
-their focused local outcomes and executable identities. CI and field acceptance
-remain pending for both increments. The new pinned field-driver copy is statically
-checked preparation and has not been executed.
+their focused local outcomes and executable identities. Originating field
+corroboration is accepted on the identified rebuild; exact-artifact field acceptance
+of the pinned local candidate is not claimed. The originating engineer reports
+using a hash-pin-adjusted copy of the existing driver; the pinned local copy was
+not thereby exercised as an exact-artifact run. CI and interactive pilot evidence
+remain pending.

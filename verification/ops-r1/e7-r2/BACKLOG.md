@@ -1,6 +1,7 @@
 # E7-R2 accepted-scope backlog
 
-Agent MaxHeadRoom. E7-R2 history retained; E7-R3 authorizes only the transport item.
+Agent MaxHeadRoom. Earlier E7-R2/E7-R3 dispositions below are retained history;
+the latest owner disposition is recorded in the final section.
 
 | Item | Evidence and next question | Boundary |
 | --- | --- | --- |
@@ -50,3 +51,331 @@ All other backlog entries above remain retained without initiating work. Histori
 E7 first-run attribution remains history; the E8 field run classifies naturally
 observed open costs without attributing the unidentified mechanism to Defender.
 Current instructions: [E8 originating handoff](../e8/ORIGINATING_AGENT_HANDOFF.md).
+
+## E8 field disposition and interactive transition — current status
+
+Owner acceptance now covers E8-A/B's demonstrated local and originating-workspace
+behavior. [Field report 7422698042](https://github.com/codeliftsleep2/Clean-CTX/issues/191#issuecomment-7422698042)
+describes an originating release rebuild of `3471c2bf`, not exact-artifact acceptance
+of the pinned local candidate. Implementation remains frozen. The originating
+engineer is authorized for the limited interactive Claude pilot; evidence is pending.
+Both #190 and #191 remain open. No additional optimization increment is authorized.
+
+| Item | Reconciled disposition / retained evidence | Boundary |
+| --- | --- | --- |
+| E8-A | Implemented, focused-local-verified, originating-workspace-corroborated; accepted for demonstrated scope | Frozen; no repeated local verification or rebuild campaign |
+| E8-B | Bounded acquisition, resolved evidence equivalence at 1/4/8, overlapping high-cost opens and protected 4-MiB fallback corroborated; accepted for demonstrated scope | Frozen; pilot width four is experimental, production defaults unchanged |
+| Inventory ordered heap and physical-path set | Already implemented in E8-A. Current `src/angular_meta/resolver_evidence/inventory.rs` uses `BinaryHeap` and `BTreeSet` membership/insertion; no per-iteration `pending.sort_by` or `result.files.contains` remains | Latest field recommendation repeats completed work; no remaining defect established, do not reopen |
+| Inventory filesystem-call reduction | Retained: field warm width-four inventory ~1.7 s, 13,190 symlink-metadata and 7,688 canonicalization calls; carrying verified entry kinds / skipping ineligible regular-file work remains distinct from heap/set work | No new investigation or implementation; preserve exclusion/identity/directory proof boundaries |
+| Model-facing evidence presentation | Retained: complete field response ~3.3 MB wire; client context/token consumption not yet measured | Pilot may observe consumption, interpretation and usefulness; no presentation/schema redesign |
+| Unsupported-container classification | Retained: 1,793 qualifications reported; fallback withholds them explicitly | Do not infer 1,793 failed registrations; no classification/grammar investigation authorized |
+| Admission and serving identity-work reduction | Retained: 3,297 admission canonicalizations and 6,604 serving canonicalizations reported; independent content validation remains | A shared mutable `Boundary` cache is not approved by the field recommendation; no freshness weakening or optimization increment |
+| Optional cold width-eight observation | Retained; not observed in the originating report | Not a new interactive-pilot requirement or reason to restart benchmarks |
+| Restricted-feature Clippy | Earlier five diagnostic groups retained above; feature combination remains uncertified | No rerun, feature matrix or repair authorized |
+| Legacy grammar limitations | Earlier findings retained separately from v2 results | No repair / legacy campaign |
+| Failed acquisition sharing | Earlier sharing/retry uncertainty retained | No investigation or redesign |
+
+The extra naturally cold width-four execution was outside the predeclared case
+set and reporter-requested. Serial and width-four cold open averages differed
+(~21.8 vs ~12.7 ms); do not attribute the full 29.4 -> 11.6 second request difference
+solely to concurrency. No matched warm serial or cold width-eight baseline was
+obtained. These qualifications remain evidence limits, not new required work.
+
+The protected field fallback and sampled memory are corroborated; interactive
+utility is not established by absence discovery. Current authorized next activity:
+[limited interactive Claude pilot](../e8/INTERACTIVE_PILOT_HANDOFF.md), explicit v2,
+compact representation 2, effective width four, existing protections. Await owner
+disposition of pilot evidence; all remaining backlog stays retained without work.
+
+## Angular capability reconciliation and predicate-aware qualifications
+
+Agent MaxHeadRoom. The subsequent owner directives accept the Angular capability
+reconciliation and permit normal originating-workspace usage independently.
+Originating classification is optional. The field mix of the 1,793
+qualifications remains unknown.
+
+Predicate relevance is computed within the existing v2 source capture from
+the request's exact literal or reference and the captured syntax. Work is local
+to the omitted object and its immediate resolver mapping members. The extra
+syntax work scales with those members and examined key/value text. Classification
+retains only an enum per omission, owns no reusable cache and follows the
+source's admission and serving currentness. The focused
+`resolver_predicate` Rust regressions cover the causes and classification counts.
+Those counts are diagnostic. Public omissions and coverage retain their
+existing contract.
+
+The operator reported all three focused tests passing after running
+`cargo test --all-features --lib resolver_predicate -- --nocapture`.
+The extended E6-B local fixture produced these counts:
+
+| Predicate | Provably irrelevant | Potentially relevant | Directly relevant |
+| --- | ---: | ---: | ---: |
+| Forward `users` | 4 | 2 | 2 |
+| Forward `missing` | 6 | 2 | 0 |
+| Reverse `UserResolver` | 2 | 5 | 1 |
+
+The receipt covers the local fixture. The subsequent owner directive authorizes
+excluding proved irrelevant omissions from public qualifications and closure
+blockers for the exact predicate. The operator reported all four focused
+`resolver_predicate` tests passing after the change, with the same counts above.
+The tests verified closure for an otherwise fully supported predicate in both
+response representations, open coverage for relevant omissions and stale source,
+and preservation of existing observations. The owner reported completion of the
+PCG step after the absolute profile-path correction. The digest and live context
+receipt were not supplied in this session. Potentially and directly relevant
+unresolved omissions remain public and keep coverage open.
+
+The next independent Angular capability is **owner-specific template
+visibility**. Use admitted standalone or NgModule composition to constrain
+template selector candidates, with unresolved visibility remaining qualified.
+View/content queries, host composition, DI and configuration deepening, and
+ecosystem relationships remain Angular semantic backlog. Legacy acquisition
+remediation and the inventory, validation and presentation optimizations remain
+independent workstreams under their existing boundaries.
+
+### Owner-specific template visibility implementation
+
+The template catalog refines neutral occurrences with current, exact Angular
+composition. Its unit of work is the template owner and the reachable retained
+composition graph. Each exported module is expanded at most once per owner,
+with cycles leaving coverage unresolved. Selector matching uses the derived
+tag buckets, and source snapshots are reused inside one catalog construction.
+No visibility state is durable. The focused public query regressions cover
+shared re-export paths, cycles, and contributor mutation. The owner reported
+the focused Angular selector occurrence and Phase 6 diagnostic tests green
+after the fixture import-string correction.
+
+The [Phase 5 contract](../../../docs/plans/ANGULAR_TEMPLATE_CORRECTNESS_AND_LINKAGE_PLAN.md#resolution-and-diagnostics)
+now records the owner-specific visibility rules, directive co-occurrence,
+component conflict handling, and the existing simple element-occurrence boundary.
+Neutral occurrences, scope diagnostics, and query-time-only publication remain
+part of the contract.
+
+The owner accepted the revised Phase 5 contract. The follow-up implementation
+joins Component candidates to current `HasSelector` evidence for the exact
+declaration. Directive matching remains query-time and uses retained decorator
+evidence. Shared external templates keep one Template identity, with each
+resolution carrying its exact owner. The added shared-template regression
+checks different owner scopes and preservation of mixed control ancestry.
+The operator reported the focused Angular selector occurrence and Phase 6
+diagnostic tests GREEN for this follow-up. The earlier operator GREEN remains
+the receipt for the preceding implementation.
+
+### Direct Angular signal queries
+
+The bounded follow-up projects written `viewChild` and `contentChild` members
+through generic forward edges. It uses the current retained owner/member pair,
+exact public API binding, and one written template-reference name or exact
+value-declaration locator. A written locator establishes no runtime match.
+The projection reads and parses each indexed source file for the queried owner
+once per evaluation, examines its retained members, and stores no result.
+The owner reported the focused dispatch regression GREEN after the static
+entity-type label fix and reported completion of protected PCG admission.
+The exact digest and live context receipt were not supplied in this session.
+Plural queries, decorator forms, query options, host composition, and runtime
+matching remain outside this increment.
+
+### Direct host directive target identity
+
+The next bounded increment exposes `UsesHostDirective` through generic forward
+edges for supported direct and explicit `directive:` object entries. It shares
+the parsed current owner snapshot with written query projection and examines
+the direct metadata entries for that owner. Cross-file target validation is
+reused within the evaluation. The result records the written entry and exact
+standalone Directive target. It carries no input/output exposure, transitive
+composition, or runtime applicability claim.
+
+**2026-12-05 operator receipt.** The owner reported the focused
+`cargo test --all-features --lib angular_host_directives` run GREEN and
+protected PCG admission complete. The terminal output, exact digest, and
+live context receipt were not supplied in this session.
+
+### Direct host directive input/output exposure
+
+The follow-up adds independently qualified literal `inputs` and `outputs`
+evidence to the existing `UsesHostDirective` result. It uses admitted,
+direction-specific canonical signal-member relationships and preserves the
+base target when exposure is unresolved. Target binding lookup is reused per
+exact target within one owner-file evaluation.
+
+**2026-12-05 operator receipt.** The owner reported the focused
+`cargo test --all-features --lib angular_host_` and protected PCG handoff
+complete. The test summary, exact digest, and live context receipt were not
+supplied in this session.
+
+### Target-side signal aliases in host exposure
+
+The follow-up resolves direct host exposure entries using the target member's
+proved literal public alias for `input`, `input.required`, and `output`.
+Unaliased members keep their existing spelling, and aliased members do not
+also resolve by the underlying field name. Target alias collisions and
+unresolved options leave the corresponding exposure qualified. The change
+reuses the existing per-target binding lookup in the current evaluation.
+
+**2026-12-05 operator receipt.** The owner reported the focused
+`cargo test --all-features --lib angular_host_` and protected PCG handoff
+complete. The test summary, exact digest, and live context receipt were not
+supplied in this session.
+
+### Shared public names across direct host directive entries
+
+Established exposures with the same public name and direction on one exact host
+now report their distinct observed member count. The owner-local pass groups
+written exposure evidence and annotates the existing entries. It does not revisit
+target authority or store results. Unresolved exposures retain their own
+qualifications.
+
+**2026-12-05 operator receipt.** The owner reported the focused
+`cargo test --all-features --lib angular_host_` run and protected PCG handoff
+complete. The test summary, exact digest, and live context receipt were not
+supplied in this session.
+
+### Transitive host directive reachability
+
+Generic Angular forward answers can now report one proved path to each observed
+indirect target through current direct host relationships. The owner-local
+iterative traversal expands each reachable exact declaration once, reuses
+parsed target snapshots, and qualifies cycles, unavailable evidence and unresolved
+links. Output size depends on the lengths of the paths returned. No reachability
+is persisted, and transitive alias merging remains separate.
+
+**2026-12-05 verification status.** The owner reported completion, then
+clarified that the terminal output had scrolled away and the test result
+could not be confirmed. The focused test outcome is unverified. The exact
+PCG digest and live context receipt were not supplied in this session.
+
+The [focused Rust test capture](../invoke-focused-rust-tests.ps1) saves each
+operator run's combined output, Cargo exit code, and test summary in its own
+directory under `target/focused-rust-tests/`. Review the saved receipt before
+recording a test result.
+
+The captured 2026-12-05 15:43 run exited 101 during compilation with
+`E0277`. The binding lookup used a hash map with `DeclarationId`, which
+implements ordering. The lookup now uses an ordered map. No tests executed
+in that captured run. Receipt directory
+`target/focused-rust-tests/20261205-154346-3a2a4220a86f4a73b0aa8f916b532199/`.
+
+The corrected operator run exited 0 with **5 passed, 0 failed** in 14.98
+seconds of test execution. The saved receipt is
+`target/focused-rust-tests/20261205-154641-49d0cf8016304e1c94e1a61bb74b1dd3/receipt.json`.
+
+### Exposure evidence on indirect host directive paths
+
+The follow-up records exposures on the hop that declares them. It resolves
+each written name against the immediate target's own admitted members and
+qualifies incompatible aliases for the same member and direction. A second
+incoming hop can contribute exposure evidence even when its target has already
+been expanded for reachability. Binding lookup is reused per exact target.
+No wrapper alias is synthesized into an effective outer binding.
+
+The captured 2026-12-05 15:59 run exited 101 before any tests ran. Rust
+reported `E0618` because a traversal loop variable shadowed the `visit`
+helper. The variable was renamed. Receipt directory
+`target/focused-rust-tests/20261205-155948-1f4e31cb095649288c131d3db24eb185/`.
+
+The corrected operator run exited 0 with **6 passed, 0 failed** in 16.14
+seconds of test execution, including the indirect alias regression. The saved
+receipt is
+`target/focused-rust-tests/20261205-160635-64a4561520c64caab55d9a91c3d7607f/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Read-token identity for direct Angular signal queries
+
+Direct singular query evidence can now identify a supported literal
+`read` reference separately from its locator. The evaluation uses the
+same current owner snapshot and retained reference sites. An unresolved
+read leaves an independently established locator intact.
+
+The captured 2026-12-05 operator run exited 0 with **2 passed, 0 failed** in
+4.46 seconds of test execution. The saved receipt is
+`target/focused-rust-tests/20261205-162506-415adc2b6e8c447e9ff27d5640ee6173/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Plural Angular signal query declarations
+
+The existing query-time evidence covers direct `viewChildren` and
+`contentChildren` calls. These calls use the same current retained owner,
+initializer, locator, and read reference evidence. The written form is
+plural and carries no required result or runtime match-count claim.
+
+The captured 2026-12-05 operator run exited 0 with **3 passed, 0 failed** in
+10.19 seconds of test execution, including the plural query regression.
+The saved receipt is
+`target/focused-rust-tests/20261205-163137-6ebf4c0808c04123a59cd91e02acc7c1/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Explicit descendants evidence for content queries
+
+The signal query projection records supported written `descendants` booleans
+for direct content queries. It examines the exact options object once per
+initializer and preserves independent locator and read evidence. Dynamic and
+competing values stay unresolved. The projection infers no default value or
+runtime traversal.
+
+The captured 2026-12-05 operator run exited 0 with **4 passed, 0 failed** in
+6.72 seconds of test execution, including the descendants regression. The
+receipt is
+`target/focused-rust-tests/20261205-164410-0a190ecdf23a4f7aa25b685ce08b4a3a/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Direct singular Angular query decorators
+
+Generic forward answers can report proved `@ViewChild` and `@ContentChild`
+declarations on exact current instance fields. The projection reuses the
+parsed owner snapshot, counts member names once per class, and examines its
+direct decorator references. Locator and option interpretation are shared
+with signal queries. It stores no result.
+
+The 2026-12-05 16:51 capture failed the decorator regression because the
+field-decorator value references were absent from retained authority. Receipt
+`target/focused-rust-tests/20261205-165142-e1fcbc4bacb04a1a9f7d4fb7949dcef2/receipt.json`.
+The subsequent signal-only capture passed all four tests before the repair.
+Receipt `target/focused-rust-tests/20261205-165251-60bd3508b1f64475bdaf63c6d020b172/receipt.json`.
+The repair demands references only for proved Angular singular field-decorator
+calls. Both corrected runs on 2026-12-05 exited 0. The decorator filter passed
+1 test in 2.55 seconds, and the signal filter passed 4 tests in 6.45 seconds.
+Saved receipts:
+
+- `target/focused-rust-tests/20261205-165659-817f916e7542471699edb4aa993a97ef/receipt.json`
+- `target/focused-rust-tests/20261205-165807-58b7f58800b3469394c6e9a911946272/receipt.json`
+
+Protected PCG admission remains unverified by these receipts. Previously
+retained sources need reacquisition if they lack the new reference evidence.
+
+### Direct plural Angular query decorators
+
+The existing field-decorator demand and query-time projection now cover
+`@ViewChildren` and `@ContentChildren`. They retain exact API, owner, field,
+locator, and supported options evidence. The result distinguishes the written
+plural form without claiming runtime match counts or required results.
+
+The captured 2026-12-07 operator run exited 0 with **2 passed, 0 failed** in
+3.33 seconds of test execution, covering singular and plural decorators.
+The saved receipt is
+`target/focused-rust-tests/20261207-092400-926d76a227c14148aaf37d92f77d40fe/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Explicit static option for singular query decorators
+
+Direct `@ViewChild` and `@ContentChild` projections now record the exact
+written `static` boolean or qualify unresolved options. They share the
+existing options scan and preserve independent locator, read and descendants
+evidence. No default or runtime timing is inferred.
+
+Both 2026-12-07 captures exited 101 before tests ran. Rust reported
+`E0521` in the shared option projection because the nested closure passed
+borrowed data into another closure. The serializer now uses a function that
+returns owned evidence.
+The failed receipts are:
+
+- `target/focused-rust-tests/20261207-093538-1979ca66e5e944ec81c01147916cdbd9/receipt.json`
+- `target/focused-rust-tests/20261207-093601-703fa5f9826d41cabecbc7c93f06ea2a/receipt.json`
+
+Both corrected runs on 2026-12-07 exited 0. The decorator filter passed
+3 tests in 4.02 seconds, including the explicit static option regression.
+The signal filter passed 4 tests in 6.08 seconds. Saved receipts:
+
+- `target/focused-rust-tests/20261207-094003-3ef6a5d1839444a68e079a1a85876234/receipt.json`
+- `target/focused-rust-tests/20261207-094111-2710516011cd4812b993e8f295d07ec6/receipt.json`
+
+Protected PCG admission remains unverified by these receipts.

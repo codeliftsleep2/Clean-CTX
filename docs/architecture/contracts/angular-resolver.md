@@ -314,7 +314,22 @@ established matching count is zero, and required closure support is communicated
 Positive matches withheld from the response produce observed_not_returned, never
 successful empty absence. Empty results under open coverage mean unknown. Closed
 supported-written-source scope never implies closed Angular or workspace coverage.
-Omissions relevant to the predicate keep it open unless irrelevance is established.
+<!-- pcg:RESOLVER-predicate-qualification:begin -->
+For v2, classify current source omissions against the exact requested written
+predicate, including its direction, selector and scope. An omission proved
+irrelevant stays in the underlying source observation evidence and is excluded
+from this predicate's public unresolved qualifications. It does not independently
+block closure. Query-specific irrelevance is not a persistent property of the
+construct. Potentially relevant, directly relevant and unclassified unresolved
+omissions remain public qualifications and keep the predicate open.
+
+Closure still requires complete acquisition and examination of the applicable
+scope, current source and inventory evidence, and communication of the exact
+support and material qualifications. Positive observations retain their existing
+evidence obligations. Closure applies only to the named supported written
+predicate and establishes no Angular or workspace completeness, canonical
+registration, or runtime absence.
+<!-- pcg:RESOLVER-predicate-qualification:end -->
 
 Acquisition failures, obligations, stale/unvalidated components, cancellation,
 exhaustion, response omissions and nonclaims are mandatory material qualifications.
@@ -511,4 +526,5 @@ knowledge_content:
   - constraint:native_declaration_identity self#B11-resolver-policy
   - qualification:current_source_bounds self#B11-current-source-bounds
   - verification_obligation:public_keys_and_current_producer self#RESOLVER-questions
+  - constraint:predicate_qualifications self#RESOLVER-predicate-qualification
 ```

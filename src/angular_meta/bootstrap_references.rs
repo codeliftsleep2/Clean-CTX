@@ -10,6 +10,10 @@ use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 pub(crate) const DEMANDED_APIS: &[(&str, &str)] = &[
     ("@angular/platform-browser", "bootstrapApplication"),
     ("@angular/core", "mergeApplicationConfig"),
+    ("@angular/core", "ViewChild"),
+    ("@angular/core", "ContentChild"),
+    ("@angular/core", "ViewChildren"),
+    ("@angular/core", "ContentChildren"),
     (
         "@angular/platform-browser-dynamic",
         "platformBrowserDynamic",

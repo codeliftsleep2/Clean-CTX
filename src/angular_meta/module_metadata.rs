@@ -9,6 +9,8 @@ use std::path::Path;
 mod canonical;
 #[cfg(feature = "angular")]
 mod standalone;
+#[cfg(feature = "angular")]
+pub(crate) mod visibility;
 #[cfg(feature = "typescript")]
 pub(crate) const DECLARATION_FIELDS: &[&str] = &[
     "declarations",

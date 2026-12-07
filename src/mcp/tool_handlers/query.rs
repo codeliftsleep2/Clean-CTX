@@ -57,7 +57,19 @@ use crate::mcp::McpState;
 use crate::protocol::send_response;
 use serde_json::Value;
 
+#[cfg(feature = "angular")]
+mod angular_decorator_queries;
+#[cfg(feature = "angular")]
+mod angular_host_composition;
+#[cfg(feature = "angular")]
+mod angular_host_directives;
+#[cfg(feature = "angular")]
+mod angular_host_exposure;
+#[cfg(feature = "angular")]
+mod angular_member_queries;
 mod angular_templates;
+#[cfg(feature = "angular")]
+mod angular_visibility;
 mod batch;
 mod calls;
 mod classification;

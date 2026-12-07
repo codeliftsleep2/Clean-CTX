@@ -1,13 +1,20 @@
 # E8 originating-agent verification handoff
 
-Agent: **MaxHeadRoom**. The owner's E8 Acceptance and Originating Field Verification
-directive authorizes the **originating engineer** to execute this handoff against
-the actual Angular workspace. E8-A/B are accepted for demonstrated focused-local
-scope; originating verification is pending. No further approval is required by
-this handoff for that authorized run. MaxHeadRoom does not execute the field run.
-Issues #190/#191 remain open. Implementation and existing driver are frozen.
+Agent: **MaxHeadRoom**. Current owner disposition: E8-A/B are accepted for their
+demonstrated local and originating-workspace behavior. The originating field
+report is received and retained; implementation and existing driver are frozen.
+The **originating engineer** may now proceed with the
+[limited interactive Claude pilot](INTERACTIVE_PILOT_HANDOFF.md), using the tested
+originating E8 build, explicit contract v2, compact representation 2 and effective
+width four. Pilot evidence is pending. Both #190/#191 remain open.
 
-## Completed local candidate
+The completed field protocol below is retained for provenance, not a request to
+rerun its cases. The [field report](https://github.com/codeliftsleep2/Clean-CTX/issues/191#issuecomment-7422698042)
+concerns an originating release rebuild of `3471c2bf`, not exact-artifact acceptance
+of the pinned local candidate. MaxHeadRoom runs neither a local campaign nor the
+proprietary pilot. No additional optimization increment is authorized.
+
+## Completed local candidate — retained historical build identity
 
 The exact Windows candidate is
 `target/ops-r1/e8-20261204/operator-r3/b.exe`, SHA-256
@@ -15,7 +22,7 @@ The exact Windows candidate is
 Its full Rust/Cargo source-manifest SHA-256 is
 `726b21c79fd137bc4e3a3966434a28b5373e016d5d967b9d47b6f96cc509b435`
 (`operator-r3/candidate-sources.json`). Base Git commit alone is insufficient:
-this is an uncommitted source candidate. Build flags and exact test/binary hashes
+the local candidate was uncommitted when built. Build flags and exact test/binary hashes
 are retained with `operator-r3/b-*/receipt.json` and `b-identities.json`.
 
 Accepted delivery overlay SHA-256:
@@ -32,7 +39,7 @@ over B serial was 24.73% inline / 26.99% compact, with higher conservative retai
 reservations. These results do not establish originating cold-open performance,
 CI or field acceptance. The earlier R2 B rows are invalid and must not be reused.
 
-## Reusable bounded driver
+## Completed originating field protocol — bounded driver and original instructions
 
 `verification/ops-r1/e8/field_once.py` preserves the existing E7-R2 driver mechanics:
 one request, external 60-second watchdog / 512-MiB Job Object, exact PID memory
@@ -170,3 +177,7 @@ freshness, or initiate remaining backlog work. No full local CI, consolidated
 suite, AF-PERF or feature matrix is part of this field run. No proprietary source
 transfer, automatic retry or resource escalation is authorized. Return field
 results for owner disposition; this authorization is not field acceptance.
+
+The paragraph above belongs to the completed field protocol. The subsequent
+owner disposition accepts the reported originating behavior. Current next activity
+is only the limited interactive pilot linked at the top; its results remain pending.

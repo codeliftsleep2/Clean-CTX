@@ -593,5 +593,8 @@ fn e6b_junctions_do_not_become_application_owners() {
 #[path = "resolver_evidence_e6b_measurements.rs"]
 mod measurements;
 
+#[path = "resolver_predicate_omission_receipt.rs"]
+mod predicate_omission_receipt;
+
 #[path = "resolver_evidence_e6b_admission.rs"]
 mod admission;

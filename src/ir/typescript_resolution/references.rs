@@ -110,7 +110,7 @@ impl Resolver {
         span: crate::ir::invocation_evidence::SourceSpan,
         type_query: bool,
     ) -> Option<Resolution> {
-        self.value_reference_with_scope(file, source, span, type_query, false)
+        self.value_reference_with_scope(file, source, span, type_query, false, false)
     }
 
     /// Only explicitly demanded native invocation positions use this guarded
@@ -121,7 +121,16 @@ impl Resolver {
         source: &str,
         span: crate::ir::invocation_evidence::SourceSpan,
     ) -> Option<Resolution> {
-        self.value_reference_with_scope(file, source, span, false, true)
+        self.value_reference_with_scope(file, source, span, false, true, false)
+    }
+
+    pub(super) fn value_reference_for_field_decorator(
+        &mut self,
+        file: &Path,
+        source: &str,
+        span: crate::ir::invocation_evidence::SourceSpan,
+    ) -> Option<Resolution> {
+        self.value_reference_with_scope(file, source, span, false, true, true)
     }
 
     fn value_reference_with_scope(
@@ -131,6 +140,7 @@ impl Resolver {
         span: crate::ir::invocation_evidence::SourceSpan,
         type_query: bool,
         invocation: bool,
+        allow_field_decorator: bool,
     ) -> Option<Resolution> {
         let captured = self.host.read(file)?;
         if captured.as_ref() != source {
@@ -372,6 +382,15 @@ impl Resolver {
                     value.start_byte() <= reference.start_byte()
                         && reference.end_byte() <= value.end_byte()
                 });
+                if allow_field_decorator {
+                    let mut cursor = node.walk();
+                    direct_field_initializer |= node
+                        .children_by_field_name("decorator", &mut cursor)
+                        .any(|decorator| {
+                            decorator.start_byte() <= reference.start_byte()
+                                && reference.end_byte() <= decorator.end_byte()
+                        });
+                }
             }
             if node.kind() == "formal_parameters" && parameter_decorator {
                 ancestor = node.parent();
