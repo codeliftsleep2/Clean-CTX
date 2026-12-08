@@ -135,7 +135,7 @@ fn visit<'a>(
         proof: hop.proof,
         reference: node_span(hop.reference),
         exposures: if scope.is_none_or(|scope| scope.admits(&hop.file)) {
-            exposures(index, bindings, hop, snapshot)
+            exposures(index, bindings, hop, scope, snapshot)
         } else {
             Vec::new()
         },

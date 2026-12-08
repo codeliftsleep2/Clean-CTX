@@ -2,7 +2,10 @@
 use super::angular_host_directives::node_span;
 use super::angular_member_queries::{is_instance_field, query_api, query_arguments};
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
-use crate::ir::{invocation_evidence::SourceSpan, typescript_resolution::TypeScriptAuthority};
+use crate::ir::{
+    invocation_evidence::SourceSpan,
+    typescript_resolution::{DeclarationId, TypeScriptAuthority},
+};
 use crate::layers::meta::semantic::EntityRef;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -13,13 +16,14 @@ pub(super) fn append(
     source: &str,
     root: Node<'_>,
     owner: &EntityRef,
-    kind: ClassKind,
+    (kind, exact): (ClassKind, Option<&DeclarationId>),
     edges: &mut Vec<Value>,
 ) -> bool {
     let mut observed = false;
     for declaration in authority.declarations.iter().filter(|id| {
         id.source == authority.source
             && id.name == owner.name
+            && exact.is_none_or(|exact| exact == *id)
             && matches!(
                 id.kind.as_str(),
                 "class_declaration" | "abstract_class_declaration"

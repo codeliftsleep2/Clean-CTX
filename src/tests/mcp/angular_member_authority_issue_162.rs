@@ -7,6 +7,10 @@ mod decorator_queries;
 mod host_composition;
 #[path = "angular_host_shared_names.rs"]
 mod host_shared_names;
+#[path = "angular_query_inheritance.rs"]
+mod query_inheritance;
+#[path = "angular_query_template_refs.rs"]
+mod query_template_refs;
 #[path = "angular_signal_query_read.rs"]
 mod signal_query_read;
 
@@ -97,13 +101,13 @@ fn angular_host_directives_exact_written_targets_and_currentness() {
     let directive_api = "export declare function Directive(metadata: unknown): any;";
     std::fs::write(
         p.join("node_modules/@angular/core/index.d.ts"),
-        format!("{APIS}\n{directive_api}"),
+        format!("{APIS}\n{directive_api}\nexport declare function Input(alias?: string): any;"),
     )
     .unwrap();
     std::fs::write(p.join("foreign.ts"), directive_api).unwrap();
     let target_source = r#"
 import {Directive} from '@angular/core';
-@Directive({standalone:true}) export class External {}
+@Directive({standalone:true, inputs:['external: x']}) export class External { external = ''; }
 "#;
     let target_file = p.join("targets.ts");
     std::fs::write(&target_file, target_source).unwrap();
@@ -115,10 +119,10 @@ import {Directive as Lookalike} from './foreign';
 import {External as Renamed} from './targets';
 @Directive({standalone:true}) export class Local {}
 @Directive({standalone:false}) export class NonStandalone {}
-@Lookalike({standalone:true}) export class Foreign {}
+@Lookalike({standalone:true, inputs:['field']}) export class Foreign { field = ''; }
 @Component({selector:'child-widget', template:''}) export class Child {}
 @Component({selector:'test-panel', template:'', hostDirectives:[
-  Local, {directive: Renamed, inputs: ['x: y']}, NonStandalone, Foreign, Child,
+  Local, {directive: Renamed, inputs: ['x: y']}, NonStandalone, {directive: Foreign, inputs: ['field']}, Child,
   {directive: Local, directive: Renamed}, { ...unknown, directive: Local }, ...unknown
 ]})
 export class Panel {}
@@ -161,7 +165,11 @@ export class Panel {}
             .unwrap()
             .ends_with("targets.ts")
     );
-    assert_eq!(edges[1]["evidence"]["inputs"]["state"], "unresolved");
+    assert_eq!(edges[1]["evidence"]["inputs"]["state"], "established");
+    assert_eq!(
+        edges[1]["evidence"]["inputs"]["entries"][0]["member"]["name"],
+        "external"
+    );
     assert_eq!(panel["coverage"]["source_complete"], false);
     let wrapper = forward("Directive", "Wrapper");
     assert!(
@@ -180,7 +188,54 @@ export class Panel {}
         "{self_host}"
     );
     std::fs::write(
-        target_file,
+        &target_file,
+        target_source.replace("external: x", "external: renamed"),
+    )
+    .unwrap();
+    let stale = forward("Component", "Panel");
+    assert!(
+        stale["edges"].as_array().unwrap().iter().all(|edge| {
+            edge["object"]["name"] != "External"
+                || edge["evidence"]["inputs"]["entries"][0]["state"] != "established"
+        }),
+        "{stale}"
+    );
+
+    std::fs::write(
+        &target_file,
+        target_source
+            .replace(", inputs:['external: x']", "")
+            .replace("external = ''", "removed = ''"),
+    )
+    .unwrap();
+    for file in ["targets.ts", "app.ts"] {
+        query(
+            &state,
+            p,
+            json!({"type":"entities_in_file","file_path":p.join(file),"fidelity":"high"}),
+        );
+    }
+    let removed = forward("Component", "Panel");
+    let external = removed["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| {
+            edge["relation"] == "UsesHostDirective" && edge["object"]["name"] == "External"
+        })
+        .unwrap_or_else(|| panic!("{removed}"));
+    assert_eq!(
+        external["evidence"]["inputs"]["entries"][0]["state"],
+        "unresolved"
+    );
+    assert!(
+        external["evidence"]["inputs"]["entries"][0]
+            .get("metadata_binding")
+            .is_none()
+    );
+
+    std::fs::write(
+        &target_file,
         target_source.replace("standalone:true", "standalone:false"),
     )
     .unwrap();
@@ -191,69 +246,6 @@ export class Panel {}
         }),
         "{changed}"
     );
-}
-
-#[test]
-fn angular_host_exposure_resolves_exact_directional_members_and_preserves_target() {
-    let _serial = crate::protocol::handler_response_serial();
-    let (root, state) = fixture();
-    let p = root.path();
-    std::fs::write(
-        p.join("node_modules/@angular/core/index.d.ts"),
-        format!("{APIS}\nexport declare function Directive(metadata: unknown): any;"),
-    )
-    .unwrap();
-    std::fs::write(
-        p.join("app.ts"),
-        r#"
-import {Component, Directive, input, output} from '@angular/core';
-@Directive({standalone:true}) export class Behavior {
-  disabled = input(false);
-  expanded = input(false);
-  changed = output();
-}
-@Component({selector:'test-panel', template:'', hostDirectives:[{
-  directive: Behavior,
-  inputs:['disabled: menuDisabled', 'expanded', 'changed', 'disabled: dup', 'expanded: dup'],
-  outputs:['changed: menuChanged', 'disabled']
-}]})
-export class Panel {}
-"#,
-    )
-    .unwrap();
-    query(
-        &state,
-        p,
-        json!({"type":"entities_in_file","file_path":p.join("app.ts"),"fidelity":"high"}),
-    );
-    let result = query(
-        &state,
-        p,
-        json!({
-            "type":"forward_edges","domain":"angular","entity_type":"Component","name":"Panel"
-        }),
-    );
-    let edge = result["edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|edge| edge["relation"] == "UsesHostDirective")
-        .unwrap_or_else(|| panic!("{result}"));
-    assert_eq!(edge["object"]["name"], "Behavior");
-    let evidence = &edge["evidence"];
-    let inputs = &evidence["inputs"]["entries"];
-    assert_eq!(inputs[0]["exposed"], "menuDisabled");
-    assert_eq!(inputs[0]["member"]["name"], "disabled");
-    assert!(inputs[0]["member"]["span"]["start_byte"].is_u64());
-    assert_eq!(inputs[1]["state"], "established");
-    assert_eq!(inputs[2]["reason"], "member_binding_unresolved");
-    assert_eq!(inputs[3]["reason"], "duplicate_exposed_name");
-    assert_eq!(inputs[4]["reason"], "duplicate_exposed_name");
-    assert_eq!(evidence["inputs"]["state"], "unresolved");
-    let outputs = &evidence["outputs"]["entries"];
-    assert_eq!(outputs[0]["exposed"], "menuChanged");
-    assert_eq!(outputs[0]["member"]["name"], "changed");
-    assert_eq!(outputs[1]["state"], "unresolved");
 }
 
 #[test]
@@ -271,7 +263,11 @@ export class Panel {
   projected = contentChild('slot');
   foreign = lookalike('slot');
   static wrongOwner = view('slot');
-  unsupported = view(makeLocator());
+  unsupported = view(makeLocator(), {read: Target});
+  unresolved = contentChild(Missing, {read: Target, descendants: false});
+  missingArgument = view();
+  spreadArgument = view(...locators);
+  extraArgument = view(Target, {}, {});
   ambiguous = view('first');
   ambiguous = view('second');
 }
@@ -312,10 +308,10 @@ export class Behavior { item = contentChild(Target); }
             )
         })
         .collect();
-    assert_eq!(queries.len(), 2, "{panel}");
+    assert_eq!(queries.len(), 4, "{panel}");
     let view = queries
         .iter()
-        .find(|edge| edge["relation"] == "HasViewQuery")
+        .find(|edge| edge["object"]["name"] == "element")
         .unwrap();
     assert_eq!(view["object"]["name"], "element");
     assert_eq!(view["evidence"]["required"], true);
@@ -323,7 +319,7 @@ export class Behavior { item = contentChild(Target); }
     assert_eq!(view["evidence"]["locator"]["name"], "Target");
     let content = queries
         .iter()
-        .find(|edge| edge["relation"] == "HasContentQuery")
+        .find(|edge| edge["object"]["name"] == "projected")
         .unwrap();
     assert_eq!(content["object"]["name"], "projected");
     assert_eq!(content["evidence"]["required"], false);
@@ -338,6 +334,33 @@ export class Behavior { item = contentChild(Target); }
             .is_none()
     );
     assert_eq!(panel["coverage"]["source_complete"], false);
+    for (member, expression, reason) in [
+        (
+            "unsupported",
+            "makeLocator()",
+            "unsupported_locator_expression",
+        ),
+        ("unresolved", "Missing", "locator_binding_unresolved"),
+    ] {
+        let evidence = &queries
+            .iter()
+            .find(|edge| edge["object"]["name"] == member)
+            .unwrap()["evidence"];
+        assert_eq!(evidence["locator"]["kind"], "unresolved");
+        assert_eq!(evidence["locator"]["reason"], reason);
+        let start = source.find(expression).unwrap();
+        assert_eq!(evidence["locator"]["span"]["start_byte"], start);
+        assert_eq!(
+            evidence["locator"]["span"]["end_byte"],
+            start + expression.len()
+        );
+        assert_eq!(evidence["read_token"]["name"], "Target");
+        assert!(evidence.get("template_reference").is_none());
+        assert!(evidence.get("template_occurrences").is_none());
+        if member == "unresolved" {
+            assert_eq!(evidence["descendants"]["value"], false);
+        }
+    }
 
     let directive = forward("Directive", "Behavior");
     assert!(
@@ -363,7 +386,7 @@ export class Behavior { item = contentChild(Target); }
             .as_array()
             .unwrap()
             .iter()
-            .all(|edge| edge["relation"] != "HasViewQuery"),
+            .all(|edge| edge["relation"] != "HasViewQuery" || edge["object"]["name"] != "element"),
         "{changed}"
     );
 }

@@ -86,6 +86,10 @@ AUTH.ANGULAR_MEMBER_IDENTITY,qualification,accepted_scope,B11-2
 AUTH.ANGULAR_MEMBER_IDENTITY,verification_obligation,exit,B11-3
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_signal_query,ANGULAR-written-signal-query
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_decorator_query,ANGULAR-written-decorator-query
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,inherited_query,ANGULAR-inherited-query
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,view_query_template_reference,ANGULAR-view-query-template-reference
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,view_query_declaration_occurrence,ANGULAR-view-query-declaration-occurrence
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,template_selector_patterns,ANGULAR-template-selector-patterns
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_host_directive,ANGULAR-written-host-directive
 AUTH.ANGULAR_NESTED_CONFIG,qualification,standing,B11-standing
 AUTH.ANGULAR_NESTED_CONFIG,statement,contract,B11-1

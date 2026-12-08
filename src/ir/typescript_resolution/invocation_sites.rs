@@ -18,6 +18,11 @@ fn is_angular_query_decorator(package: &str, export: &str) -> bool {
         )
 }
 
+fn is_angular_field_decorator(package: &str, export: &str) -> bool {
+    is_angular_query_decorator(package, export)
+        || (package == "@angular/core" && matches!(export, "Input" | "Output"))
+}
+
 pub(super) fn capture(
     resolver: &mut Resolver,
     file: &Path,
@@ -34,9 +39,9 @@ pub(super) fn capture(
         return (sites, packages, selected);
     };
     let mut pending = vec![tree.root_node()];
-    let field_queries = apis
+    let field_decorators = apis
         .iter()
-        .any(|(package, export)| is_angular_query_decorator(package, export));
+        .any(|(package, export)| is_angular_field_decorator(package, export));
     while let Some(node) = pending.pop() {
         let mut cursor = node.walk();
         pending.extend(node.named_children(&mut cursor));
@@ -55,7 +60,7 @@ pub(super) fn capture(
                     .parent()
                     .is_some_and(|field| field.kind() == "public_field_definition")
         });
-        if field_decorator && !field_queries {
+        if field_decorator && !field_decorators {
             continue;
         }
         let lookup = if field_decorator {
@@ -75,8 +80,12 @@ pub(super) fn capture(
         if !proof.iter().any(|package| {
             apis.iter()
                 .any(|(name, export)| package.name == *name && package.declaration.name == *export)
-                && (!field_decorator
-                    || is_angular_query_decorator(&package.name, &package.declaration.name))
+                && if field_decorator {
+                    is_angular_field_decorator(&package.name, &package.declaration.name)
+                } else {
+                    package.name != "@angular/core"
+                        || !matches!(package.declaration.name.as_str(), "Input" | "Output")
+                }
         }) {
             continue;
         }
@@ -84,7 +93,14 @@ pub(super) fn capture(
             selected.push((callee.start_byte(), callee.end_byte()));
         }
         sites.push((callee.start_byte(), callee.end_byte(), resolution));
+        let capture_arguments = !field_decorator
+            || proof.iter().any(|package| {
+                is_angular_query_decorator(&package.name, &package.declaration.name)
+            });
         packages.extend(proof);
+        if !capture_arguments {
+            continue;
+        }
         if let Some(arguments) = node.child_by_field_name("arguments") {
             let mut cursor = arguments.walk();
             let mut references = Vec::new();

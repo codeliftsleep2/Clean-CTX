@@ -2,19 +2,25 @@ use super::*;
 
 const DECLARATIONS: &str = r#"
 import {Component, Directive, NgModule} from '@angular/core';
+const host = {'[attr.role]': '"note"'};
 @Component({selector:'visible-child', standalone:true, template:''}) export class Child {}
 @Component({selector:'visible-child', standalone:true, template:''}) export class Unrelated {}
 @Directive({selector:'visible-child', standalone:true}) export class First {}
-@Directive({selector:'visible-child', standalone:true}) export class Second {}
-@Component({selector:'local-child', standalone:false, template:''}) export class Local {}
+@Directive({selector:'visible-child', standalone:true, host}) export class Second {}
+@Component({selector:'local-child', template:''}) export class Local {}
 @NgModule({imports:[Child,First,Second], declarations:[Local], exports:[Child,First,Second,Local]})
 export class Inner {}
 @NgModule({exports:[Inner]}) export class Shared {}
 @NgModule({imports:[Inner,Shared], exports:[Inner,Shared]}) export class Outer {}
 "#;
 
-fn publish_visibility(state: &crate::mcp::McpState, root: &Path, files: &[&Path]) {
+fn publish_visibility(state: &crate::mcp::McpState, root: &Path, version: &str, files: &[&Path]) {
     crate::tests::angular_authority_fixture::install(root);
+    std::fs::write(
+        root.join("node_modules/@angular/core/package.json"),
+        json!({"name":"@angular/core","version":version,"types":"index.d.ts"}).to_string(),
+    )
+    .unwrap();
     let api = root.join("node_modules/@angular/core/index.d.ts");
     let source = std::fs::read_to_string(&api).unwrap();
     std::fs::write(
@@ -44,24 +50,24 @@ fn angular_template_visibility_standalone_and_module_composition_reach_public_ed
         format!(
             "{DECLARATIONS}\n{}",
             r#"
-@Component({selector:'standalone-host', standalone:true, imports:[Outer], template:'<visible-child/><local-child/>'})
+@Component({selector:'standalone-host', standalone:true, imports:[Outer], template:'<visible-child></visible-child><local-child></local-child>'})
 export class StandaloneHost {}
-@Component({selector:'direct-host', standalone:true, imports:[Child], template:'<visible-child/>'})
+@Component({selector:'direct-host', standalone:true, imports:[Child], template:'<visible-child></visible-child>'})
 export class DirectHost {}
-@Component({selector:'module-host', standalone:false, template:'<visible-child/><local-child/><internal-peer/>'})
+@Component({selector:'module-host', template:'<visible-child></visible-child><local-child></local-child><internal-peer></internal-peer>'})
 export class ModuleHost {}
-@Component({selector:'internal-peer', standalone:false, template:''}) export class InternalPeer {}
+@Component({selector:'internal-peer', template:''}) export class InternalPeer {}
 @NgModule({imports:[Outer], declarations:[ModuleHost,InternalPeer]}) export class HostModule {}
-@Component({selector:'conflict-host', standalone:true, imports:[Child,Unrelated], template:'<visible-child/>'})
+@Component({selector:'conflict-host', standalone:true, imports:[Child,Unrelated], template:'<visible-child></visible-child>'})
 export class ConflictHost {}
-@Component({selector:'excluded-host', standalone:true, imports:[], template:'<visible-child/>'})
+@Component({selector:'excluded-host', standalone:true, imports:[], template:'<visible-child></visible-child>'})
 export class ExcludedHost {}
 "#
         ),
     )
     .unwrap();
     let state = state();
-    publish_visibility(&state, root.path(), &[&file]);
+    publish_visibility(&state, root.path(), "15.2.0", &[&file]);
     for owner in ["StandaloneHost", "ModuleHost", "DirectHost"] {
         let result = query(&state, root.path(), "Component", owner);
         let children = relation_edges(&result, "UsesComponent");
@@ -145,7 +151,7 @@ export class CurrentHost {}
     )
     .unwrap();
     let state = state();
-    publish_visibility(&state, root.path(), &[&child, &file]);
+    publish_visibility(&state, root.path(), "20.0.0", &[&child, &file]);
     for owner in ["CycleHost", "UnknownHost"] {
         let result = query(&state, root.path(), "Component", owner);
         assert!(
@@ -174,6 +180,214 @@ export class CurrentHost {}
 }
 
 #[test]
+fn angular_template_visibility_preserves_neutral_non_bindable_occurrences() {
+    let _serial = crate::protocol::handler_response_serial();
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("scope.ts");
+    let html = "<visible-child ngNonBindable><visible-child></visible-child></visible-child><visible-child></visible-child>";
+    std::fs::write(root.path().join("scope.html"), html).unwrap();
+    std::fs::write(
+        &file,
+        r#"
+import {Component} from '@angular/core';
+@Component({selector:'visible-child', standalone:true, template:''}) export class Child {}
+@Component({selector:'test-host', standalone:true, imports:[Child], templateUrl:'./scope.html'})
+export class Host {}
+"#,
+    )
+    .unwrap();
+    let state = state();
+    publish_visibility(&state, root.path(), "20.0.0", &[&file]);
+    let template = query(
+        &state,
+        root.path(),
+        "Template",
+        &canonical(&root.path().join("scope.html")),
+    );
+    let neutral = relation_edges(&template, "UsesSelector");
+    assert_eq!(neutral.len(), 3, "{template}");
+    let spans = opening_spans(html, "<visible-child");
+    for (edge, span) in neutral.iter().zip(spans.iter().copied()) {
+        assert_occurrence(edge, span);
+    }
+    assert_eq!(neutral[1]["evidence"]["resolution"]["status"], "incomplete");
+    let owner = query(&state, root.path(), "Component", "Host");
+    let typed = relation_edges(&owner, "UsesComponent");
+    assert_eq!(typed.len(), 2, "{owner}");
+    assert_occurrence(typed[0], spans[0]);
+    assert_occurrence(typed[1], spans[2]);
+}
+
+#[test]
+fn angular_template_visibility_matches_only_owner_visible_static_attributes() {
+    let _serial = crate::protocol::handler_response_serial();
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path();
+    let file = p.join("owners.ts");
+    let template = p.join("shared.html");
+    let html = r#"@if (modern) { <button focusMark="on" *ngIf="legacy"></button> }
+<visible-child focusMark></visible-child>
+<button [focusMark]="value"></button>
+<button focusMark="{{ value }}"></button>
+{{ '<button focusMark></button>' }}
+<div ngNonBindable><button focusMark></button></div>"#;
+    std::fs::write(&template, html).unwrap();
+    std::fs::write(&file, r#"
+import {Component, Directive} from '@angular/core';
+@Directive({selector:'[focusMark]', standalone:true}) export class First {}
+@Directive({selector:'[focusMark]', standalone:true}) export class Second {}
+@Directive({selector:'[focusMark]', standalone:true}) export class Unrelated {}
+@Component({selector:'visible-child', standalone:true, template:''}) export class Child {}
+@Component({selector:'first-host', standalone:true, imports:[First,Second,Child], templateUrl:'./shared.html'})
+export class FirstHost {}
+@Component({selector:'other-host', standalone:true, imports:[Child], templateUrl:'./shared.html'})
+export class OtherHost {}
+"#).unwrap();
+    let state = state();
+    publish_visibility(&state, p, "20.0.0", &[&file]);
+
+    let first = query(&state, p, "Component", "FirstHost");
+    let directives = relation_edges(&first, "UsesDirective");
+    assert_eq!(directives.len(), 6, "{first}");
+    let start = html.find("focusMark=\"on\"").unwrap();
+    let first_span = (start, start + "focusMark=\"on\"".len());
+    let start = html.find("<visible-child focusMark").unwrap() + "<visible-child ".len();
+    let second_span = (start, start + "focusMark".len());
+    let start = html.find("[focusMark]=\"value\"").unwrap();
+    let bound_span = (start, start + "[focusMark]=\"value\"".len());
+    for (matches, span) in directives
+        .chunks_exact(2)
+        .zip([first_span, second_span, bound_span])
+    {
+        let names: std::collections::BTreeSet<_> = matches
+            .iter()
+            .map(|edge| edge["object"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, std::collections::BTreeSet::from(["First", "Second"]));
+        for edge in matches {
+            assert_occurrence(edge, span);
+            assert_eq!(
+                edge["evidence"]["template_occurrence"]["written_selector"],
+                "[focusMark]"
+            );
+        }
+    }
+    assert!(ancestry_has(directives[0], "Modern", "If", "modern"));
+    assert!(ancestry_has(directives[0], "Legacy", "If", "legacy"));
+    assert_eq!(relation_edges(&first, "UsesComponent").len(), 1, "{first}");
+    let other = query(&state, p, "Component", "OtherHost");
+    assert!(
+        relation_edges(&other, "UsesDirective").is_empty(),
+        "{other}"
+    );
+    assert_eq!(relation_edges(&other, "UsesComponent").len(), 1);
+    let reverse = reverse_query(&state, p, "Directive", "First");
+    assert_eq!(
+        relation_edges(&reverse, "UsesDirective").len(),
+        3,
+        "{reverse}"
+    );
+
+    let shared = query(&state, p, "Template", &canonical(&template));
+    let attributes: Vec<_> = relation_edges(&shared, "UsesSelector")
+        .into_iter()
+        .filter(|edge| edge["object"]["name"] == "[focusMark]")
+        .collect();
+    assert_eq!(attributes.len(), 5, "{shared}");
+    for occurrence in &attributes[3..] {
+        assert_eq!(occurrence["evidence"]["resolution"]["status"], "incomplete");
+    }
+
+    std::fs::write(&template, "<visible-child></visible-child>").unwrap();
+    let changed = query(&state, p, "Component", "FirstHost");
+    assert!(
+        relation_edges(&changed, "UsesDirective").is_empty(),
+        "{changed}"
+    );
+    assert_eq!(relation_edges(&changed, "UsesComponent").len(), 1);
+}
+
+#[test]
+fn angular_template_visibility_matches_selector_patterns_and_element_conflicts() {
+    let _serial = crate::protocol::handler_response_serial();
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path();
+    let file = p.join("patterns.ts");
+    std::fs::write(
+        p.join("patterns.html"),
+        r#"
+<card-box class="accent" role="Primary" [focusMark]="value"></card-box>
+<button class="accent" role="primary" [(focusMark)]="value"></button>
+<button class="accent" role="primary" [disabled]="gone" bind-focusMark="value"></button>
+<button class="accent" [role]="value"></button>
+<button class="accent" role="secondary"></button>
+<button class="plain" role="primary"></button>
+<card-box></card-box>
+"#,
+    )
+    .unwrap();
+    std::fs::write(&file, r#"
+import {Component, Directive} from '@angular/core';
+@Directive({selector:'[focusMark]', standalone:true}) export class Focus {}
+@Directive({selector:'.accent', standalone:true}) export class Accent {}
+@Directive({selector:'[role=primary]', standalone:true}) export class Role {}
+@Directive({selector:'button.accent[role=primary]:not([disabled]), card-box.accent', standalone:true})
+export class Compound {}
+@Directive({selector:'.accent, [focusMark]', standalone:true}) export class Either {}
+@Directive({selector:'button', standalone:true}) export class NativeTag {}
+@Directive({selector:':not([disabled])', standalone:true}) export class Enabled {}
+@Component({selector:'card-box', standalone:true, template:''}) export class Card {}
+@Component({selector:'card-box.accent', standalone:true, template:''}) export class CompetingCard {}
+@Component({selector:'pattern-host', standalone:true,
+  imports:[Focus,Accent,Role,Compound,Either,NativeTag,Enabled,Card,CompetingCard], templateUrl:'./patterns.html'})
+export class Host {}
+"#).unwrap();
+    let state = state();
+    publish_visibility(&state, p, "20.0.0", &[&file]);
+    let result = query(&state, p, "Component", "Host");
+    let directives = relation_edges(&result, "UsesDirective");
+    for (name, count) in [
+        ("Focus", 3),
+        ("Accent", 5),
+        ("Role", 4),
+        ("Compound", 2),
+        ("Either", 5),
+        ("NativeTag", 5),
+        ("Enabled", 6),
+    ] {
+        assert_eq!(
+            directives
+                .iter()
+                .filter(|edge| edge["object"]["name"] == name)
+                .count(),
+            count,
+            "{name}: {result}"
+        );
+    }
+    let components = relation_edges(&result, "UsesComponent");
+    assert_eq!(components.len(), 1, "{result}");
+    assert_eq!(components[0]["object"]["name"], "Card");
+    let neutral = query(&state, p, "Template", &canonical(&p.join("patterns.html")));
+    let occurrences = relation_edges(&neutral, "UsesSelector");
+    assert!(
+        occurrences
+            .iter()
+            .any(|edge| edge["object"]["name"] == "[role=primary]"
+                && edge["evidence"]["resolution"]["status"] == "incomplete"),
+        "{neutral}"
+    );
+    for selector in ["card-box", "card-box.accent"] {
+        assert!(
+            occurrences
+                .iter()
+                .any(|edge| edge["object"]["name"] == selector
+                    && edge["evidence"]["resolution"]["status"] == "ambiguous"),
+            "{neutral}"
+        );
+    }
+}
+
+#[test]
 fn angular_template_visibility_shared_external_template_refines_each_owner_independently() {
     let _serial = crate::protocol::handler_response_serial();
     let root = tempfile::tempdir().unwrap();
@@ -195,7 +409,7 @@ export class SecondHost {}
     )
     .unwrap();
     let state = state();
-    publish_visibility(&state, root.path(), &[&file]);
+    publish_visibility(&state, root.path(), "20.0.0", &[&file]);
     let shared = query(&state, root.path(), "Template", &canonical(&template));
     let neutral = relation_edges(&shared, "UsesSelector");
     assert_eq!(neutral.len(), 2, "{shared}");

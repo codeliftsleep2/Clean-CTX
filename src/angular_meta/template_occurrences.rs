@@ -1,5 +1,9 @@
 //! Ordered Angular template selector occurrence authority.
 
+#[cfg(feature = "angular")]
+#[path = "template_selector_patterns.rs"]
+pub(crate) mod patterns;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SourceSpan {
     pub(crate) start_byte: usize,
@@ -55,6 +59,85 @@ pub(crate) struct SelectorOccurrence {
     pub(crate) written_selector: String,
     pub(crate) span: SourceSpan,
     pub(crate) control_ancestry: Vec<TemplateControlFrame>,
+    #[serde(skip)]
+    pub(crate) non_bindable: bool,
+    #[cfg(feature = "angular")]
+    #[serde(skip)]
+    pub(crate) element: Option<patterns::ElementFacts>,
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn reference_declarations(
+    source: &str,
+) -> Option<std::collections::BTreeMap<String, Vec<SourceSpan>>> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_html::LANGUAGE.into())
+        .ok()?;
+    let tree = parser
+        .parse(source, None)
+        .filter(|tree| !tree.root_node().has_error())?;
+    let mut references = std::collections::BTreeMap::<String, Vec<SourceSpan>>::new();
+    let mut pending = vec![tree.root_node()];
+    while let Some(node) = pending.pop() {
+        let mut cursor = node.walk();
+        // The host still declares references. Its non-bindable descendants
+        // contain literal attributes that cannot compete with those references.
+        if node.kind() == "element"
+            && let Some(tag) = node.named_child(0).filter(|tag| tag.kind() == "start_tag")
+            && is_non_bindable_tag(tag, source)
+        {
+            pending.push(tag);
+            continue;
+        }
+        if node.kind() == "attribute"
+            && node
+                .parent()
+                .is_some_and(|tag| matches!(tag.kind(), "start_tag" | "self_closing_tag"))
+            && let Some(name) = node
+                .named_children(&mut cursor)
+                .find(|part| part.kind() == "attribute_name")
+            && let Some(reference) = name
+                .utf8_text(source.as_bytes())
+                .ok()
+                .and_then(|name| name.strip_prefix('#').or_else(|| name.strip_prefix("ref-")))
+            && is_reference_name(reference)
+        {
+            references
+                .entry(reference.to_owned())
+                .or_default()
+                .push(SourceSpan {
+                    start_byte: name.start_byte(),
+                    end_byte: name.end_byte(),
+                });
+        }
+        pending.extend(node.named_children(&mut cursor));
+    }
+    for spans in references.values_mut() {
+        spans.sort_by_key(|span| span.start_byte);
+    }
+    Some(references)
+}
+
+#[cfg(feature = "angular")]
+fn is_non_bindable_tag(tag: tree_sitter::Node<'_>, source: &str) -> bool {
+    let mut cursor = tag.walk();
+    tag.named_children(&mut cursor)
+        .filter(|node| node.kind() == "attribute")
+        .filter_map(|attribute| attribute.named_child(0))
+        .any(|name| {
+            name.kind() == "attribute_name"
+                && name.utf8_text(source.as_bytes()) == Ok("ngNonBindable")
+        })
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn is_reference_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$'))
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
 }
 
 #[cfg(feature = "angular")]
@@ -76,12 +159,14 @@ pub(crate) fn extract(source: &str) -> Vec<SelectorOccurrence> {
         return Vec::new();
     };
     let modern = modern_regions(source);
+    let interpolations = interpolation_spans(source, tree.root_node());
     let mut occurrences = Vec::new();
     walk(
         tree.root_node(),
         source,
-        &modern,
+        (&modern, &interpolations),
         &mut Vec::new(),
+        false,
         &mut occurrences,
     );
     occurrences.sort_by_key(|occurrence| occurrence.span.start_byte);
@@ -92,17 +177,20 @@ pub(crate) fn extract(source: &str) -> Vec<SelectorOccurrence> {
 fn walk(
     node: tree_sitter::Node,
     source: &str,
-    modern: &[ModernRegion],
+    controls: (&[ModernRegion], &[SourceSpan]),
     legacy: &mut Vec<TemplateControlFrame>,
+    non_bindable: bool,
     occurrences: &mut Vec<SelectorOccurrence>,
 ) {
     match node.kind() {
-        "element" => walk_element(node, source, modern, legacy, occurrences),
-        "self_closing_tag" => capture_tag(node, source, modern, legacy, occurrences),
+        "element" => walk_element(node, source, controls, legacy, non_bindable, occurrences),
+        "self_closing_tag" => {
+            capture_tag(node, source, controls, legacy, non_bindable, occurrences)
+        }
         _ => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                walk(child, source, modern, legacy, occurrences);
+                walk(child, source, controls, legacy, non_bindable, occurrences);
             }
         }
     }
@@ -112,8 +200,9 @@ fn walk(
 fn walk_element(
     node: tree_sitter::Node,
     source: &str,
-    modern: &[ModernRegion],
+    controls: (&[ModernRegion], &[SourceSpan]),
     legacy: &mut Vec<TemplateControlFrame>,
+    non_bindable: bool,
     occurrences: &mut Vec<SelectorOccurrence>,
 ) {
     let mut cursor = node.walk();
@@ -124,10 +213,18 @@ fn walk_element(
         .find(|child| matches!(child.kind(), "start_tag" | "self_closing_tag"))
     {
         let added = push_legacy_frames(tag, node, source, legacy);
-        capture_tag(tag, source, modern, legacy, occurrences);
+        capture_tag(tag, source, controls, legacy, non_bindable, occurrences);
+        let descendants_non_bindable = non_bindable || is_non_bindable_tag(tag, source);
         for child in children {
             if !matches!(child.kind(), "start_tag" | "end_tag" | "self_closing_tag") {
-                walk(child, source, modern, legacy, occurrences);
+                walk(
+                    child,
+                    source,
+                    controls,
+                    legacy,
+                    descendants_non_bindable,
+                    occurrences,
+                );
             }
         }
         legacy.truncate(legacy.len().saturating_sub(added));
@@ -138,16 +235,14 @@ fn walk_element(
 fn capture_tag(
     tag: tree_sitter::Node,
     source: &str,
-    modern: &[ModernRegion],
+    (modern, interpolations): (&[ModernRegion], &[SourceSpan]),
     legacy: &[TemplateControlFrame],
+    non_bindable: bool,
     occurrences: &mut Vec<SelectorOccurrence>,
 ) {
     let Some(name) = tag_name(tag, source) else {
         return;
     };
-    if !name.contains('-') {
-        return;
-    }
     let span = SourceSpan {
         start_byte: tag.start_byte(),
         end_byte: tag.end_byte(),
@@ -167,11 +262,57 @@ fn capture_tag(
             .cmp(&right.span.start_byte)
             .then_with(|| right.span.end_byte.cmp(&left.span.end_byte))
     });
+    let interpolation = interpolations.partition_point(|range| range.end_byte <= span.start_byte);
+    let element = (!matches!(name.as_str(), "ng-content" | "ng-template" | "ng-container")
+        && !interpolations
+            .get(interpolation)
+            .is_some_and(|range| range.start_byte < span.start_byte)
+        && !modern.iter().any(|region| {
+            (region.frame.span.start_byte..region.body_start).contains(&span.start_byte)
+        }))
+    .then(|| patterns::ElementFacts::capture(tag, source));
     occurrences.push(SelectorOccurrence {
         written_selector: name,
         span,
         control_ancestry,
+        non_bindable,
+        element,
     });
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn simple_attribute_name(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+#[cfg(feature = "angular")]
+fn interpolation_spans(source: &str, root: tree_sitter::Node<'_>) -> Vec<SourceSpan> {
+    let mut spans = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = source[cursor..].find("{{") {
+        let start = cursor + relative;
+        if root
+            .named_descendant_for_byte_range(start, start + 2)
+            .is_some_and(|node| {
+                matches!(
+                    node.kind(),
+                    "comment" | "raw_text" | "attribute_value" | "quoted_attribute_value"
+                )
+            })
+        {
+            cursor = start + 2;
+            continue;
+        }
+        cursor = matching_brace(source, start).map_or(source.len(), |end| end + 1);
+        spans.push(SourceSpan {
+            start_byte: start,
+            end_byte: cursor,
+        });
+    }
+    spans
 }
 
 #[cfg(feature = "angular")]
@@ -224,7 +365,10 @@ fn tag_name(node: tree_sitter::Node, source: &str) -> Option<String> {
 }
 
 #[cfg(feature = "angular")]
-fn attribute_parts(attribute: tree_sitter::Node, source: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn attribute_parts(
+    attribute: tree_sitter::Node,
+    source: &str,
+) -> Option<(String, Option<String>)> {
     let mut name = None;
     let mut value = None;
     let mut cursor = attribute.walk();

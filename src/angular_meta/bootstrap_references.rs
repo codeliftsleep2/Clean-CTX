@@ -14,6 +14,8 @@ pub(crate) const DEMANDED_APIS: &[(&str, &str)] = &[
     ("@angular/core", "ContentChild"),
     ("@angular/core", "ViewChildren"),
     ("@angular/core", "ContentChildren"),
+    ("@angular/core", "Input"),
+    ("@angular/core", "Output"),
     (
         "@angular/platform-browser-dynamic",
         "platformBrowserDynamic",

@@ -2,6 +2,7 @@
 use super::{DeclarationId, Resolver, TypeScriptAuthority};
 use crate::ir::invocation_evidence::SourceSpan;
 use std::path::Path;
+use tree_sitter::Node;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemberDeclaration {
@@ -16,11 +17,13 @@ pub(super) fn capture(
     file: &Path,
     source: &str,
     declarations: &[DeclarationId],
-) -> Vec<MemberDeclaration> {
+    retain_decorated_fields: bool,
+) -> (Vec<MemberDeclaration>, Vec<DeclarationId>) {
     let Some(tree) = resolver.source_tree(file) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut result = Vec::new();
+    let mut decorated = Vec::new();
     for owner in declarations.iter().filter(|id| {
         matches!(
             id.kind.as_str(),
@@ -52,6 +55,14 @@ pub(super) fn capture(
             let Ok(spelling) = name.utf8_text(source.as_bytes()) else {
                 continue;
             };
+            let mut cursor = field.walk();
+            if retain_decorated_fields
+                && field
+                    .named_children(&mut cursor)
+                    .any(|node| node.kind() == "decorator")
+            {
+                decorated.push(field_identity(owner, *field, spelling));
+            }
             let Some(value) = field
                 .child_by_field_name("value")
                 .filter(|value| value.kind() == "call_expression")
@@ -70,20 +81,24 @@ pub(super) fn capture(
                 == 1;
             result.push(MemberDeclaration {
                 owner: owner.clone(),
-                member: DeclarationId {
-                    source: owner.source.clone(),
-                    source_hash: owner.source_hash.clone(),
-                    start: field.start_byte(),
-                    end: field.end_byte(),
-                    name: spelling.to_owned(),
-                    kind: field.kind().to_owned(),
-                },
+                member: field_identity(owner, *field, spelling),
                 initializer: (value.start_byte(), value.end_byte()),
                 unique,
             });
         }
     }
-    result
+    (result, decorated)
+}
+
+pub(crate) fn field_identity(owner: &DeclarationId, field: Node<'_>, name: &str) -> DeclarationId {
+    DeclarationId {
+        source: owner.source.clone(),
+        source_hash: owner.source_hash.clone(),
+        start: field.start_byte(),
+        end: field.end_byte(),
+        name: name.to_owned(),
+        kind: field.kind().to_owned(),
+    }
 }
 
 impl TypeScriptAuthority {

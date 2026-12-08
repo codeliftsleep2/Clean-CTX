@@ -179,6 +179,8 @@ export class Panel {
   @View(Child) duplicate!: Child;
   duplicate!: Child;
   @View(Child) mixed = viewChild(Child);
+  @View(makeLocator(), {read: Token, static: false}) qualified!: Token;
+  @View() missingArgument!: Token;
 }
 "#,
     )
@@ -201,10 +203,10 @@ export class Panel {
         .iter()
         .filter(|edge| edge["object"]["entity_type"] == "QueryField")
         .collect();
-    assert_eq!(edges.len(), 2, "{result}");
+    assert_eq!(edges.len(), 3, "{result}");
     let view = edges
         .iter()
-        .find(|edge| edge["relation"] == "HasViewQuery")
+        .find(|edge| edge["object"]["name"] == "view")
         .unwrap();
     assert_eq!(view["object"]["name"], "view");
     assert_eq!(view["evidence"]["locator"]["name"], "Child");
@@ -217,6 +219,19 @@ export class Panel {
     assert_eq!(content["evidence"]["locator"]["name"], "slot");
     assert_eq!(content["evidence"]["read_token"]["state"], "unresolved");
     assert_eq!(content["evidence"]["descendants"]["value"], false);
+    let qualified = &edges
+        .iter()
+        .find(|edge| edge["object"]["name"] == "qualified")
+        .unwrap()["evidence"];
+    assert_eq!(qualified["locator"]["kind"], "unresolved");
+    assert_eq!(
+        qualified["locator"]["reason"],
+        "unsupported_locator_expression"
+    );
+    assert!(qualified["locator"]["span"]["start_byte"].is_u64());
+    assert_eq!(qualified["read_token"]["name"], "Token");
+    assert_eq!(qualified["static"]["value"], false);
+    assert!(qualified.get("template_occurrences").is_none());
     for edge in edges {
         assert_eq!(edge["evidence"]["claim"], "written_decorator_query");
         assert_eq!(edge["evidence"]["query_form"], "singular");

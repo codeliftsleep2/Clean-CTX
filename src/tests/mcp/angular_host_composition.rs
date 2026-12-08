@@ -7,16 +7,22 @@ fn angular_host_composition_reports_aliases_at_their_written_hop() {
     let p = root.path();
     std::fs::write(
         p.join("node_modules/@angular/core/index.d.ts"),
-        format!("{APIS}\nexport declare function Directive(metadata: unknown): any;"),
+        format!("{APIS}\nexport declare function Directive(metadata: unknown): any;\nexport declare function Output(alias?: string): any;"),
     )
     .unwrap();
     let app = p.join("app.ts");
     std::fs::write(&app, r#"
-import {Component, Directive, input, output} from '@angular/core';
-@Directive({standalone:true}) export class Leaf { value = input(''); changed = output(); }
-@Directive({standalone:true, hostDirectives:[{directive:Leaf, inputs:['value: left'], outputs:['changed: shared']}]})
+import {Component, Directive, input} from '@angular/core';
+const host = {};
+const transform = (value: string) => value;
+@Directive({standalone:false}) export class BindingBase {
+  value = input('', {transform, alias:'publicValue'});
+}
+@Directive({standalone:true, host, outputs:['changed: publicEvent']})
+export class Leaf extends BindingBase { changed = 0; }
+@Directive({standalone:true, host, hostDirectives:[{directive:Leaf, inputs:['publicValue: left'], outputs:['publicEvent: leftEvent']}]})
 export class Left {}
-@Directive({standalone:true, hostDirectives:[{directive:Leaf, inputs:['value: right'], outputs:['changed: shared']}]})
+@Directive({standalone:true, hostDirectives:[{directive:Leaf, inputs:['publicValue: right'], outputs:['publicEvent: rightEvent']}]})
 export class Right {}
 @Component({selector:'test-panel', template:'', hostDirectives:[{directive:Left, inputs:['left: invented']}, Right]})
 export class Panel {}
@@ -48,11 +54,33 @@ export class Panel {}
             "value"
         );
         assert_eq!(exposure["exposure"]["entries"][0]["exposed"], alias);
+        let inheritance = &exposure["exposure"]["entries"][0]["inheritance"];
+        assert_eq!(inheritance["host_owner"]["name"], via);
+        assert_eq!(inheritance["target"]["name"], "Leaf");
+        assert_eq!(inheritance["declared_by"]["name"], "BindingBase");
+        assert_eq!(inheritance["path"].as_array().unwrap().len(), 1);
     }
     let conflicts = composition["alias_conflicts"].as_array().unwrap();
-    assert_eq!(conflicts.len(), 1, "{result}");
+    assert_eq!(conflicts.len(), 2, "{result}");
     assert_eq!(conflicts[0]["direction"], "inputs");
     assert_eq!(conflicts[0]["exposed_names"], json!(["left", "right"]));
+    assert_eq!(conflicts[1]["direction"], "outputs");
+    assert_eq!(
+        conflicts[1]["exposed_names"],
+        json!(["leftEvent", "rightEvent"])
+    );
+    for exposure in [&exposures[1], &exposures[3]] {
+        let entry = &exposure["exposure"]["entries"][0];
+        assert_eq!(entry["member"]["name"], "changed");
+        assert_eq!(
+            entry["metadata_binding"]["entries"][0]["public_name"],
+            "publicEvent"
+        );
+        assert_eq!(
+            entry["metadata_binding"]["entries"][0]["declared_by"]["name"],
+            "Leaf"
+        );
+    }
     let left = result["edges"]
         .as_array()
         .unwrap()

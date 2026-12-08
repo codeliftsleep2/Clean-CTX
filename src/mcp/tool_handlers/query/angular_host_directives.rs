@@ -78,8 +78,13 @@ pub(super) fn append<'a>(
                     "target_span": {"start_byte": target.start, "end_byte": target.end},
                 },
             });
-            for (key, value) in exposures(index, &mut binding_names, hop, (authority, source, root))
-            {
+            for (key, value) in exposures(
+                index,
+                &mut binding_names,
+                hop,
+                scope,
+                (authority, source, root),
+            ) {
                 edge["evidence"][key] = value;
             }
             edges.push(edge);
@@ -104,6 +109,7 @@ pub(super) fn exposures(
     index: &WorkspaceIndex,
     bindings: &mut BindingCache,
     hop: &Hop<'_, '_>,
+    scope: Option<&WorkspaceScope>,
     (authority, source, root): (&TypeScriptAuthority, &str, Node<'_>),
 ) -> Vec<(&'static str, Value)> {
     let mut result = Vec::new();
@@ -116,12 +122,21 @@ pub(super) fn exposures(
         if written {
             let members = bindings.entry(hop.target.clone()).or_insert_with(|| {
                 super::angular_host_exposure::bindings(
-                    index, hop.proof, hop.target, &hop.file, source, root, authority,
+                    index,
+                    (hop.proof, hop.target, &hop.file),
+                    (authority, source, root),
+                    scope,
                 )
             });
             result.push((
                 key,
-                super::angular_host_exposure::project(array, source, members, key),
+                super::angular_host_exposure::project(
+                    array,
+                    source,
+                    members,
+                    key,
+                    (hop.owner, hop.target),
+                ),
             ));
         }
     }
@@ -129,6 +144,7 @@ pub(super) fn exposures(
 }
 
 pub(super) struct Hop<'a, 'tree> {
+    pub owner: &'a DeclarationId,
     pub target: &'a DeclarationId,
     pub file: String,
     pub proof: &'a TypeScriptAuthority,
@@ -149,7 +165,7 @@ pub(super) fn scan<'a, 'tree>(
     authority: &'a TypeScriptAuthority,
     source: &str,
     root: Node<'tree>,
-    owner: &DeclarationId,
+    owner: &'a DeclarationId,
     kind: ClassKind,
 ) -> Scan<'a, 'tree> {
     let mut result = Scan::default();
@@ -212,7 +228,7 @@ fn resolve<'a, 'tree>(
     authority: &'a TypeScriptAuthority,
     source: &str,
     entry: Node<'tree>,
-    owner: &DeclarationId,
+    owner: &'a DeclarationId,
 ) -> Option<Hop<'a, 'tree>> {
     let reference = if entry.kind() == "object" {
         property(entry, source, "directive", &mut false)?
@@ -236,6 +252,7 @@ fn resolve<'a, 'tree>(
         return None;
     }
     Some(Hop {
+        owner,
         target,
         file,
         proof,
@@ -269,6 +286,12 @@ fn property_status<'tree>(
         .named_children(&mut cursor)
         .filter(|node| node.kind() != "comment")
     {
+        if member.kind() == "shorthand_property_identifier" {
+            let key = member.utf8_text(source.as_bytes()).ok()?;
+            *observed |= key == name;
+            *unsupported |= key == name || key.contains('\\');
+            continue;
+        }
         let Some(key) = member
             .child_by_field_name("key")
             .filter(|_| member.kind() == "pair")

@@ -1,72 +1,78 @@
 //! Binding evidence for direct host directive exposure lists.
 use super::angular_host_directives::node_span;
-use crate::angular_meta::{
-    class_role_authority::{decorator_role, public_api},
-    decorators::ClassKind,
-};
+use crate::angular_meta::class_role_authority::public_api;
 use crate::ir::invocation_evidence::SourceSpan;
-use crate::ir::typescript_resolution::{
-    DeclarationId, TypeScriptAuthority, declaration_facets::ExpressionValue, string_value::decode,
-};
+use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority, string_value::decode};
 use crate::layers::meta::{
     canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
     semantic::SemanticRelation,
 };
-use crate::workspace::index::WorkspaceIndex;
+use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tree_sitter::Node;
+
+#[path = "angular_host_binding_inheritance.rs"]
+mod inheritance;
+#[path = "angular_host_binding_metadata.rs"]
+mod metadata;
 
 #[derive(Default)]
 pub(super) struct Bindings {
     inputs: Family,
     outputs: Family,
+    inheritance_path: Vec<Value>,
 }
 
 #[derive(Default)]
 struct Family {
     incomplete: bool,
     members: BTreeMap<String, Vec<CanonicalDeclaration>>,
+    declarations: HashMap<CanonicalDeclaration, String>,
+    shadowed: BTreeSet<String>,
+    inherited_depth: HashMap<CanonicalDeclaration, usize>,
+    metadata: HashMap<CanonicalDeclaration, Vec<Value>>,
+    unresolved_names: BTreeSet<String>,
+}
+
+impl Family {
+    fn record(&mut self, declaration: CanonicalDeclaration, alias: Option<String>) {
+        let public = alias.unwrap_or_else(|| declaration.name.clone());
+        if self.declarations.contains_key(&declaration) {
+            self.incomplete = true;
+            return;
+        }
+        self.declarations
+            .insert(declaration.clone(), public.clone());
+        self.members.entry(public).or_default().push(declaration);
+    }
 }
 
 pub(super) fn bindings(
     index: &WorkspaceIndex,
-    proof: &TypeScriptAuthority,
-    target: &DeclarationId,
-    file: &str,
-    owner_source: &str,
-    owner_root: Node<'_>,
-    owner_proof: &TypeScriptAuthority,
+    (proof, target, file): (&TypeScriptAuthority, &DeclarationId, &str),
+    (owner_proof, owner_source, owner_root): (&TypeScriptAuthority, &str, Node<'_>),
+    scope: Option<&WorkspaceScope>,
 ) -> Option<Bindings> {
-    if proof.source == owner_proof.source && proof.source_hash == owner_proof.source_hash {
-        return Some(collect(
-            index,
-            proof,
-            target,
-            file,
-            owner_source,
-            owner_root,
-        ));
-    }
-    let source = std::fs::read_to_string(&proof.source).ok()?;
-    if crate::cache::content_hash(source.as_bytes()) != proof.source_hash {
-        return None;
-    }
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&crate::compression::language::safe_typescript_language()?)
-        .ok()?;
-    let tree = parser
-        .parse(&source, None)
-        .filter(|tree| !tree.root_node().has_error())?;
-    Some(collect(
+    let snapshot;
+    let (source, root) =
+        if proof.source == owner_proof.source && proof.source_hash == owner_proof.source_hash {
+            (owner_source, owner_root)
+        } else {
+            snapshot = super::angular_query_inheritance::read_snapshot(proof)?;
+            (snapshot.0.as_str(), snapshot.1.root_node())
+        };
+    let mut bindings = collect(
         index,
         proof,
         target,
         file,
-        &source,
-        tree.root_node(),
-    ))
+        source,
+        root,
+        scope.is_none_or(|scope| scope.admits(file)),
+    );
+    inheritance::append(index, proof, target, (source, root), scope, &mut bindings);
+    Some(bindings)
 }
 
 fn collect(
@@ -76,16 +82,16 @@ fn collect(
     file: &str,
     source: &str,
     root: Node<'_>,
+    include_metadata: bool,
 ) -> Bindings {
     let mut result = Bindings::default();
-    let Some((metadata_inputs, metadata_outputs)) = metadata_bindings(proof, target, source, root)
-    else {
+    let Some(metadata) = metadata::inspect(proof, target, source, root) else {
         result.inputs.incomplete = true;
         result.outputs.incomplete = true;
         return result;
     };
-    result.inputs.incomplete = metadata_inputs;
-    result.outputs.incomplete = metadata_outputs;
+    result.inputs.incomplete = !include_metadata && metadata.inputs.is_some();
+    result.outputs.incomplete = !include_metadata && metadata.outputs.is_some();
     let owner_id = CanonicalDeclaration::from(target);
     for edge in index.forward_edges_by_identity("angular", "Directive", &target.name) {
         let (family, input) = match edge.relation {
@@ -112,65 +118,169 @@ fn collect(
             family.incomplete = true;
             continue;
         };
-        let Some(alias) = signal_alias(proof, root, source, *site, input) else {
+        let Some(alias) = signal_alias(proof, root, source, (*site, &declaration.name), input)
+        else {
             family.incomplete = true;
             continue;
         };
-        family
-            .members
-            .entry(alias.unwrap_or_else(|| declaration.name.clone()))
-            .or_default()
-            .push(declaration.clone());
+        family.record(declaration.clone(), alias);
+    }
+    if let Some(fields) = collect_decorated_bindings(proof, target, source, root, &mut result)
+        && include_metadata
+    {
+        metadata.append(target, source, &fields, &mut result);
     }
     result
 }
 
-fn metadata_bindings(
+#[derive(Default)]
+struct Fields<'tree> {
+    names: BTreeMap<String, Vec<Node<'tree>>>,
+    unknown_name: bool,
+}
+
+impl<'tree> Fields<'tree> {
+    fn unique(&self, name: &str) -> Option<Node<'tree>> {
+        let [field] = self.names.get(name)?.as_slice() else {
+            return None;
+        };
+        (!self.unknown_name).then_some(*field)
+    }
+}
+
+fn collect_decorated_bindings<'tree>(
     proof: &TypeScriptAuthority,
     target: &DeclarationId,
     source: &str,
-    root: Node<'_>,
-) -> Option<(bool, bool)> {
-    let facet = proof
-        .declaration_facets
-        .iter()
-        .find(|facet| facet.declaration == *target)?;
-    let mut directives = facet.decorators.iter().filter(|decorator| {
-        matches!(&decorator.callee.value, ExpressionValue::Reference(binding)
-            if decorator_role(proof, binding) == Some(ClassKind::Directive))
-    });
-    let [argument] = directives.next()?.arguments.as_slice() else {
+    root: Node<'tree>,
+    result: &mut Bindings,
+) -> Option<Fields<'tree>> {
+    let Some(body) = root
+        .named_descendant_for_byte_range(target.start, target.end)
+        .filter(|class| class.start_byte() == target.start && class.end_byte() == target.end)
+        .and_then(|class| class.child_by_field_name("body"))
+    else {
+        result.inputs.incomplete = true;
+        result.outputs.incomplete = true;
         return None;
     };
-    if directives.next().is_some() {
+    let mut fields = Fields::default();
+    let mut cursor = body.walk();
+    for field in body.named_children(&mut cursor) {
+        let Some(name) = field.child_by_field_name("name") else {
+            continue;
+        };
+        let spelling = name.utf8_text(source.as_bytes()).ok();
+        let name = match name.kind() {
+            "property_identifier" => spelling
+                .filter(|name| !name.contains('\\'))
+                .map(str::to_owned),
+            "string" => spelling.and_then(decode),
+            "private_property_identifier" | "number" => continue,
+            _ => None,
+        };
+        if let Some(name) = name {
+            fields.names.entry(name).or_default().push(field);
+        } else {
+            fields.unknown_name = true;
+        }
+    }
+    for field in body.named_children(&mut cursor) {
+        let mut decorators = field.walk();
+        for (input, call) in field
+            .named_children(&mut decorators)
+            .filter_map(|node| binding_decorator(proof, node))
+        {
+            let family = if input {
+                &mut result.inputs
+            } else {
+                &mut result.outputs
+            };
+            let member = field
+                .child_by_field_name("name")
+                .filter(|name| name.kind() == "property_identifier")
+                .and_then(|name| name.utf8_text(source.as_bytes()).ok())
+                .filter(|name| fields.unique(name) == Some(field))
+                .map(|name| {
+                    crate::ir::typescript_resolution::member_declarations::field_identity(
+                        target, field, name,
+                    )
+                })
+                .filter(|member| proof.declarations.binary_search(member).is_ok());
+            if !ordinary_instance(field, source) {
+                family.incomplete = true;
+                continue;
+            }
+            if let Some((member, alias)) = member.zip(decorator_alias(call, source)) {
+                family.record((&member).into(), alias);
+            } else {
+                family.incomplete = true;
+            }
+        }
+    }
+    Some(fields)
+}
+
+fn ordinary_instance(field: Node<'_>, source: &str) -> bool {
+    let mut modifiers = field.walk();
+    super::angular_member_queries::is_instance_field(field)
+        && !field.children(&mut modifiers).any(|node| {
+            matches!(
+                node.kind(),
+                "declare" | "abstract" | "accessor" | "private" | "protected"
+            ) || (node.kind() == "accessibility_modifier"
+                && node.utf8_text(source.as_bytes()) != Ok("public"))
+        })
+}
+
+fn binding_decorator<'tree>(
+    proof: &TypeScriptAuthority,
+    decorator: Node<'tree>,
+) -> Option<(bool, Node<'tree>)> {
+    if decorator.kind() != "decorator" {
         return None;
     }
-    let object = root.named_descendant_for_byte_range(argument.start, argument.end)?;
-    if object.kind() != "object"
-        || object.start_byte() != argument.start
-        || object.end_byte() != argument.end
+    let call = decorator
+        .named_child(0)
+        .filter(|node| node.kind() == "call_expression")?;
+    let callee = call.child_by_field_name("function")?;
+    if call.child_by_field_name("optional_chain").is_some()
+        || callee.child_by_field_name("optional_chain").is_some()
     {
         return None;
     }
-    let mut inputs = false;
-    let mut outputs = false;
-    let mut cursor = object.walk();
-    for member in object
+    let api =
+        proof.value_reference_at(SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?)?;
+    let input = match api.name.as_str() {
+        "Input" => true,
+        "Output" => false,
+        _ => return None,
+    };
+    public_api(proof, api, "@angular/core", &api.name).then_some((input, call))
+}
+
+fn decorator_alias(call: Node<'_>, source: &str) -> Option<Option<String>> {
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let mut args = arguments
         .named_children(&mut cursor)
-        .filter(|node| node.kind() != "comment")
-    {
-        let key = ordinary_key(member, source)?;
-        inputs |= key == "inputs";
-        outputs |= key == "outputs";
+        .filter(|node| node.kind() != "comment");
+    let Some(alias) = args.next() else {
+        return Some(None);
+    };
+    if alias.kind() != "string" || args.next().is_some() {
+        return None;
     }
-    Some((inputs, outputs))
+    Some(Some(
+        decode(alias.utf8_text(source.as_bytes()).ok()?).filter(|name| !name.is_empty())?,
+    ))
 }
 
 fn signal_alias(
     proof: &TypeScriptAuthority,
     root: Node<'_>,
     source: &str,
-    site: (usize, usize),
+    (site, member_name): ((usize, usize), &str),
     input: bool,
 ) -> Option<Option<String>> {
     let call = root
@@ -193,8 +303,8 @@ fn signal_alias(
         .and_then(|node| SourceSpan::new(node.start_byte(), node.end_byte()).ok())
         .and_then(|span| proof.value_reference_at(span))?;
     let options_index = match (input, api.name.as_str(), required) {
-        (true, "input" | "model", false) => 1,
-        (true, "input" | "model", true) | (false, "output", false) => 0,
+        (true, "input", false) | (_, "model", false) => 1,
+        (true, "input", true) | (_, "model", true) | (false, "output", false) => 0,
         _ => return None,
     };
     if !public_api(proof, api, "@angular/core", &api.name) {
@@ -215,11 +325,14 @@ fn signal_alias(
             options = Some(argument);
         }
     }
-    match options {
-        None => Some(None),
-        Some(node) if api.name != "model" => literal_alias(node, source),
-        Some(_) => None,
+    let alias = options.map_or(Some(None), |node| literal_alias(node, source))?;
+    if api.name == "model" && !input {
+        return Some(Some(format!(
+            "{}Change",
+            alias.as_deref().unwrap_or(member_name)
+        )));
     }
+    Some(alias)
 }
 
 fn literal_alias(options: Node<'_>, source: &str) -> Option<Option<String>> {
@@ -246,12 +359,16 @@ fn literal_alias(options: Node<'_>, source: &str) -> Option<Option<String>> {
 }
 
 fn ordinary_key(member: Node<'_>, source: &str) -> Option<String> {
-    let key = member
-        .child_by_field_name("key")
-        .filter(|_| member.kind() == "pair")?;
+    let key = match member.kind() {
+        "shorthand_property_identifier" => member,
+        "pair" => member.child_by_field_name("key")?,
+        _ => return None,
+    };
     let raw = key.utf8_text(source.as_bytes()).ok()?;
     match key.kind() {
-        "property_identifier" if !raw.contains('\\') => Some(raw.to_owned()),
+        "property_identifier" | "shorthand_property_identifier" if !raw.contains('\\') => {
+            Some(raw.to_owned())
+        }
         "string" => decode(raw),
         _ => None,
     }
@@ -264,6 +381,7 @@ pub(super) fn project(
     source: &str,
     bindings: &Option<Bindings>,
     key: &str,
+    (owner, target): (&DeclarationId, &DeclarationId),
 ) -> Value {
     let Some(array) = array.filter(|node| node.kind() == "array") else {
         return json!({"state": "unresolved", "entries": []});
@@ -305,14 +423,38 @@ pub(super) fn project(
                 "duplicate_exposed_name"
             } else if has_unknown_entries {
                 "exposure_list_unresolved"
-            } else if family.is_none_or(|family| family.incomplete) {
+            } else if family.is_none_or(|family| {
+                family.incomplete || family.unresolved_names.contains(&original)
+            }) {
                 "member_binding_unresolved"
+            } else if family.is_some_and(|family| family.shadowed.contains(&original)) {
+                "inherited_binding_shadowed"
             } else if let [member] = candidates {
                 entry["state"] = json!("established");
                 entry["member"] = json!({
                     "name":member.name, "file":member.source, "source_hash":member.source_hash,
                     "span":{"start_byte":member.start,"end_byte":member.end},
                 });
+                if let Some(metadata) = family.and_then(|family| family.metadata.get(member)) {
+                    entry["metadata_binding"] = json!({
+                        "host_owner": super::angular_query_inheritance::identity(owner),
+                        "target": super::angular_query_inheritance::identity(target),
+                        "direction": key,
+                        "entries": metadata,
+                    });
+                }
+                if let Some(depth) = family.and_then(|family| family.inherited_depth.get(member))
+                    && let Some(bindings) = bindings.as_ref()
+                {
+                    let path = &bindings.inheritance_path[..*depth];
+                    entry["inheritance"] = json!({
+                        "host_owner": super::angular_query_inheritance::identity(owner),
+                        "target": super::angular_query_inheritance::identity(target),
+                        "declared_by": path[*depth - 1]["base"],
+                        "direction": key,
+                        "path": path,
+                    });
+                }
                 return entry;
             } else if candidates.len() > 1 {
                 "ambiguous_target_binding"

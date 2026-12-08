@@ -186,12 +186,16 @@ impl TypeScriptAuthority {
                 .ok_or("Source outside authorized roots")?;
             resolver.host.seed(file, source)?;
             result.declarations = resolver.source_declarations(file)?;
-            result.member_declarations = super::member_declarations::capture(
+            let (members, decorated) = super::member_declarations::capture(
                 &mut resolver,
                 file,
                 source,
                 &result.declarations,
+                call_apis.contains(&("@angular/core", "Input"))
+                    || call_apis.contains(&("@angular/core", "Output")),
             );
+            result.member_declarations = members;
+            result.declarations.extend(decorated);
             result.declarations.extend(
                 result
                     .member_declarations

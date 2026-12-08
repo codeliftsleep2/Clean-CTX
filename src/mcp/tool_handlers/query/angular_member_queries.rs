@@ -2,7 +2,7 @@
 use super::identity::ResolvedIdentity;
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::invocation_evidence::SourceSpan;
-use crate::ir::typescript_resolution::{TypeScriptAuthority, string_value::decode};
+use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority, string_value::decode};
 use crate::layers::meta::semantic::EntityRef;
 use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
 use serde_json::{Value, json};
@@ -13,11 +13,12 @@ pub(super) fn forward(
     index: &WorkspaceIndex,
     identity: &ResolvedIdentity,
     scope: Option<&WorkspaceScope>,
-) -> (Vec<Value>, bool, Vec<Value>) {
+    templates: Option<&super::angular_templates::Catalog>,
+) -> (Vec<Value>, bool, Vec<Value>, Vec<Value>) {
     let (kind, owner_type) = match (identity.domain.as_str(), identity.entity_type.as_str()) {
         ("angular", "Component") => (ClassKind::Component, "Component"),
         ("angular", "Directive") => (ClassKind::Directive, "Directive"),
-        _ => return (Vec::new(), false, Vec::new()),
+        _ => return (Vec::new(), false, Vec::new(), Vec::new()),
     };
     let files: BTreeSet<_> = index
         .entities_by_identity(&identity.domain, &identity.entity_type, &identity.name)
@@ -27,6 +28,7 @@ pub(super) fn forward(
         .collect();
     let mut edges = Vec::new();
     let mut composition = Vec::new();
+    let mut inheritance = Vec::new();
     let mut has_declaration_evidence = false;
     let mut host_targets = HashMap::new();
     for file in files {
@@ -40,11 +42,11 @@ pub(super) fn forward(
             continue;
         }
         let Some(language) = crate::compression::language::safe_typescript_language() else {
-            return (edges, has_declaration_evidence, composition);
+            return (edges, has_declaration_evidence, composition, inheritance);
         };
         let mut parser = tree_sitter::Parser::new();
         if parser.set_language(&language).is_err() {
-            return (edges, has_declaration_evidence, composition);
+            return (edges, has_declaration_evidence, composition, inheritance);
         }
         let Some(tree) = parser
             .parse(&source, None)
@@ -55,6 +57,7 @@ pub(super) fn forward(
         let root = tree.root_node();
         let mut subject = EntityRef::new("angular", owner_type, &identity.name);
         subject.file = Some(file.to_owned());
+        let first_edge = edges.len();
         has_declaration_evidence |= super::angular_host_directives::append(
             index,
             &mut host_targets,
@@ -65,69 +68,106 @@ pub(super) fn forward(
             (&mut edges, &mut composition),
         );
         has_declaration_evidence |= super::angular_decorator_queries::append(
-            authority, &source, root, &subject, kind, &mut edges,
+            authority,
+            &source,
+            root,
+            &subject,
+            (kind, None),
+            &mut edges,
         );
-        for member in &authority.member_declarations {
-            if member.owner.name != identity.name {
-                continue;
-            }
-            let Some(field) =
-                root.named_descendant_for_byte_range(member.member.start, member.member.end)
-            else {
-                continue;
-            };
-            let Some(call) = field.child_by_field_name("value") else {
-                continue;
-            };
-            let Some((relation, required, plural)) = query_api(authority, &source, field, call)
-            else {
-                continue;
-            };
-            has_declaration_evidence = true;
-            if super::angular_decorator_queries::has_query_decorator(authority, field) {
-                continue;
-            }
-            let Some((locator, options)) = query_arguments(
+        has_declaration_evidence |=
+            append_signals(authority, &source, root, &subject, (kind, None), &mut edges);
+        has_declaration_evidence |= super::angular_query_inheritance::append(
+            index,
+            authority,
+            (&source, root),
+            (&subject, kind, scope),
+            (&mut edges, &mut inheritance),
+        );
+        if kind == ClassKind::Component {
+            super::angular_query_template_refs::refine(
+                index,
                 authority,
-                &source,
-                call,
-                relation == "HasContentQuery",
-                false,
-            ) else {
-                continue;
-            };
-            let Some(admitted) = span(field)
-                .zip(span(call))
-                .and_then(|(field, call)| authority.member_at(field, call))
-            else {
-                continue;
-            };
-            if admitted.owner != member.owner
-                || admitted.member != member.member
-                || roles::declaration_role(authority, &admitted.owner) != Some(kind)
-            {
-                continue;
+                (&source, root),
+                (&subject, scope),
+                &mut edges[first_edge..],
+            );
+            if let Some(templates) = templates {
+                templates.associate_view_queries(authority, scope, &mut edges[first_edge..]);
             }
-            let mut object = EntityRef::new("angular", "QueryField", &admitted.member.name);
-            object.file = Some(file.to_owned());
-            let mut edge = json!({
-                "relation": relation, "subject": subject, "object": object, "layer": "angular",
-                "evidence": {
-                    "claim": "written_signal_query",
-                    "source_hash": authority.source_hash,
-                    "owner_span": {"start_byte": admitted.owner.start, "end_byte": admitted.owner.end},
-                    "member_span": {"start_byte": admitted.member.start, "end_byte": admitted.member.end},
-                    "initializer_span": {"start_byte": call.start_byte(), "end_byte": call.end_byte()},
-                    "required": required,
-                    "query_form": if plural { "plural" } else { "singular" },
-                    "locator": locator,
-                },
-            });
-            options.append(&mut edge["evidence"]);
-            edges.push(edge);
         }
     }
-    (edges, has_declaration_evidence, composition)
+    (edges, has_declaration_evidence, composition, inheritance)
+}
+
+pub(super) fn append_signals(
+    authority: &TypeScriptAuthority,
+    source: &str,
+    root: Node<'_>,
+    subject: &EntityRef,
+    (kind, exact): (ClassKind, Option<&DeclarationId>),
+    edges: &mut Vec<Value>,
+) -> bool {
+    let mut observed = false;
+    for member in &authority.member_declarations {
+        if member.owner.name != subject.name || exact.is_some_and(|owner| *owner != member.owner) {
+            continue;
+        }
+        let Some(field) =
+            root.named_descendant_for_byte_range(member.member.start, member.member.end)
+        else {
+            continue;
+        };
+        let Some(call) = field.child_by_field_name("value") else {
+            continue;
+        };
+        let Some((relation, required, plural)) = query_api(authority, source, field, call) else {
+            continue;
+        };
+        observed = true;
+        if super::angular_decorator_queries::has_query_decorator(authority, field) {
+            continue;
+        }
+        let Some((locator, options)) = query_arguments(
+            authority,
+            source,
+            call,
+            relation == "HasContentQuery",
+            false,
+        ) else {
+            continue;
+        };
+        let Some(admitted) = span(field)
+            .zip(span(call))
+            .and_then(|(field, call)| authority.member_at(field, call))
+        else {
+            continue;
+        };
+        if admitted.owner != member.owner
+            || admitted.member != member.member
+            || roles::declaration_role(authority, &admitted.owner) != Some(kind)
+        {
+            continue;
+        }
+        let mut object = EntityRef::new("angular", "QueryField", &admitted.member.name);
+        object.file = subject.file.clone();
+        let mut edge = json!({
+            "relation": relation, "subject": subject, "object": object, "layer": "angular",
+            "evidence": {
+                "claim": "written_signal_query",
+                "source_hash": authority.source_hash,
+                "owner_span": {"start_byte": admitted.owner.start, "end_byte": admitted.owner.end},
+                "member_span": {"start_byte": admitted.member.start, "end_byte": admitted.member.end},
+                "initializer_span": {"start_byte": call.start_byte(), "end_byte": call.end_byte()},
+                "required": required,
+                "query_form": if plural { "plural" } else { "singular" },
+                "locator": locator,
+            },
+        });
+        options.append(&mut edge["evidence"]);
+        edges.push(edge);
+    }
+    observed
 }
 
 pub(super) fn query_api(
@@ -192,17 +232,35 @@ pub(super) fn query_arguments(
         .filter(|node| node.kind() != "comment");
     let arg = args.next()?;
     let options = args.next();
-    if args.next().is_some() {
+    if arg.kind() == "spread_element" || args.next().is_some() {
         return None;
     }
+    let unresolved_locator = |reason| {
+        let mut evidence = unresolved(arg, reason);
+        evidence["kind"] = json!("unresolved");
+        evidence
+    };
     let locator = match arg.kind() {
-        "string" => {
-            json!({
-                "kind": "template_reference_name", "name": decode(arg.utf8_text(source.as_bytes()).ok()?)?,
-                "span": super::angular_host_directives::node_span(arg),
-            })
+        "string" => arg
+            .utf8_text(source.as_bytes())
+            .ok()
+            .and_then(decode)
+            .map_or_else(
+                || unresolved_locator("locator_string_unresolved"),
+                |name| {
+                    json!({
+                        "kind": "template_reference_name", "name": name,
+                        "span": super::angular_host_directives::node_span(arg),
+                    })
+                },
+            ),
+        "identifier" | "member_expression"
+            if arg.child_by_field_name("optional_chain").is_none() =>
+        {
+            declaration_reference(authority, arg)
+                .unwrap_or_else(|| unresolved_locator("locator_binding_unresolved"))
         }
-        _ => declaration_reference(authority, arg)?,
+        _ => unresolved_locator("unsupported_locator_expression"),
     };
     Some((
         locator,
@@ -269,6 +327,19 @@ fn query_options(
         .named_children(&mut cursor)
         .filter(|node| node.kind() != "comment")
     {
+        if property.kind() == "shorthand_property_identifier" {
+            let Ok(name) = property.utf8_text(source.as_bytes()) else {
+                return unsupported();
+            };
+            if name.contains('\\')
+                || name == "read"
+                || (content && name == "descendants")
+                || (legacy_singular && name == "static")
+            {
+                return unsupported();
+            }
+            continue;
+        }
         let name = property
             .child_by_field_name("key")
             .filter(|_| property.kind() == "pair")

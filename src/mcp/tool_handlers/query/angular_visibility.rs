@@ -1,7 +1,9 @@
 //! Request-local bridge from admitted composition to template selector evidence.
+use super::angular_templates::SelectorMatch;
 use crate::angular_meta::{
     decorators::ClassKind,
     module_metadata::visibility::{Visibility, standalone_owner},
+    template_occurrences::{SelectorOccurrence, patterns::Pattern},
 };
 use crate::ir::typescript_resolution::{
     DeclarationId, TypeScriptAuthority, declaration_facets::ExpressionValue, string_value::decode,
@@ -11,12 +13,16 @@ use crate::layers::meta::{
     semantic::{EntityRef, SemanticRelation},
 };
 use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub(super) struct Selectors {
     complete: bool,
-    by_tag: BTreeMap<String, Vec<EntityRef>>,
+    by_selector: BTreeMap<String, Vec<EntityRef>>,
+    patterns: BTreeMap<String, Pattern>,
+    anchors: BTreeMap<String, BTreeSet<String>>,
+    class_patterns: BTreeSet<String>,
+    pub(super) owner: Option<CanonicalDeclaration>,
 }
 
 impl Selectors {
@@ -24,8 +30,42 @@ impl Selectors {
         self.complete
     }
 
-    pub(super) fn candidates(&self, tag: &str) -> &[EntityRef] {
-        self.by_tag.get(tag).map_or(&[], Vec::as_slice)
+    pub(super) fn matches<'a>(&'a self, element: &'a SelectorOccurrence) -> Vec<SelectorMatch<'a>> {
+        let tag = element.written_selector.as_str();
+        let mut matched = Vec::new();
+        if let Some(facts) = &element.element {
+            let mut candidates = BTreeSet::<&String>::new();
+            for anchor in facts.anchors(tag) {
+                if let Some(bucket) = self.anchors.get(&anchor) {
+                    candidates.extend(bucket.iter());
+                }
+            }
+            if facts.unknown_classes() {
+                candidates.extend(self.class_patterns.iter());
+            }
+            for selector in candidates {
+                let pattern = &self.patterns[selector];
+                let state = pattern.matches(tag, facts);
+                if state != Some(false) {
+                    matched.push(SelectorMatch {
+                        selector,
+                        span: pattern.span(facts, element.span),
+                        candidates: &self.by_selector[selector],
+                        uncertain: state.is_none(),
+                    });
+                }
+            }
+        }
+        if tag.contains('-') && !matched.iter().any(|entry| entry.selector == tag) {
+            matched.push(SelectorMatch {
+                selector: tag,
+                span: element.span,
+                candidates: &[],
+                uncertain: element.element.is_none(),
+            });
+        }
+        matched.sort_by_key(|entry| (entry.span.start_byte, entry.selector != tag, entry.selector));
+        matched
     }
 }
 
@@ -122,7 +162,8 @@ pub(super) fn for_owner<'a>(
     }
     let mut result = Selectors {
         complete: visible.complete,
-        by_tag: BTreeMap::new(),
+        owner: Some(id.into()),
+        ..Default::default()
     };
     for id in &visible.declarations {
         let Some((kind, metadata)) = visible.metadata(id) else {
@@ -147,6 +188,10 @@ pub(super) fn for_owner<'a>(
             result.complete = false;
             continue;
         };
+        let Some(pattern) = Pattern::parse(&selector) else {
+            result.complete = false;
+            continue;
+        };
         if kind == "Component" && !has_current_selector(index, evidence, id, &file, &selector) {
             result.complete = false;
             continue;
@@ -157,7 +202,20 @@ pub(super) fn for_owner<'a>(
             declaration: id.into(),
             site: None,
         });
-        result.by_tag.entry(selector).or_default().push(target);
+        if !result.patterns.contains_key(&selector) {
+            for anchor in pattern.anchors() {
+                if anchor.starts_with('.') {
+                    result.class_patterns.insert(selector.clone());
+                }
+                result
+                    .anchors
+                    .entry(anchor)
+                    .or_default()
+                    .insert(selector.clone());
+            }
+            result.patterns.insert(selector.clone(), pattern);
+        }
+        result.by_selector.entry(selector).or_default().push(target);
     }
     Some(result)
 }
@@ -226,6 +284,13 @@ fn selector(
         if member.kind() == "comment" {
             continue;
         }
+        if member.kind() == "shorthand_property_identifier" {
+            let name = member.utf8_text(wrapped.as_bytes()).ok()?;
+            if name == "selector" || name.contains('\\') {
+                return None;
+            }
+            continue;
+        }
         if member.kind() != "pair" {
             return None;
         }
@@ -246,15 +311,7 @@ fn selector(
         found = decode(value.utf8_text(wrapped.as_bytes()).ok()?);
         found.as_ref()?;
     }
-    found.filter(|selector| {
-        selector
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphabetic)
-            && selector
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    })
+    found
 }
 
 fn argument<'a>(

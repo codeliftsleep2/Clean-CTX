@@ -3,6 +3,7 @@
 //! This request-local catalog reads current Template sources and current
 //! Component declarations. Nothing here is stored in WorkspaceIndex.
 
+use crate::angular_meta::template_occurrences::SourceSpan;
 use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticRelation};
 use crate::mcp::McpState;
@@ -11,16 +12,29 @@ use crate::workspace::scope::WorkspaceScope;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+#[cfg(feature = "angular")]
+#[path = "angular_query_template_associations.rs"]
+mod associations;
+
 pub(super) struct Catalog {
     edges: Vec<Value>,
     diagnostics: Vec<Value>,
     sources: Vec<TemplateSourceStatus>,
+    #[cfg(feature = "angular")]
+    associations: associations::Catalog,
 }
 
 struct TemplateSourceStatus {
     component: EntityRef,
     template: EntityRef,
     available: bool,
+}
+
+pub(super) struct SelectorMatch<'a> {
+    pub(super) selector: &'a str,
+    pub(super) span: SourceSpan,
+    pub(super) candidates: &'a [EntityRef],
+    pub(super) uncertain: bool,
 }
 
 impl Catalog {
@@ -45,6 +59,8 @@ impl Catalog {
         let mut diagnostics = Vec::new();
         let mut sources = Vec::new();
         let mut seen_links = BTreeSet::new();
+        #[cfg(feature = "angular")]
+        let mut associations = associations::Catalog::default();
         #[cfg(feature = "angular")]
         let mut visibility_evidence = Default::default();
         for (_, _, component_name) in component_keys {
@@ -110,12 +126,14 @@ impl Catalog {
                     UnavailableVisibility
                 };
                 let visibility_complete = visibility.complete();
-                sources.push(TemplateSourceStatus {
-                    component: link.subject.clone(),
-                    template: link.object.clone(),
-                    available: available && (selectors.is_empty() || visibility_complete),
-                });
+                let mut source_complete =
+                    available && (selectors.is_empty() || visibility_complete);
                 if !available {
+                    sources.push(TemplateSourceStatus {
+                        component: link.subject.clone(),
+                        template: link.object.clone(),
+                        available: false,
+                    });
                     diagnostics.push(json!({
                         "code": "template_parse_unsupported",
                         "component": link.subject.clone(),
@@ -123,96 +141,151 @@ impl Catalog {
                     }));
                     continue;
                 }
-                for (ordinal, occurrence) in selectors.iter().enumerate() {
-                    let candidates = visibility.candidates(&occurrence.written_selector);
-                    let components = candidates
-                        .iter()
-                        .filter(|candidate| candidate.entity_type == "Component")
-                        .count();
-                    let status = if components > 1 {
-                        "ambiguous"
-                    } else if !visibility_complete {
-                        "incomplete"
-                    } else {
-                        match candidates.len() {
-                            0 => "unresolved",
-                            1 => "unique",
-                            _ => "multiple",
-                        }
-                    };
-                    let visibility_status = if !visibility_complete {
-                        "unresolved"
-                    } else if candidates.is_empty() {
-                        "excluded"
-                    } else {
-                        "established"
-                    };
-                    if matches!(status, "unresolved" | "ambiguous" | "incomplete") {
-                        let code = match status {
-                            "unresolved" => "selector_unresolved",
-                            "ambiguous" => "selector_ambiguous",
-                            _ => "template_visibility_unresolved",
+                #[cfg(feature = "angular")]
+                let association_source = visibility.owner.as_ref().map(|owner| {
+                    associations.template(
+                        owner,
+                        &link.object,
+                        &source,
+                        inline_source_hash.as_deref(),
+                    )
+                });
+                let mut ordinal = 0;
+                for element in selectors {
+                    let matches = visibility.matches(element);
+                    let (components, uncertain_component) = component_matches(&matches);
+                    for matched in matches {
+                        let selector = matched.selector;
+                        let component_candidate = matched
+                            .candidates
+                            .iter()
+                            .any(|candidate| candidate.entity_type == "Component");
+                        let visibility_complete =
+                            visibility_complete && !element.non_bindable && !matched.uncertain;
+                        let component_incomplete = component_candidate && uncertain_component;
+                        source_complete &= visibility_complete && !component_incomplete;
+                        let candidates = if element.non_bindable {
+                            &[]
+                        } else {
+                            matched.candidates
                         };
-                        diagnostics.push(json!({
-                            "code": code,
-                            "component": link.subject.clone(),
-                            "template": link.object.clone(),
-                            "selector": occurrence.written_selector,
-                            "occurrence": ordinal,
-                            "candidates": candidates,
-                        }));
-                    }
-                    let evidence = json!({
-                        "template_occurrence": occurrence,
-                        "resolution": {
-                            "status": status,
-                            "discovery_complete": discovery_complete,
-                            "candidates": candidates,
-                            "visibility": visibility_status,
-                            "owner": link.subject.clone(),
-                        }
-                    });
-                    edges.push(json!({
-                        "relation": "UsesSelector",
-                        "subject": link.object.clone(),
-                        "object": EntityRef::new(
-                            "angular",
-                            "SelectorRef",
-                            &occurrence.written_selector,
-                        ),
-                        "layer": "angular",
-                        "occurrence": ordinal,
-                        "evidence": evidence.clone(),
-                    }));
-                    for candidate in candidates {
-                        let relation =
-                            if visibility_complete && candidate.entity_type == "Directive" {
-                                "UsesDirective"
-                            } else if visibility_complete
-                                && candidate.entity_type == "Component"
-                                && components == 1
-                            {
-                                "UsesComponent"
-                            } else {
-                                continue;
+                        let status = if component_candidate
+                            && !element.non_bindable
+                            && !matched.uncertain
+                            && components.len() > 1
+                        {
+                            "ambiguous"
+                        } else if !visibility_complete || component_incomplete {
+                            "incomplete"
+                        } else {
+                            match candidates.len() {
+                                0 => "unresolved",
+                                1 => "unique",
+                                _ => "multiple",
+                            }
+                        };
+                        let visibility_status = if !visibility_complete || component_incomplete {
+                            "unresolved"
+                        } else if candidates.is_empty() {
+                            "excluded"
+                        } else {
+                            "established"
+                        };
+                        if matches!(status, "unresolved" | "ambiguous" | "incomplete") {
+                            let code = match status {
+                                "unresolved" => "selector_unresolved",
+                                "ambiguous" => "selector_ambiguous",
+                                _ => "template_visibility_unresolved",
                             };
+                            diagnostics.push(json!({
+                                "code": code,
+                                "component": link.subject.clone(),
+                                "template": link.object.clone(),
+                                "selector": selector,
+                                "occurrence": ordinal,
+                                "candidates": if status == "ambiguous" { json!(components) } else { json!(candidates) },
+                            }));
+                        }
+                        let evidence = json!({
+                            "template_occurrence": {
+                                "written_selector": selector,
+                                "span": matched.span,
+                                "control_ancestry": element.control_ancestry,
+                            },
+                            "resolution": {
+                                "status": status,
+                                "discovery_complete": discovery_complete,
+                                "candidates": candidates,
+                                "visibility": visibility_status,
+                                "owner": link.subject.clone(),
+                            }
+                        });
                         edges.push(json!({
-                            "relation": relation,
-                            "subject": link.subject.clone(),
-                            "object": candidate,
+                            "relation": "UsesSelector",
+                            "subject": link.object.clone(),
+                            "object": EntityRef::new(
+                                "angular",
+                                "SelectorRef",
+                                selector,
+                            ),
                             "layer": "angular",
                             "occurrence": ordinal,
-                            "evidence": evidence,
+                            "evidence": evidence.clone(),
                         }));
+                        for candidate in candidates {
+                            let relation =
+                                if visibility_complete && candidate.entity_type == "Directive" {
+                                    "UsesDirective"
+                                } else if visibility_complete
+                                    && candidate.entity_type == "Component"
+                                    && components.len() == 1
+                                    && !component_incomplete
+                                {
+                                    "UsesComponent"
+                                } else {
+                                    continue;
+                                };
+                            #[cfg(feature = "angular")]
+                            if let Some(source) = association_source {
+                                associations.record(source, candidate, edges.len());
+                            }
+                            edges.push(json!({
+                                "relation": relation,
+                                "subject": link.subject.clone(),
+                                "object": candidate,
+                                "layer": "angular",
+                                "occurrence": ordinal,
+                                "evidence": evidence,
+                            }));
+                        }
+                        ordinal += 1;
                     }
                 }
+                sources.push(TemplateSourceStatus {
+                    component: link.subject.clone(),
+                    template: link.object.clone(),
+                    available: source_complete,
+                });
             }
         }
         Self {
             edges,
             diagnostics,
             sources,
+            #[cfg(feature = "angular")]
+            associations,
         }
+    }
+
+    #[cfg(feature = "angular")]
+    pub(super) fn associate_view_queries(
+        &self,
+        authority: &crate::ir::typescript_resolution::TypeScriptAuthority,
+        scope: Option<&WorkspaceScope>,
+        queries: &mut [Value],
+    ) {
+        self.associations
+            .refine(&self.edges, authority, scope, queries);
     }
 
     pub(super) fn diagnostics(&self, domain: &str, entity_type: &str, name: &str) -> Vec<Value> {
@@ -285,6 +358,23 @@ impl Catalog {
     }
 }
 
+fn component_matches<'a>(matches: &[SelectorMatch<'a>]) -> (Vec<&'a EntityRef>, bool) {
+    let mut components = Vec::new();
+    let mut uncertain = false;
+    for matched in matches {
+        let candidates = matched
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.entity_type == "Component");
+        if matched.uncertain {
+            uncertain |= candidates.count() > 0;
+        } else {
+            components.extend(candidates);
+        }
+    }
+    (components, uncertain)
+}
+
 fn identity_matches(entity: &Value, domain: &str, entity_type: &str, name: &str) -> bool {
     entity["domain"] == domain && entity["entity_type"] == entity_type && entity["name"] == name
 }
@@ -301,8 +391,11 @@ impl UnavailableVisibility {
     fn complete(&self) -> bool {
         false
     }
-    fn candidates(&self, _: &str) -> &[EntityRef] {
-        &[]
+    fn matches<'a>(
+        &self,
+        _: &'a crate::angular_meta::template_occurrences::SelectorOccurrence,
+    ) -> Vec<SelectorMatch<'a>> {
+        Vec::new()
     }
 }
 

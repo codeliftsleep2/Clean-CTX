@@ -379,3 +379,484 @@ The signal filter passed 4 tests in 6.08 seconds. Saved receipts:
 - `target/focused-rust-tests/20261207-094111-2710516011cd4812b993e8f295d07ec6/receipt.json`
 
 Protected PCG admission remains unverified by these receipts.
+
+### One-hop inherited Angular query evidence
+
+The forward query follows one exact current Angular base declaration and
+reuses ordinary signal and decorator evidence for that exact class. It
+examines the derived owner's written members once and qualifies shadows
+or incomplete authority. Each inherited result retains the declaring
+member and records the derived owner and base reference. No result is
+persisted.
+
+The captured 2026-12-07 operator run exited 0 with **17 passed, 0 failed**
+in 32.39 seconds of test execution, including the inheritance regression
+and the earlier Angular member regressions. The receipt is
+`target/focused-rust-tests/20261207-102025-167a20a5a77c4fb88f275f4fb96114dc/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Inherited Angular queries across proved base chains
+
+The follow-up expands each exact base declaration once per chain, reuses
+parsed snapshots by current source, and accumulates intervening member
+names before testing farther declarations. Returned evidence carries its
+exact written base path. Unsupported continuation and cycles stop the
+remaining chain without retracting proved prefix evidence. Output size
+depends on the returned path lengths.
+
+The captured 2026-12-07 operator run exited 0 with **2 passed, 0 failed** in
+5.01 seconds of test execution, covering the one-hop and multi-hop
+regressions. The receipt is
+`target/focused-rust-tests/20261207-103408-f73939a648714d0c9899b9311e9aba08/receipt.json`.
+Protected PCG admission remains unverified by this receipt.
+
+### Written view-query template references
+
+The generic forward relationship refines a supported single string locator
+against the exact component owner's current admitted template. Inherited
+queries use the derived owner's template. One request-local snapshot per
+owner serves all of its view-query locators. Template parsing and storage
+scale with the template source and retained written reference occurrences.
+Missing and competing references preserve the written relationship with an
+unresolved refinement.
+
+The captured 2026-12-07 operator run for `angular_query_template_refs`
+exited 0 with **2 passed, 0 failed** in 5.84 seconds of test execution.
+Both the exact inline owner and current external source regressions passed.
+The receipt is
+`target/focused-rust-tests/20261207-111041-3205ebb4aa91493eb7cfe39b3036f0ad/receipt.json`.
+The owner authorized the exact predecessor-bound candidate. The normal
+knowledge query published generation
+`3ce828ea53be6484e656fde561d5b2bfe97cf15eeee26cc0bff60fd365ab4743`
+and returned current, complete authority with both the inherited-query and
+view-query template reference constraints. The captured response is
+`target/pcg-b11/angular-member-review-20261207-113135-059/publication-20261207-122128-229/2.payload.json`.
+
+#### Non-bindable template descendants
+
+Reference extraction retains the host start tag of an `ngNonBindable`
+element and skips its descendants. Their literal attributes cannot
+establish a written Angular reference or compete with a reference
+elsewhere in the template. This stays inside the existing request-local
+template scan with no added authority reads or retained state.
+The first focused operator run exited 101 before executing tests. Tree-sitter's
+indexed child accessor requires a `u32`. The tag scan now uses its named-child
+cursor, matching the surrounding walk. The failed receipt is
+`target/focused-rust-tests/20261207-130152-b906156c0d454d8291c7dabb101abd05/receipt.json`.
+The corrected focused rerun exited 0 with **3 passed, 0 failed** in
+3.02 seconds of test execution, including the non-bindable regression.
+The receipt is
+`target/focused-rust-tests/20261207-132140-57564f7bd7a7466d9901538ddc04af78/receipt.json`.
+
+#### Unrelated component metadata shorthand
+
+The existing metadata scan recognizes literal shorthand keys. An unrelated
+key such as `imports` can coexist with a proved template field. Shorthand
+`template` and `templateUrl` remain unsupported ownership evidence, and
+spreads and computed keys still prevent this refinement. The focused
+`angular_query_template_refs` operator rerun exited 0 with **4 passed,
+0 failed** in 3.99 seconds of test execution. The shorthand regression
+verified both the unrelated and competing cases. The receipt is
+`target/focused-rust-tests/20261207-132839-17cfdffe7a144f32a44b050c5e6a3839/receipt.json`.
+
+#### Shared external template reference regression
+
+Two owners in the same TypeScript file share one external template and
+declare same-named query members with different locators. The focused MCP
+regression expects one shared template identity and source hash, with each
+owner's query resolving to its own exact reference span. The operator run
+of `angular_query_template_refs_keep_shared_external_owners_independent`
+exited 0 with **1 passed, 0 failed** in 1.82 seconds of test execution.
+The receipt is
+`target/focused-rust-tests/20261207-134923-d1cc312b1b344954ba61701038c15d04/receipt.json`.
+
+#### External template reference lifecycle regression
+
+The external template test now checks the same written query after the
+reference is removed and restored at a new location. It requires an
+unresolved refinement on removal, then the same template identity with
+the new source hash and span on restoration. The focused operator run of
+`angular_query_template_refs_read_current_external_source` exited 0
+with **1 passed, 0 failed** in 1.38 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261207-142926-737772aeec0449c7bdfdcabf5ef23b53/receipt.json`.
+
+### Owner visibility with unrelated selector metadata shorthand
+
+The owner-scoped selector refinement now accepts an unrelated static
+shorthand key alongside an explicit literal selector. A shorthand
+`selector`, escaped identifier key, spread or computed key still prevents
+selector proof. The refinement uses the existing current metadata snapshot
+and composition traversal. The existing public regression now uses a
+directive with shorthand `host` metadata and checks both forward directive
+co-occurrence and reverse reachability. The focused operator run of
+`angular_template_visibility_standalone_and_module_composition_reach_public_edges`
+exited 0 with **1 passed, 0 failed** in 26.46 seconds of test execution.
+The receipt is
+`target/focused-rust-tests/20261207-145220-7ecfeee1a6fd48f2b56c34fb508a7ca9/receipt.json`.
+
+### Query options with unrelated shorthand
+
+The existing written query options scan ignores a statically unrelated
+shorthand such as `debugName`. An explicit `read` token can still establish
+its existing association, and omitted options supply no evidence.
+Relevant shorthand, escaped keys, spreads and computed keys preserve the
+existing unsupported options qualification. The focused operator run of
+`angular_signal_queries_read_token_is_independent_of_locator` exited 0 with
+**1 passed, 0 failed** in 2.32 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261207-150410-d487fa34ad0847d09ca6d33c1e073fd8/receipt.json`.
+
+### Host composition with unrelated shorthand
+
+The existing host metadata and exposure scans accept unrelated literal
+shorthand keys without interpreting their values. The indirect exposure
+regression now uses shorthand `host` metadata and a shorthand signal
+`transform` beside an explicit alias. It still requires exact leaf-member
+identity, hop-local exposures and independent conflict reporting. The
+focused operator run of
+`angular_host_composition_reports_aliases_at_their_written_hop` exited 0
+with **1 passed, 0 failed** in 2.85 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261207-152528-41aeaa06250347fdbe8db12a42ed52af/receipt.json`.
+
+### Selector occurrences inside non-bindable descendants
+
+The ordered template walk carries non-bindable ancestry internally.
+Generic MCP queries preserve the neutral occurrence and its existing
+serialized shape. Typed selector refinement leaves that occurrence
+incomplete and preserves independent typed matches on the host and
+outside its subtree. No durable relation or additional template scan is
+introduced. The focused operator run of
+`angular_template_visibility_preserves_neutral_non_bindable_occurrences`
+exited 0 with **1 passed, 0 failed** in 2.66 seconds of test execution.
+The receipt is
+`target/focused-rust-tests/20261207-154951-73a17f55d4f448eca89699a126423d61/receipt.json`.
+
+### Angular 15 owner-scoped visibility fixture
+
+The existing public composition regression now pins Angular 15.2.0 and
+omits the standalone flag on the NgModule-owned declarations. Explicit
+standalone imports and legacy module ownership must both reach the existing
+typed relationships. Modern and mixed fixtures retain their Angular 20
+package version. The focused operator run of
+`angular_template_visibility_standalone_and_module_composition_reach_public_edges`
+with the Angular 15 fixture exited 0 with **1 passed, 0 failed** in 26.39
+seconds of test execution. The receipt is
+`target/focused-rust-tests/20261207-155848-b5ec8f7a3c6d42fea66dd2461b085504/receipt.json`.
+
+### Angular semantic continuation checkpoint
+
+Owner-specific selector visibility and its public reachability are covered
+by the focused receipts above. Generic forward relationships already expose
+supported signal and decorator view/content queries, exact written locators
+and read associations, inherited query paths, and direct and indirect host
+composition with hop-local exposures. The written view-query reference
+increment and inherited-query clause were published in the predecessor-bound
+PCG generation recorded above. Provider registration-position authority,
+E8 and predicate-aware resolver qualification remain accepted.
+
+The next proposed semantic increment requires owner disposition. The written
+signal and decorator query clauses in
+`docs/architecture/contracts/angular-member-identity.md` currently require
+proved locator evidence before a query-member relationship is emitted.
+Allowing an unresolved locator on an otherwise proved written relationship
+would change the public relationship set. The minimal proposal is to retain
+`HasViewQuery` and `HasContentQuery` for an exact current owner, supported
+member and proved Angular API with one identifiable written locator
+argument. If that argument cannot be interpreted, carry its source span
+and an unresolved reason. Preserve independently proved options, withhold
+any target association, and keep malformed or competing query declarations
+outside that admission. This would grant no runtime or closure claim.
+
+The [existing Angular capability matrix](../../live-acceptance/issue-162/ang-r1/ANG_R1_CAPABILITY_MATRIX.csv)
+now distinguishes the bounded query, host composition, owner visibility,
+and provider-position slices from their unsupported extensions. Historical
+checkpoints retain their original scope. The saved current member-identity
+PCG context names `AUTH.TS_RETAINED_EVIDENCE` as a required dependency and
+`WSC-012` as a preserved constraint. The earlier acquired view-position
+source and the current authoritative files supply the provider and member
+boundaries. A new live acquisition was unavailable in this host.
+
+The next increment at that checkpoint was decorator-defined host binding exposure.
+It would let an already proved host directive expose a direct native
+`@Input` or `@Output` member by a supported explicit public name, with the
+existing direction, exact member identity and exposed alias evidence. The
+minimal amendment is local to `ANGULAR-written-host-directive`: allow a
+uniquely proved current ordinary instance member with an exact Angular
+core binding decorator and an omitted alias or simple literal string
+alias. Keep competing names, unsupported decorator options and stale
+targets unresolved. Inheritance, metadata binding arrays, model-generated
+outputs and effective merge remain separate. The existing clause
+excluded decorator-defined bindings at that checkpoint. The owner approval
+and completed admission are recorded below.
+
+DI/configuration deepening, reactive and ecosystem relationships, legacy
+acquisition remediation, inventory efficiency, validation amplification,
+and model-facing evidence presentation remain open workstreams.
+
+### Decorator-defined host binding exposure
+
+The owner approved direct native `@Input` and `@Output` exposure for exact
+current ordinary instance fields. The member-identity contract now records
+the admitted decorator forms. Existing TypeScript capture retains decorated
+field declarations and exact demanded Angular decorator references. The
+host exposure collector combines those candidates with canonical
+`HasInput` and `HasOutput` signal evidence for the existing generic forward
+relationship. Direction, member identity, public name and exposed alias
+remain distinct, including on indirect composition paths.
+
+The existing operation-local binding cache retains one candidate set per
+exact target. The new scan walks that target's class body to count member
+names and collect supported decorator occurrences. It adds no whole-program
+discovery, durable relationship type or MCP operation. Angular semantic
+generation 80 refreshes retained snapshots so old projections cannot hide
+newly relevant decorator evidence. The marker generation is unchanged.
+
+The focused `angular_host` operator run passed 6 tests in 18.31 seconds.
+The Angular producer compatibility regression passed in 0.07 seconds.
+Saved receipts:
+
+- `target/focused-rust-tests/20261207-163249-01fdfc7007f24707b14f211015b3cb73/receipt.json`
+- `target/focused-rust-tests/20261207-163423-31ed21f3679e4511bf199541d3d7cf22/receipt.json`
+
+The predecessor-bound PCG descriptor requires owner authorization. Its
+digest is `9fd22f9fbdd8522a96e1a92fb40aea1501809fa1aba2cf64c08c5cde5ee5e33d`.
+The exact descriptor is saved at
+`target/pcg-b11/angular-host-binding-review-20261207-163424-228/descriptor.json`.
+The owner authorized that exact descriptor. The normal knowledge query
+published current, complete generation
+`57fd9d00ec700d658c1652324ca3292eb216b17d6bd51a36cbc940b6721b0c32`.
+Its `written_host_directive` component hash matches the reviewed candidate
+and its source hash matches the current contract. The saved response is
+`target/pcg-b11/angular-host-binding-review-20261207-163424-228/publication-20261207-163919-532/2.payload.json`.
+
+### One-hop inherited host binding exposure
+
+The preceding admitted host exposure clause excluded inherited bindings.
+The bounded follow-up allows a proved host directive to expose a supported
+direct native binding declared on one exact, current Angular directive base.
+The base would need proved terminal ancestry for this slice. The existing
+directional lookup would retain the base member's identity and qualify
+shadows, competing public names, stale or out-of-scope evidence, and
+unresolved ancestry. It would preserve independently established direct
+exposures and the host relationship. Query inheritance supplies applicable
+base-reference and currentness mechanisms. It does not establish binding
+inheritance. Multi-hop binding composition and effective merge remain open.
+This changes which exposure entries can be established and requires owner
+authorization under the host directive exposure clause. The owner
+authorized the bounded increment. The request-local cache collects the
+target's direct bindings and at most one terminal base candidate set.
+The implementation reuses retained base references, the query inheritance
+scope and currentness checks, and the existing directional exposure
+collector. No new retained representation or generation is needed.
+The focused `angular_host` run exited 0 with **7 passed, 0 failed** in
+20.69 seconds of test execution, including the exact terminal base
+regression. The receipt is
+`target/focused-rust-tests/20261207-170611-7cc2d0ab78f74f8f9f57522f42cccff8/receipt.json`.
+The predecessor-bound descriptor is saved at
+`target/pcg-b11/angular-host-inheritance-review-20261207-170756-753/descriptor.json`.
+The first authorization command supplied the wrong digest and failed. The
+corrected command read the digest from the reviewed descriptor, and the
+owner grant matched it. Normal knowledge query publication returned
+current, complete generation
+`6061dfa2507b9aec6c786e95776aa5dd556bcb986f4c7b9c411a5bd9fbde3879`.
+The published host-directive component matches both the reviewed clause
+and current contract source. The response is
+`target/pcg-b11/angular-host-inheritance-review-20261207-170756-753/publication-20261207-181542-067/2.payload.json`.
+
+### Inherited host binding exposure across proved chains
+
+The owner approved extending the one-hop clause. The existing MCP host
+exposure collector stages candidates until the exact current directive
+chain reaches a terminal base. It reuses query inheritance references,
+scope checks, class snapshots, shadow detection and declaration identities.
+Each inherited exposure carries the written host owner, direct target,
+declaring class and member, and the exact path to that declaring class.
+Incomplete binding evidence withholds inherited candidates in its direction.
+Direct evidence survives unresolved inherited paths.
+
+The existing request-local binding cache builds one result per exact
+target. Each visited declaration is collected once per chain, each source
+snapshot is reused within the chain, and path prefixes are copied only
+into returned evidence. No durable producer or generation changes.
+The focused operator run exited 0 with **7 passed, 0 failed** in 25.79
+seconds, including the complete base-chain and indirect exposure regressions.
+The test receipt is
+`target/focused-rust-tests/20261208-093219-8093c2afaebd4066b4632e5ccf6fe40d/receipt.json`.
+The exact PCG descriptor is
+`target/pcg-b11/angular-host-chain-review-20261208-093403-537/descriptor.json`.
+The owner grant matched the reviewed descriptor. The normal knowledge
+query returned current, complete generation
+`b1431393d6507f23b7c5aedea477292f9f13ddc5f39be79611cd9afb353af880`.
+The published component matched the reviewed clause and current contract
+source. The publication response is
+`target/pcg-b11/angular-host-chain-review-20261208-093403-537/publication-20261208-104428-411/2.payload.json`.
+
+### Model binding names in host exposure
+
+The owner approved model binding names in the existing host exposure
+lookup. Proved native `model` and `model.required` initializers reuse
+canonical member evidence. The public input name uses a unique supported
+literal alias or the member name, and the output appends `Change`.
+Both directions preserve the original field and require a written
+exposure entry. Existing directional conflicts and inherited paths apply.
+There is no new durable producer, canonical relation or runtime claim.
+Existing candidate-collection and request-local reuse boundaries apply.
+
+The focused `angular_host` operator run exited 0 with **7 passed, 0 failed**
+in 28.36 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261208-112143-e9143b394b614107a88cefb8bf8a9643/receipt.json`.
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-host-model-review-20261208-112308-297/descriptor.json`.
+The owner grant matched the reviewed descriptor. The normal knowledge
+query returned current, complete generation
+`e91735e3e8026e0b092c98ca85bcd1795d33a4388a5f0a0d99fb46a5f82c8604`.
+The published component matched the reviewed clause and current contract
+source. The publication response is
+`target/pcg-b11/angular-host-model-review-20261208-112308-297/publication-20261208-120025-058/2.payload.json`.
+
+### Static view-query declaration occurrences
+
+The owner-approved increment joins an existing exact
+declaration-valued view-query locator to an already established typed
+selector occurrence in the exact component owner's current template.
+The generic forward response compares exact declaration identity.
+It preserves all matching written occurrences and existing query
+evidence. It grants no occurrence
+association for unresolved visibility, ambiguous components, string
+locators or injector-only matches. No result cardinality, absence or
+runtime selection follows. The request-local selector catalog indexes
+typed matches once by owner and matched declaration. The join reuses
+their occurrence evidence and checks the matched external source once per
+owner-file evaluation. It adds no selector parser or durable evidence.
+The focused `angular_query_template` operator run exited 0 with
+**6 passed, 0 failed** in 17.77 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261208-122300-8b75e8c64176448ebd2749522db8df65/receipt.json`.
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-query-occurrence-review-20261208-122458-140/descriptor.json`.
+The owner grant matched the reviewed descriptor. The normal knowledge
+query returned current, complete generation
+`4626a6b446442e4242833a4baa311d7bd65254aceeee99c233f508dcee2684ac`.
+It includes the new declaration-occurrence clause and the existing
+template-reference clause. The published source hash matches the contract.
+The publication response is
+`target/pcg-b11/angular-query-occurrence-review-20261208-122458-140/publication-20261208-130115-979/2.payload.json`.
+A later authorization retry returned
+`governance_authorization_descriptor_mismatch` after publication and
+overwrote the original authorization stdout file. The publication
+response remains intact and its clause source hash still matches
+the contract.
+
+### Written queries with unresolved locators
+
+The owner approved preserving independently proved written signal,
+decorator and inherited query relationships. The existing argument scan
+now qualifies an identifiable unresolved locator with a reason and byte
+span while preserving independently proved options. Missing arguments,
+spread locators and surplus arguments still withhold the observation.
+Only proved locator kinds reach the existing template associations.
+No new scan, persisted representation or runtime query claim is added.
+The focused signal, decorator and inherited regressions each passed.
+Saved receipts:
+
+- `target/focused-rust-tests/20261208-133604-7a50e69cdc9e47b49b5ea1d952233cf6/receipt.json`
+- `target/focused-rust-tests/20261208-133712-cebfd09ca7ae4e6aa2c4ecddaf6e44df/receipt.json`
+- `target/focused-rust-tests/20261208-133718-404ae4b0a6524ac6b3aac83a23f5c49f/receipt.json`
+
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-query-locator-review-20261208-133722-452/descriptor.json`.
+The owner grant matched the reviewed descriptor. The normal knowledge
+query returned current, complete generation
+`5c2d04386c615baa8042da4314d4044b4563b6cc8af8190148a55c2a540f4a7b`.
+Both amended query clauses matched their reviewed component and current
+contract source hashes. The response is
+`target/pcg-b11/angular-query-locator-review-20261208-133722-452/publication-20261208-135030-277/2.payload.json`.
+
+### Metadata-defined host binding exposure
+
+The owner approved literal directive `inputs` and `outputs` entries for
+unique ordinary fields declared directly on the exact current target.
+The host exposure collector reuses its class member scan, native
+decorator proof and TypeScript field identity. It retains property and
+entry spans on established exposure evidence. Equivalent metadata and
+decorator, signal or model evidence supplies one candidate. Known
+unresolved names qualify those names. Unknown entries qualify the affected
+direction. Existing direct and indirect conflict accounting applies.
+
+The operation-local binding cache collects one target candidate set.
+Metadata arrays are scanned once per target and no metadata candidates
+propagate through the binding inheritance path. No new durable member
+carrier or global `HasInput` or `HasOutput` semantics are introduced.
+The focused `angular_host` operator run exited 0 with **7 passed, 0 failed**
+in 38.10 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261208-143234-d465a9e33a104e09ad471aeb57040da5/receipt.json`.
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-host-metadata-review-20261208-143445-028/descriptor.json`.
+The owner grant matched the reviewed descriptor. The normal knowledge
+query returned current, complete generation
+`f1cd4ba39ad1e33879402444829584ae2820ccf2d43c58231163152169a6d4a1`.
+The published component matched the reviewed clause and current contract
+source. The publication response is
+`target/pcg-b11/angular-host-metadata-review-20261208-143445-028/publication-20261208-143750-623/2.payload.json`.
+
+### Owner-specific static attribute selector occurrences
+
+The existing ordered occurrence walk records supported static attribute
+spans and their element's control ancestry. The owner visibility catalog
+can admit current native Directive selectors of the form `[name]`. Only
+owner-relevant attribute occurrences enter the generic selector evidence.
+Matching uses the existing exact declaration candidates and
+`UsesDirective` forward and reverse relationships. Multiple directives can
+co-occur, and shared external templates retain independent owner scopes.
+
+Attribute work is bounded by the existing tag and attribute walk. The
+request-local catalog reuses its exact owner visibility and candidate
+buckets. Bound attributes, compound/value selectors and runtime behavior
+remain outside this slice. The Phase 5 plan records this amendment.
+The focused operator run exited 0 with **1 passed, 0 failed** in 6.44
+seconds of test execution. The regression verified forward and reverse
+directive matches, independent shared-template scopes, exact attribute
+spans and mixed control ancestry, and retraction after template replacement.
+The receipt is
+`target/focused-rust-tests/20261208-152840-0696203b38fc42b5b9c3622f93e015f8/receipt.json`.
+
+## Consolidated Angular capability workstreams
+
+| Workstream | Implemented and evidenced | Remaining work and decision boundary |
+| --- | --- | --- |
+| A. Selector matching | Owner-specific visibility and the consolidated selector matcher are implemented, focused-verified and PCG-admitted. The matcher supports native element names, named property/two-way presence, literal classes and attribute values, compounds, lists and negation. Component conflicts are checked per element across patterns. | Combinators, arbitrary expressions, escaped names and exhaustive compiler parity remain outside this slice. |
+| B. Template relationships | Current template ownership, neutral/control occurrence evidence, typed component/directive uses, string view-query reference links and exact declaration-valued view-query occurrences are implemented and evidenced. Selector extensions feed the existing view-query path. | Prioritize concrete template dependencies. Pipe declarations and composition already exist, but typed pipe usage needs a public relationship decision if no existing suitable relation exists. Exact template binding/member and content query target associations must preserve ownership, scope and written-versus-runtime limits. |
+| C. Component and host composition | Direct and indirect host composition, decorator/signal/model exposures, aliases, metadata-defined direct entries, bounded multi-hop inheritance and directional conflicts are implemented and evidenced. | Admit additional proved decorator options and metadata binding inheritance under the existing lookup where compatible with its contract. Keep effective runtime merge outside scope. |
+| D. DI and providers | Native constructor and field inject, exact tokens, position-specific registration and the bounded strategy and ownership slices are recorded in the matrix. | Deepen static position-to-strategy and injector composition where exact scope proof exists. New effective injector semantics, provider selection and closure require distinct decisions and evidence. |
+| E. Application and routing | Standalone and legacy bootstrap, admitted configuration composition, NgModule composition, route identity, lazy loading, guards, resolver membership and bounded provider facts are recorded in the matrix. | Extend remaining written environment provider and configuration forms under existing authorities. Accepted resolver semantics and E8 remain closed absent a concrete defect. |
+| F. Reactive and ecosystem | Existing Angular member/initializer evidence and bounded NgRx producers remain available. | Prioritize practical dependency and impact queries for signal/computed/effect, RxJS, NgRx, forms, Formly, HTTP/interceptors and TestBed. Inventory existing evidence before proposing new canonical relationships. Runtime tracing and exhaustive API coverage are outside scope. |
+
+Legacy acquisition, inventory efficiency, validation amplification, and
+model-facing evidence presentation remain separate workstreams.
+
+### Consolidated selector matching implementation
+
+The existing HTML occurrence walk captures element facts once in its
+selector pass. Exact visible declarations supply parsed patterns indexed
+by a positive term, with a dedicated bucket for negation-only patterns.
+Each applicable pattern is evaluated once per element, and matching
+alternatives yield one occurrence for that declaration. Bound property
+presence does not establish static value equality. Unknown facts retain
+qualification through negation. The same typed occurrence carrier feeds
+the generic forward and reverse endpoints and view-query associations.
+No durable producer or additional template parser is introduced.
+
+The focused selector run passed six tests in 49.70 seconds. The focused
+view-query association regression passed in 14.20 seconds. Saved receipts:
+
+- `target/focused-rust-tests/20261208-160448-4b96086278d843c5937b00db825f2077/receipt.json`
+- `target/focused-rust-tests/20261208-160718-a17c2fcc84a14aa682915e7fd8b0b8ef/receipt.json`
+
+The existing Angular member identity authority records the consolidated
+selector boundary. The predecessor-bound PCG descriptor is
+`target/pcg-b11/angular-selector-pattern-review-20261208-160733-670/descriptor.json`.
+The owner grant matched the reviewed descriptor. The normal knowledge
+query returned current, complete generation
+`d62ffe2e99f85ec286125071a31bbb4444883c46a26a6e450b1fa88de73edf47`.
+The published selector constraint matched the current contract source.
+The response is
+`target/pcg-b11/angular-selector-pattern-review-20261208-160733-670/publication-20261208-164503-521/2.payload.json`.
+The next workstream is static template relationships.

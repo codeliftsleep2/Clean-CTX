@@ -67,6 +67,10 @@ mod angular_host_directives;
 mod angular_host_exposure;
 #[cfg(feature = "angular")]
 mod angular_member_queries;
+#[cfg(feature = "angular")]
+mod angular_query_inheritance;
+#[cfg(feature = "angular")]
+mod angular_query_template_refs;
 mod angular_templates;
 #[cfg(feature = "angular")]
 mod angular_visibility;

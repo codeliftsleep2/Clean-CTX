@@ -184,11 +184,15 @@ fn try_prepare_forward_edges(
             .unwrap_or_default();
         let stored_count = edges.len();
         #[cfg(feature = "angular")]
-        let (has_angular_declaration_evidence, host_composition) = {
-            let (queries, found, composition) =
-                super::angular_member_queries::forward(index, &resolved, scope.as_ref());
+        let (has_angular_declaration_evidence, host_composition, query_inheritance) = {
+            let (queries, found, composition, inheritance) = super::angular_member_queries::forward(
+                index,
+                &resolved,
+                scope.as_ref(),
+                angular_catalog.as_deref(),
+            );
             edges.extend(queries);
-            (found, composition)
+            (found, composition, inheritance)
         };
         #[cfg(not(feature = "angular"))]
         let has_angular_declaration_evidence = false;
@@ -223,6 +227,10 @@ fn try_prepare_forward_edges(
         #[cfg(feature = "angular")]
         if !host_composition.is_empty() {
             structured["host_directive_composition"] = Value::Array(host_composition);
+        }
+        #[cfg(feature = "angular")]
+        if !query_inheritance.is_empty() {
+            structured["query_inheritance_diagnostics"] = Value::Array(query_inheritance);
         }
         if exact_identity {
             structured["coverage"] = exact_identity_coverage(

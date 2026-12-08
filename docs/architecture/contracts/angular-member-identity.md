@@ -93,8 +93,13 @@ initializer and the Angular core public API binding is exact. The supported
 single-locator forms include direct calls and the proved singular `.required` form.
 The `query_form` field distinguishes singular and plural initializer APIs.
 Plural calls supply no required-query claim.
-The locator is either a written template reference name or an exact declaration
-in the value namespace. A string supplies no declaration identity.
+An established locator is either a written template reference name or an
+exact declaration in the value namespace. A string supplies no declaration
+identity. An otherwise proved written query with an identifiable first
+argument may carry an unresolved locator with its source span and reason
+when that expression cannot be interpreted. Independently proved option
+evidence remains available. Missing, spread or malformed locator arguments
+supply no written query relationship.
 
 `HasViewQuery` and `HasContentQuery` are query-time relationships to the
 written member. A unique explicit `read` entry in supported literal options
@@ -106,10 +111,11 @@ is recorded with its own source span. Competing or nonliteral values leave the
 option unresolved. An omitted option supplies no written value, and view queries
 supply no `descendants` evidence. Read and descendants qualifications are
 independent once the options membership is proved.
-Other option semantics, inherited members,
+Other option semantics,
 runtime matching, and result cardinality remain outside this slice. Stale
-or unresolved owner, API, initializer, or locator authority withholds the
-relationship. These observations provide no query completeness certificate.
+or unresolved owner, API or initializer authority withholds the relationship.
+An unresolved locator supplies no target or template association. These
+observations provide no query completeness certificate.
 <!-- pcg:ANGULAR-written-signal-query:end -->
 
 <!-- pcg:ANGULAR-written-decorator-query:begin -->
@@ -121,8 +127,9 @@ decorator on a unique ordinary instance field
 of an exact current Angular Component or Directive. The source snapshot
 establishes the member and decorator spans. Retained value references establish
 the Angular core API binding and any exact value locator or read token.
-The written locator, read and content descendants evidence use the same bounded
-interpretation as signal queries. The written form distinguishes singular and
+The written locator, including unresolved locator qualification, read and
+content descendants evidence use the same bounded interpretation as signal
+queries. The written form distinguishes singular and
 plural decorators without asserting runtime result cardinality.
 
 Foreign decorators, duplicate or unsupported fields, competing query
@@ -132,9 +139,86 @@ report a written `static` option when present. A unique literal boolean
 carries its source span. Competing or unsupported values stay unresolved
 without altering independently established locator or option evidence.
 Omission supplies no inferred value. Plural decorators and signal queries
-supply no `static` evidence. Lifecycle timing, inheritance and runtime
+supply no `static` evidence. Lifecycle timing and runtime
 matching remain outside this slice.
 <!-- pcg:ANGULAR-written-decorator-query:end -->
+
+<!-- pcg:ANGULAR-inherited-query:begin -->
+## Inherited written queries
+
+The generic Angular forward query may project a proved direct signal or
+decorator query along an exact current Angular base chain to the queried
+Component or Directive. The inheritance evidence carries the derived and
+declaring class identities and the exact written reference span for each
+hop. The query member and locator remain owned by the declaring class.
+
+A competing member on an intervening class withholds that inherited edge.
+Unproved, stale or out-of-scope bases, cycles, and unresolved member scope
+or query metadata stop the remaining chain and qualify the result.
+Previously established evidence and direct queries remain available.
+The result establishes no full ancestry, override semantics, runtime
+match, or query completeness.
+<!-- pcg:ANGULAR-inherited-query:end -->
+
+<!-- pcg:ANGULAR-view-query-template-reference:begin -->
+An admitted written view query with a supported single reference name may
+carry `evidence.template_reference` on the generic forward relationship.
+The evidence joins the exact current component owner to its admitted
+`HasTemplate` relationship and a unique written reference attribute in the
+current template source. For inherited queries the template belongs to the
+derived owner, and the existing member evidence retains its declaring owner.
+Established evidence identifies the template and the source file, hash and
+byte span of the written attribute. Inline spans use the TypeScript source
+coordinates. External reads require the physical file to be in query scope.
+
+Missing, competing or unsupported evidence leaves template reference
+resolution unresolved and preserves the written query relationship.
+This join concerns written syntax only. It makes no claim about runtime
+selection, Angular view position, visibility, the referenced value, or
+completeness. Content queries are outside this join.
+<!-- pcg:ANGULAR-view-query-template-reference:end -->
+
+<!-- pcg:ANGULAR-view-query-declaration-occurrence:begin -->
+An independently established `HasViewQuery` may carry optional
+`evidence.template_occurrences` for an exact value-declaration locator.
+The current exact querying component must own an admitted `HasTemplate`
+and the owner-specific selector refinement must establish a typed
+component or directive match with the locator's exact declaration identity.
+Inherited queries use the derived component's template and retain the
+original declaring member and locator. The `read` token is independent.
+
+The association records the template and matched declaration identities,
+the physical source and observed hashes, and every independently proved
+matching occurrence with its existing template-relative span and control
+ancestry. Shared templates are evaluated for each exact owner. Singular
+queries retain all proved occurrences. Ambiguous, unsupported, stale,
+out-of-scope or unresolved occurrence evidence supplies no association.
+Unresolved occurrences do not retract independent positives. The
+collection is non-exhaustive, and omission neither retracts the written
+query nor establishes absence. This evidence makes no claim about runtime
+selection, cardinality, execution, effective view boundaries, provider
+matches, or content queries.
+<!-- pcg:ANGULAR-view-query-declaration-occurrence:end -->
+
+<!-- pcg:ANGULAR-template-selector-patterns:begin -->
+Owner-specific template refinement may establish component and directive
+occurrences from current exact native declarations and supported selector
+patterns. The existing template occurrence authority supplies the written
+element, static classes and attributes, and supported named property and
+two-way binding presence. Admitted patterns use element, class, attribute
+presence or statically established attribute equality, with supported
+compounds, comma-separated alternatives and single-compound negation.
+No arbitrary expression evaluation supplies a selector fact.
+
+One declaration can match an element once even when several alternatives
+match. Competing component declarations are assessed across selector
+patterns on the same element, independently of proved directive matches.
+Uncertain facts cannot establish positive or negated matches. Typed
+relationships retain exact declarations and current source occurrences.
+The same typed occurrences support the existing written declaration-valued
+view-query association. The contract makes no runtime or exhaustive
+selector claim.
+<!-- pcg:ANGULAR-template-selector-patterns:end -->
 
 <!-- pcg:ANGULAR-written-host-directive:begin -->
 ## Direct written host directive targets
@@ -150,14 +234,56 @@ current admitted target authority as well as the source's reference binding.
 This query-time evidence describes direct written composition. Literal
 `inputs` and `outputs` lists on an accepted object entry may independently
 establish explicit exposure entries for current exact signal members with
-canonical `HasInput` or `HasOutput` evidence. A unique literal `alias` in the
+canonical `HasInput` or `HasOutput` evidence, or for an exact retained
+ordinary instance field with a supported direct native Angular core
+`@Input` or `@Output` decorator. A unique literal `alias` in the
 expected options argument of `input`, `input.required`, or `output` replaces
-the member spelling for lookup. The direction, target public name, host exposed
-alias, and exact member identity stay separate.
+the member spelling for lookup. For a decorator call, omitted arguments use
+the member name and a single literal string supplies the public name.
+Decorator and signal candidates participate in the same directional
+lookup. The direction, target public name, host exposed alias, and exact
+member identity stay separate.
+
+For an exact native `model` or `model.required` initializer, the same
+host exposure lookup uses the member name or a unique supported literal
+options alias as the public input name. The public output name is that
+name with `Change` appended. Both directions retain the original model
+field identity and require their own written host exposure entry. They use
+the existing direction-specific conflict and inheritance rules. This
+changes host exposure lookup only and supplies no runtime emission claim.
+
+Literal `inputs` and `outputs` arrays on the exact current native
+`Directive` may establish direct binding candidates for a unique
+ordinary instance field declared on that directive. A written
+`member` uses the field name as the public binding name, and
+`member: alias` uses the explicit public alias. The candidate retains
+the existing field identity, exact decorator and declaring class,
+metadata property and entry spans, direction and public name.
+An established exposure also retains the exact host owner, direct
+target, and written host alias. Equivalent evidence for the same field,
+direction and public name contributes one candidate. Conflicting names
+or incomplete evidence remain unresolved at the applicable name or
+direction. Metadata cannot name an inherited field, and metadata-defined
+candidates do not propagate through binding inheritance.
+
 Unsupported or competing exposures remain qualified while the independently
-proved directive target is retained. Decorator-defined bindings, dynamic or
-ambiguous aliases, model aliases and generated outputs, inherited bindings, and
-cross-entry alias merging are outside this slice.
+proved directive target is retained. Unsupported decorator arguments,
+dynamic metadata, unsupported member kinds, dynamic or ambiguous aliases,
+and cross-entry alias merging are outside this slice.
+
+An exact host directive may expose a supported binding declared on a fully
+proved chain of exact current native Angular directive bases in scope.
+The chain must reach a proved terminal base. An inherited exposure retains
+the written host owner, direct target, original declaring class and member,
+direction, public name, host alias and the path to the declaring class.
+Each hop identifies both declarations and the written base reference span.
+Inherited candidates participate in the same directional public-name
+lookup. An intervening same-name member or competing public name leaves
+the exposure unresolved. Unresolved, cyclic, stale or out-of-scope ancestry
+supplies no inherited candidates. Incomplete base binding evidence withholds
+inherited candidates in the affected direction. Independently proved
+direct observations remain available. This evidence describes written
+declarations without establishing effective binding merge.
 
 When multiple direct entries on the same owner expose one public name in the
 same direction, each established exposure identifies its exact member and
@@ -206,6 +332,10 @@ knowledge_content:
   - verification_obligation:exit self#B11-3
   - constraint:written_signal_query self#ANGULAR-written-signal-query
   - constraint:written_decorator_query self#ANGULAR-written-decorator-query
+  - constraint:inherited_query self#ANGULAR-inherited-query
+  - constraint:view_query_template_reference self#ANGULAR-view-query-template-reference
+  - constraint:view_query_declaration_occurrence self#ANGULAR-view-query-declaration-occurrence
+  - constraint:template_selector_patterns self#ANGULAR-template-selector-patterns
   - constraint:written_host_directive self#ANGULAR-written-host-directive
   - observation:source self#whole
 ```

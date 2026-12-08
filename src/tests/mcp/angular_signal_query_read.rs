@@ -170,14 +170,17 @@ fn angular_signal_queries_read_token_is_independent_of_locator() {
 import {Component, viewChild, contentChild} from '@angular/core';
 import {ElementToken as Token} from './tokens';
 export class Child {}
+const debugName = 'label';
+const read = Child;
 @Component({selector:'test-panel', template:''})
 export class Panel {
-  view = viewChild.required(Child, {read: Token});
+  view = viewChild.required(Child, {read: Token, debugName});
   content = contentChild('slot', {'read': Token, descendants: false});
   missing = viewChild('slot', {read: Missing});
   competing = viewChild(Child, {read: Token, read: Child});
   spread = viewChild(Child, {read: Token, ...unknown});
-  defaultRead = viewChild('slot', {debugName:'label', static:true});
+  shorthandRead = viewChild(Child, {read: Token, read});
+  defaultRead = viewChild('slot', {debugName, static:true});
 }
 "#,
     )
@@ -225,6 +228,7 @@ export class Panel {
         ("missing", "read_binding_unresolved"),
         ("competing", "duplicate_read"),
         ("spread", "unsupported_options"),
+        ("shorthandRead", "unsupported_options"),
     ] {
         let query = evidence(name);
         assert_eq!(query["read_token"]["state"], "unresolved");
