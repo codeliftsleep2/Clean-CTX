@@ -90,6 +90,8 @@ AUTH.ANGULAR_MEMBER_IDENTITY,constraint,inherited_query,ANGULAR-inherited-query
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,view_query_template_reference,ANGULAR-view-query-template-reference
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,view_query_declaration_occurrence,ANGULAR-view-query-declaration-occurrence
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,template_selector_patterns,ANGULAR-template-selector-patterns
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,template_pipe_occurrences,ANGULAR-template-pipe-occurrences
+AUTH.ANGULAR_MEMBER_IDENTITY,constraint,template_binding_and_content_evidence,ANGULAR-template-binding-and-content-evidence
 AUTH.ANGULAR_MEMBER_IDENTITY,constraint,written_host_directive,ANGULAR-written-host-directive
 AUTH.ANGULAR_NESTED_CONFIG,qualification,standing,B11-standing
 AUTH.ANGULAR_NESTED_CONFIG,statement,contract,B11-1

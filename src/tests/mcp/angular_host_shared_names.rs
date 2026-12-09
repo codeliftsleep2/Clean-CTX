@@ -12,8 +12,9 @@ fn angular_host_exposure_proves_complete_base_chains() {
     .unwrap();
     let base = r#"
 import {Directive, Input, Output, model} from '@angular/core';
-@Directive({standalone: false}) export class Base {
-  @Input('baseLabel') label = '';
+@Directive({standalone: false, inputs:['metadataField: baseMetadata']}) export class Base {
+  metadataField = '';
+  @Input({alias:'baseLabel', required:true}) label = '';
   @Input('hiddenName') hidden = '';
   @Input('shared') competing = '';
   @Output('baseEvent') event = 0;
@@ -41,7 +42,7 @@ import {Base} from './base';
 }
 @Component({selector:'test-host', template:'', hostDirectives:[
   {directive: Derived, inputs:['baseLabel: label', 'hiddenName', 'localName', 'shared', 'baseSignal'], outputs:['baseEvent: event', 'baseSignalChange']},
-  {directive: Deep, inputs:['baseLabel: deepLabel', 'localName', 'hiddenName', 'shared', 'baseSignal'], outputs:['baseEvent', 'baseSignalChange: selected']},
+  {directive: Deep, inputs:['baseLabel: deepLabel', 'localName', 'hiddenName', 'shared', 'baseSignal', 'baseMetadata: inheritedMetadata'], outputs:['baseEvent', 'baseSignalChange: selected']},
   {directive: Unresolved, inputs:['direct', 'unknown']},
   {directive: CycleA, inputs:['direct', 'cyclic']}
 ]}) export class Host {}
@@ -94,6 +95,14 @@ import {Base} from './base';
         inputs[4]["member"]
     );
     let deep = &edge("Deep")["evidence"];
+    let metadata = &deep["inputs"]["entries"][5];
+    assert_eq!(metadata["member"]["name"], "metadataField");
+    assert_eq!(metadata["exposed"], "inheritedMetadata");
+    assert_eq!(metadata["inheritance"]["path"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        metadata["metadata_binding"]["entries"][0]["declared_by"]["name"],
+        "Base"
+    );
     let inherited = &deep["inputs"]["entries"][0];
     assert_eq!(
         deep["outputs"]["entries"][1]["member"],
@@ -307,6 +316,7 @@ function ShadowInput(alias?: string): any {}
   outputs:['plainOutput', 'event: publicEvent']
 }) export class Behavior {
   @Input() disabled = false;
+  @Input({required:false}) undecoratedAlias = false;
   expanded = input(false);
   @Output('publicChanged') changed = 0;
   untouched = output();
@@ -351,7 +361,7 @@ export class CompetingMetadata { field = 0; independent = 0; }
 @Component({selector:'test-panel', template:'', hostDirectives:[{
   directive: Behavior,
   inputs:['disabled: menuDisabled', 'expanded', 'publicChanged', 'disabled: dup', 'expanded: dup', 'foreign', 'shadowed', 'plain', 'selected',
-    'plainInput', 'publicLabel: publicHostLabel', 'missingName', 'duplicateName', 'accessorName'],
+    'plainInput', 'publicLabel: publicHostLabel', 'missingName', 'duplicateName', 'accessorName', 'undecoratedAlias'],
   outputs:['publicChanged: menuChanged', 'disabled', 'untouched', 'plainChange', 'selectedChange: stateChanged', 'requiredChange',
     'plainOutput', 'publicEvent: hostEvent']
 }, {directive: Uncertain, inputs:['collision'], outputs:['unsupported']},
@@ -448,9 +458,10 @@ export class Panel {}
                 < written["entry_span"]["start_byte"].as_u64()
         );
     }
-    for entry in &inputs.as_array().unwrap()[11..] {
+    for entry in &inputs.as_array().unwrap()[11..14] {
         assert_eq!(entry["state"], "unresolved");
     }
+    assert_eq!(inputs[14]["member"]["name"], "undecoratedAlias");
     let model_target = |name: &str| {
         result["edges"]
             .as_array()
@@ -468,12 +479,7 @@ export class Panel {}
     let unsupported = &model_target("UnsupportedModel")["evidence"];
     assert_eq!(unsupported["inputs"]["entries"][0]["state"], "unresolved");
     assert_eq!(unsupported["outputs"]["entries"][0]["state"], "unresolved");
-    for target in [
-        "DynamicMetadata",
-        "MalformedMetadata",
-        "DerivedMetadata",
-        "CompetingMetadata",
-    ] {
+    for target in ["DynamicMetadata", "MalformedMetadata", "CompetingMetadata"] {
         let evidence = &model_target(target)["evidence"];
         assert!(
             evidence["inputs"]["entries"]
@@ -488,6 +494,22 @@ export class Panel {}
             "independent"
         );
     }
+    let derived = &model_target("DerivedMetadata")["evidence"];
+    let inherited = &derived["inputs"]["entries"][0];
+    assert_eq!(inherited["member"]["name"], "baseField");
+    assert_eq!(
+        inherited["inheritance"]["declared_by"]["name"],
+        "MetadataBase"
+    );
+    assert_eq!(
+        inherited["metadata_binding"]["entries"][0]["declared_by"]["name"],
+        "MetadataBase"
+    );
+    assert_eq!(derived["inputs"]["entries"][1]["state"], "unresolved");
+    assert_eq!(
+        derived["outputs"]["entries"][0]["member"]["name"],
+        "independent"
+    );
     let uncertain = result["edges"]
         .as_array()
         .unwrap()

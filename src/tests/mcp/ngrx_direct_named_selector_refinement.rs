@@ -102,12 +102,28 @@ fn selects(
 #[test]
 fn direct_named_selector_import_refines_to_the_exact_declaration() {
     let _serial = crate::protocol::handler_response_serial();
-    for consumer_first in [false, true] {
+    let aliased = CONSUMER
+        .replace("{ selectThing }", "{ selectThing as chosen }")
+        .replace("select(selectThing)", "select(chosen)");
+    let namespaced = CONSUMER
+        .replace("{ Store, select }", "{ Store }")
+        .replace("import { selectThing }", "import * as selectors")
+        .replace(
+            "select(selectThing)",
+            "operators.select(selectors.selectThing)",
+        );
+    let namespaced = format!("import * as operators from '@ngrx/store';\n{namespaced}");
+    for (consumer_first, source) in [
+        (false, CONSUMER),
+        (true, CONSUMER),
+        (true, &aliased),
+        (true, &namespaced),
+    ] {
         let root = tempfile::tempdir().expect("workspace");
         let selector = root.path().join("selectors.ts");
         let consumer = root.path().join("consumer.ts");
         std::fs::write(&selector, SELECTOR).expect("selector");
-        std::fs::write(&consumer, CONSUMER).expect("consumer");
+        std::fs::write(&consumer, source).expect("consumer");
         let mut config = crate::tests::test_config();
         config
             .additional_roots
@@ -321,11 +337,21 @@ fn unsupported_selector_imports_and_destinations_fail_closed() {
             CONSUMER.to_owned(),
         ),
         (
-            "alias",
+            "type-only-alias",
             SELECTOR,
             CONSUMER
-                .replace("{ selectThing }", "{ selectThing as chosen }")
+                .replace(
+                    "import { selectThing }",
+                    "import type { selectThing as chosen }",
+                )
                 .replace("select(selectThing)", "select(chosen)"),
+        ),
+        (
+            "type-only-namespace",
+            SELECTOR,
+            CONSUMER
+                .replace("import { selectThing }", "import type * as selectors")
+                .replace("select(selectThing)", "select(selectors.selectThing)"),
         ),
         (
             "local-shadow",

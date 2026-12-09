@@ -5,6 +5,11 @@ use crate::angular_meta::inject_evidence::ClassInitializerEvidence;
 use crate::ir::invocation_evidence::{
     ArgumentQualifier, InvocationEvidenceView, ParentSite, SourceSpan, WrittenCallee,
 };
+#[cfg(feature = "angular")]
+use crate::ir::typescript_value_import_binding::{
+    bind_direct_named_value_import_allow_alias, bind_direct_namespace_value_import,
+    bind_named_value_import_allow_alias, bind_namespace_value_import,
+};
 
 /// Project direct `store.select(selector)` and `store.pipe(select(selector))`
 /// invocations whose receiver is an exact NgRx Store binding and whose direct
@@ -87,20 +92,16 @@ pub(crate) fn admit(
                 continue;
             };
             (declaration.name.clone(), None)
-        } else {
-            let Some(import) =
-                crate::ir::typescript_value_import_binding::bind_direct_named_value_import(
-                    source_id,
-                    source,
-                    argument.span(),
-                )
-            else {
-                continue;
-            };
-            if import.source_id != source_id || import.source_hash != source_hash {
-                continue;
-            }
+        } else if let Some(import) =
+            bind_direct_named_value_import_allow_alias(source_id, source, argument.span())
+        {
             (import.imported_name, Some(import.module_specifier))
+        } else if let Some(import) =
+            bind_direct_namespace_value_import(source_id, source, argument.span())
+        {
+            (import.imported_name, Some(import.module_specifier))
+        } else {
+            continue;
         };
         shape.select_sites.push(super::SelectSite {
             selector_name,
@@ -285,88 +286,45 @@ fn store_receiver(
     source_id: &str,
     source: &str,
 ) -> Option<SourceSpan> {
-    match call.callee() {
+    let is_operator = match call.callee() {
         WrittenCallee::Member { receiver, terminal }
             if evidence.slice(*terminal).ok() == Some("select") =>
         {
-            Some(*receiver)
-        }
-        WrittenCallee::Free { terminal } if evidence.slice(*terminal).ok() == Some("select") => {
-            if !exact_ngrx_select_import(source_id, source, *terminal) {
-                return None;
+            if !call
+                .parent()
+                .is_some_and(|parent| parent.site() == (ParentSite::Argument { index: 0 }))
+            {
+                return Some(*receiver);
             }
-            let parent = call.parent()?;
-            if parent.site() != (ParentSite::Argument { index: 0 }) {
-                return None;
+            let span = SourceSpan::new(receiver.start_byte(), terminal.end_byte()).ok()?;
+            if !bind_namespace_value_import(source_id, source, span).is_some_and(|binding| {
+                binding.module_specifier == "@ngrx/store" && binding.imported_name == "select"
+            }) {
+                return Some(*receiver);
             }
-            let outer = evidence
-                .occurrences()
-                .iter()
-                .find(|candidate| candidate.span() == parent.invocation())?;
-            let WrittenCallee::Member { receiver, terminal } = outer.callee() else {
-                return None;
-            };
-            (evidence.slice(*terminal).ok() == Some("pipe")).then_some(*receiver)
+            true
         }
-        _ => None,
-    }
-}
-
-#[cfg(feature = "angular")]
-fn exact_ngrx_select_import(source_id: &str, source: &str, reference_span: SourceSpan) -> bool {
-    if crate::ir::typescript_identifier_binding::bind_direct_value_identifier(
-        source_id,
-        source,
-        reference_span,
-    )
-    .is_some()
-    {
-        return false;
-    }
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return false;
+        WrittenCallee::Free { terminal } => bind_named_value_import_allow_alias(
+            source_id, source, *terminal,
+        )
+        .is_some_and(|binding| {
+            binding.module_specifier == "@ngrx/store" && binding.imported_name == "select"
+        }),
+        _ => false,
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return false;
+    if !is_operator {
+        return None;
     }
-    let Some(tree) = parser.parse(source, None) else {
-        return false;
+    let parent = call.parent()?;
+    if parent.site() != (ParentSite::Argument { index: 0 }) {
+        return None;
+    }
+    let outer = evidence
+        .occurrences()
+        .iter()
+        .find(|candidate| candidate.span() == parent.invocation())?;
+    let WrittenCallee::Member { receiver, terminal } = outer.callee() else {
+        return None;
     };
-    let mut matches = 0;
-    collect_ngrx_select_imports(tree.root_node(), source.as_bytes(), &mut matches);
-    matches == 1
-}
-
-#[cfg(feature = "angular")]
-fn collect_ngrx_select_imports(node: tree_sitter::Node<'_>, source: &[u8], matches: &mut usize) {
-    if node.kind() == "import_statement"
-        && node
-            .child_by_field_name("source")
-            .and_then(|string| string.named_child(0))
-            .and_then(|fragment| fragment.utf8_text(source).ok())
-            == Some("@ngrx/store")
-        && has_unaliased_select_specifier(node, source)
-    {
-        *matches += 1;
-        return;
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        collect_ngrx_select_imports(child, source, matches);
-    }
-}
-
-#[cfg(feature = "angular")]
-fn has_unaliased_select_specifier(node: tree_sitter::Node<'_>, source: &[u8]) -> bool {
-    if node.kind() == "import_specifier" {
-        return node.child_by_field_name("alias").is_none()
-            && node
-                .child_by_field_name("name")
-                .and_then(|name| name.utf8_text(source).ok())
-                == Some("select");
-    }
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor)
-        .any(|child| has_unaliased_select_specifier(child, source))
+    (evidence.slice(*terminal).ok() == Some("pipe")).then_some(*receiver)
 }

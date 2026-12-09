@@ -4,7 +4,7 @@ use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 #[test]
 fn issue_162_route_provider_complete_private_identity_roundtrip_before_public_queries() {
     let _serial = crate::protocol::handler_response_serial();
-    let source = "export const routes:NativeRoutes=[{path:'same',providers:[Left,Left]},{path:'same',providers:[Left]},{path:'',providers:[Right]},{path:'',providers:[Right]}];";
+    let source = "export const routes:NativeRoutes=[{path:'same',providers:[{provide:Left,useClass:Right},{provide:Left,useClass:Right}]},{path:'same',providers:[{provide:Left,useExisting:Right}]},{path:'',providers:[Right]},{path:'',providers:[Right]}];";
     let (root, config) = setup(source);
     let p = root.path();
     let state = crate::mcp::McpState::new(config.clone());
@@ -79,6 +79,26 @@ fn issue_162_route_provider_complete_private_identity_roundtrip_before_public_qu
         p,
         "workspace_query",
         json!({"type":"reverse_edges","domain":"angular","entity_type":"ProviderToken","name":"Token"}),
+    );
+    let mut strategies: Vec<_> = result["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| edge["relation"] == "RegistersProvider" && edge["subject"]["name"] == "same")
+        .map(|edge| {
+            let evidence = &edge["evidence"]["provider_strategies"];
+            assert_eq!(evidence["position"], "providers");
+            let entries = evidence["entries"].as_array().unwrap();
+            let strategy = entries[0]["strategy"].as_str().unwrap();
+            assert!(entries.iter().all(|entry| entry["strategy"] == strategy));
+            (strategy, entries.len())
+        })
+        .collect();
+    strategies.sort_unstable();
+    assert_eq!(
+        strategies,
+        [("useClass", 2), ("useExisting", 1)],
+        "{result}"
     );
     assert_eq!(
         result["edges"]

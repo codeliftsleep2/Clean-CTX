@@ -192,6 +192,24 @@ pub(crate) fn bind_direct_namespace_value_import(
     source: &str,
     reference_span: SourceSpan,
 ) -> Option<NamespaceValueImportBinding> {
+    bind_namespace_value_import_with_scope(source_id, source, reference_span, true)
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn bind_namespace_value_import(
+    source_id: &str,
+    source: &str,
+    reference_span: SourceSpan,
+) -> Option<NamespaceValueImportBinding> {
+    bind_namespace_value_import_with_scope(source_id, source, reference_span, false)
+}
+
+fn bind_namespace_value_import_with_scope(
+    source_id: &str,
+    source: &str,
+    reference_span: SourceSpan,
+    relative_only: bool,
+) -> Option<NamespaceValueImportBinding> {
     let language = crate::compression::language::safe_typescript_language()?;
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
@@ -212,6 +230,9 @@ pub(crate) fn bind_direct_namespace_value_import(
     let member = reference.child_by_field_name("property")?;
     if namespace.kind() != "identifier"
         || member.kind() != "property_identifier"
+        || reference
+            .children(&mut reference.walk())
+            .any(|child| matches!(child.kind(), "optional_chain" | "?."))
         || !matches!(
             crate::ir::typescript_identifier_binding::lookup_value_identifier_in_tree(
                 source_id,
@@ -231,6 +252,7 @@ pub(crate) fn bind_direct_namespace_value_import(
         tree.root_node(),
         namespace_name,
         source.as_bytes(),
+        relative_only,
         &mut matches,
     );
     let [module] = matches.as_slice() else {
@@ -250,6 +272,7 @@ fn collect_namespace_imports(
     node: tree_sitter::Node<'_>,
     namespace_name: &str,
     source: &[u8],
+    relative_only: bool,
     output: &mut Vec<String>,
 ) {
     if node.kind() == "import_statement" {
@@ -263,7 +286,9 @@ fn collect_namespace_imports(
             .child_by_field_name("source")
             .and_then(|string| string.named_child(0))
             .and_then(|fragment| fragment.utf8_text(source).ok())
-            .filter(|module| module.starts_with("./") || module.starts_with("../"))
+            .filter(|module| {
+                !relative_only || module.starts_with("./") || module.starts_with("../")
+            })
         else {
             return;
         };
@@ -274,7 +299,7 @@ fn collect_namespace_imports(
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_namespace_imports(child, namespace_name, source, output);
+        collect_namespace_imports(child, namespace_name, source, relative_only, output);
     }
 }
 

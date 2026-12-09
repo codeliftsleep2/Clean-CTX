@@ -1,0 +1,191 @@
+//! Query-time strategy evidence replayed from the exact provider registration position.
+
+use super::Position;
+use crate::angular_meta::{
+    application_config_providers, bootstrap_inline_providers, bootstrap_references,
+    provider_composition::{proved_entries, qualified_entries},
+    provider_pair_authority::{Strategy, pair_entry},
+    route_providers,
+    string_token_authority::{owner, provider_array_at},
+};
+use crate::ir::typescript_resolution::declaration_facets::ExpressionFacet;
+use crate::layers::meta::{
+    canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
+    semantic::{EntityRef, SemanticEdge, SemanticRelation},
+};
+use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+#[derive(Eq, Hash, PartialEq)]
+enum Token {
+    Declaration(CanonicalDeclaration),
+    StringValue(Vec<u16>),
+}
+
+impl Token {
+    fn from_entity(entity: &EntityRef) -> Option<Self> {
+        match entity.canonical.as_ref()? {
+            CanonicalEndpoint::Declaration { declaration, .. } => {
+                Some(Self::Declaration(declaration.clone()))
+            }
+            CanonicalEndpoint::StringValue { string_value, .. } => {
+                Some(Self::StringValue(string_value.clone()))
+            }
+            _ => None,
+        }
+    }
+}
+
+type SourceRevision<'a> = (&'a Path, &'a str);
+type Roots<'a> = HashMap<CanonicalEndpoint, (SourceRevision<'a>, &'a ExpressionFacet)>;
+
+pub(crate) fn attach(
+    index: &WorkspaceIndex,
+    scope: Option<&WorkspaceScope>,
+    edges: &[SemanticEdge],
+    rendered: &mut [Value],
+) {
+    let mut results = HashMap::new();
+    let mut roots = HashMap::new();
+    for (edge, value) in edges.iter().zip(rendered) {
+        let position = match edge.relation {
+            SemanticRelation::RegistersProvider => Position::Ordinary,
+            SemanticRelation::RegistersViewProvider => Position::View,
+            _ => continue,
+        };
+        let (Some(file), Some(actual), Some(token)) = (
+            edge.subject.file.as_deref(),
+            edge.subject.canonical.as_ref(),
+            Token::from_entity(&edge.object),
+        ) else {
+            continue;
+        };
+        let Some(proof) = results
+            .entry((file, actual, edge.relation))
+            .or_insert_with(|| collect(index, scope, file, &edge.subject, position, &mut roots))
+            .as_ref()
+        else {
+            continue;
+        };
+        if let Some(entries) = proof.get(&token) {
+            value["evidence"]["provider_strategies"] = json!({
+                "position": position.field(), "exhaustive": false, "entries": entries,
+            });
+        }
+    }
+}
+
+fn collect<'a>(
+    index: &'a WorkspaceIndex,
+    scope: Option<&WorkspaceScope>,
+    file: &'a str,
+    subject: &EntityRef,
+    position: Position,
+    roots: &mut HashMap<(&'a str, &'static str), Roots<'a>>,
+) -> Option<HashMap<Token, Vec<Value>>> {
+    let authority = index.retained_typescript_authority(file)?;
+    let actual = subject.canonical.as_ref()?;
+    let (revision, array, strict) = match subject.entity_type {
+        family @ ("Route" | "ApplicationConfig" | "ApplicationBootstrap")
+            if position == Position::Ordinary =>
+        {
+            let catalog = roots.entry((file, family)).or_insert_with(|| match family {
+                "Route" => route_providers::registration_roots(authority)
+                    .into_iter()
+                    .filter_map(|(subject, id, array)| {
+                        Some((
+                            subject.canonical?,
+                            ((id.source.as_path(), id.source_hash.as_str()), array),
+                        ))
+                    })
+                    .collect(),
+                "ApplicationBootstrap" => authority
+                    .invocation_facets
+                    .iter()
+                    .filter_map(|facet| {
+                        let args = bootstrap_references::call(authority, facet)?;
+                        let array =
+                            bootstrap_inline_providers::registration_root(authority, facet, args)?;
+                        Some((
+                            bootstrap_references::subject(facet).canonical?,
+                            ((facet.source.as_path(), facet.source_hash.as_str()), array),
+                        ))
+                    })
+                    .collect(),
+                _ => application_config_providers::registration_roots(authority)
+                    .into_iter()
+                    .filter_map(|(id, array)| {
+                        Some((
+                            owner(id, "ApplicationConfig").canonical?,
+                            ((id.source.as_path(), id.source_hash.as_str()), array),
+                        ))
+                    })
+                    .collect(),
+            });
+            let &(revision, array) = catalog.get(actual)?;
+            (revision, array, true)
+        }
+        _ => {
+            let (id, array) = provider_array_at(authority, &subject.name, position)?;
+            let kind = position.owner_type(authority, id)?;
+            if array.start >= array.end
+                || array.end > id.end
+                || owner(id, kind).canonical.as_ref() != Some(actual)
+            {
+                return None;
+            }
+            ((id.source.as_path(), id.source_hash.as_str()), array, false)
+        }
+    };
+    let mut by_token = HashMap::<Token, Vec<Value>>::new();
+    let mut observed = HashSet::new();
+    let entries = if strict {
+        proved_entries(authority, array)
+    } else {
+        qualified_entries(authority, array)
+    };
+    for entry in entries {
+        if scope.is_some_and(|scope| !entry.source.to_str().is_some_and(|path| scope.admits(path)))
+        {
+            continue;
+        }
+        for (written, strategy) in [
+            ("useClass", Strategy::Class),
+            ("useFactory", Strategy::Factory),
+            ("useExisting", Strategy::Existing),
+        ] {
+            let Some((token, target)) = pair_entry(authority, revision, entry, strategy) else {
+                continue;
+            };
+            let Some(token) = Token::from_entity(&token) else {
+                continue;
+            };
+            if scope.is_some_and(|scope| {
+                target
+                    .file
+                    .as_deref()
+                    .is_some_and(|path| !scope.admits(path))
+            }) {
+                continue;
+            }
+            if observed.insert((
+                entry.source,
+                entry.hash,
+                entry.facet.start,
+                entry.facet.end,
+                written,
+            )) {
+                by_token.entry(token).or_default().push(json!({
+                    "strategy": written,
+                    "target": target,
+                    "target_identity": target.canonical,
+                    "entry": { "file": entry.source, "source_hash": entry.hash,
+                        "span": {"start_byte":entry.facet.start,"end_byte":entry.facet.end} },
+                }));
+            }
+        }
+    }
+    Some(by_token)
+}

@@ -25,7 +25,7 @@ fn publish_visibility(state: &crate::mcp::McpState, root: &Path, version: &str, 
     let source = std::fs::read_to_string(&api).unwrap();
     std::fs::write(
         api,
-        format!("{source}\nexport declare function Directive(metadata: unknown): any;\nexport declare function NgModule(metadata: unknown): any;\n"),
+        format!("{source}\nexport declare function Directive(metadata: unknown): any;\nexport declare function NgModule(metadata: unknown): any;\nexport declare function Pipe(metadata: unknown): any;\n"),
     )
     .unwrap();
     for file in files {
@@ -216,6 +216,94 @@ export class Host {}
     assert_eq!(typed.len(), 2, "{owner}");
     assert_occurrence(typed[0], spans[0]);
     assert_occurrence(typed[1], spans[2]);
+}
+
+#[test]
+fn angular_template_visibility_reaches_exact_pipe_occurrences() {
+    let _serial = crate::protocol::handler_response_serial();
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path();
+    let file = p.join("pipe-owners.ts");
+    let template = p.join("shared.html");
+    let html = r#"@if (modern) {
+<div *ngIf="legacy" [title]="value | format" bind-id="value | format">{{ value | format:'a|b' | format }}</div>
+}
+{{ value || fallback }} {{ 'value | format' }}
+<div ngNonBindable>{{ value | format }}</div>"#;
+    std::fs::write(&template, html).unwrap();
+    std::fs::write(&file, r#"
+import {Component, Pipe} from '@angular/core';
+@Pipe({name:'format', standalone:true}) export class Formatter {}
+@Pipe({name:'format', standalone:true}) export class OtherFormatter {}
+@Component({selector:'pipe-host', standalone:true, imports:[Formatter], templateUrl:'./shared.html'})
+export class Host {}
+@Component({selector:'pipe-conflict', standalone:true, imports:[Formatter,OtherFormatter], templateUrl:'./shared.html'})
+export class Conflict {}
+@Component({selector:'pipe-excluded', standalone:true, imports:[OtherFormatter], templateUrl:'./shared.html'})
+export class OtherHost {}
+"#).unwrap();
+    let state = state();
+    publish_visibility(&state, p, "20.0.0", &[&file]);
+    let result = query(&state, p, "Component", "Host");
+    let uses = relation_edges(&result, "UsesPipe");
+    assert_eq!(uses.len(), 4, "{result}");
+    for edge in &uses {
+        assert_eq!(edge["object"]["name"], "Formatter");
+        let evidence = &edge["evidence"];
+        let occurrence = &evidence["pipe_occurrence"];
+        let start = occurrence["span"]["start_byte"].as_u64().unwrap() as usize;
+        let end = occurrence["span"]["end_byte"].as_u64().unwrap() as usize;
+        assert_eq!(&html[start..end], "format");
+        assert!(
+            occurrence["control_ancestry"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|frame| frame["syntax"] == "Legacy")
+        );
+        assert!(
+            occurrence["control_ancestry"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|frame| frame["syntax"] == "Modern")
+        );
+        assert_eq!(
+            evidence["source"]["source_hash"],
+            crate::cache::content_hash(html.as_bytes())
+        );
+    }
+    let conflict = query(&state, p, "Component", "Conflict");
+    assert!(
+        relation_edges(&conflict, "UsesPipe").is_empty(),
+        "{conflict}"
+    );
+    assert!(
+        conflict["template_diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["code"] == "pipe_ambiguous")
+    );
+    let other = query(&state, p, "Component", "OtherHost");
+    let other_uses = relation_edges(&other, "UsesPipe");
+    assert_eq!(other_uses.len(), 4, "{other}");
+    assert!(
+        other_uses
+            .iter()
+            .all(|edge| edge["object"]["name"] == "OtherFormatter")
+    );
+    let reverse = reverse_query(&state, p, "Pipe", "Formatter");
+    let reverse_uses = relation_edges(&reverse, "UsesPipe");
+    assert_eq!(reverse_uses.len(), 4, "{reverse}");
+    assert!(
+        reverse_uses
+            .iter()
+            .all(|edge| edge["subject"]["name"] == "Host")
+    );
+    std::fs::write(&template, "{{ value }}").unwrap();
+    let changed = query(&state, p, "Component", "Host");
+    assert!(relation_edges(&changed, "UsesPipe").is_empty(), "{changed}");
 }
 
 #[test]

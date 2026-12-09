@@ -144,6 +144,129 @@ pub(super) fn position_answers_as(
 }
 
 #[test]
+fn issue_162_provider_positions_keep_exact_strategy_occurrences() {
+    let _serial = crate::protocol::handler_response_serial();
+    let (root, config, _) = setup_with_files(
+        SOURCE,
+        &[(
+            "group.ts",
+            "import {AuditApi as Left} from './left'; import {makeAudit as Build} from './factory-left'; export const GROUP=[{provide:Left,useFactory:Build}];",
+        )],
+    );
+    let p = root.path();
+    let app = p.join("app.ts");
+    std::fs::write(
+        &app,
+        r#"
+import {View} from './api';
+import {AuditApi as Left} from './left';
+import {AuditApi as Right} from './right';
+import {GROUP} from './group';
+@View({providers:[{provide:Left,useClass:Left},{provide:Left,useExisting:Right}],
+  viewProviders:[...GROUP,{provide:Left,useValue:1}]})
+export class ProviderHost {}
+"#,
+    )
+    .unwrap();
+    let state = crate::mcp::McpState::new(config);
+    let refresh = || {
+        call(
+            &state,
+            p,
+            "workspace_query",
+            json!({"type":"entities_in_file","file_path":app,"fidelity":"high"}),
+        )
+    };
+    refresh();
+    let forward = || {
+        call(&state, p, "workspace_query", json!({
+        "type":"forward_edges","domain":"angular","entity_type":"Component","name":"ProviderHost",
+    }))["result"]["structuredContent"].clone()
+    };
+    let result = forward();
+    let positions = |result: &Value| {
+        result["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| {
+                matches!(
+                    edge["relation"].as_str(),
+                    Some("RegistersProvider" | "RegistersViewProvider")
+                ) && edge["subject"]["file"]
+                    .as_str()
+                    .is_some_and(|file| file.ends_with("app.ts"))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let edges = positions(&result);
+    assert_eq!(edges.len(), 2, "{result}");
+    for (relation, position, expected) in [
+        (
+            "RegistersProvider",
+            "providers",
+            vec!["useClass", "useExisting"],
+        ),
+        ("RegistersViewProvider", "viewProviders", vec!["useFactory"]),
+    ] {
+        let edge = edges
+            .iter()
+            .find(|edge| edge["relation"] == relation)
+            .unwrap();
+        let evidence = &edge["evidence"]["provider_strategies"];
+        assert_eq!(evidence["position"], position, "{result}");
+        assert_eq!(evidence["exhaustive"], false);
+        let strategies = evidence["entries"].as_array().unwrap();
+        assert_eq!(
+            strategies
+                .iter()
+                .map(|entry| entry["strategy"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            strategies
+                .iter()
+                .all(|entry| entry["target_identity"].is_object())
+        );
+        if position == "viewProviders" {
+            assert_eq!(strategies[0]["target"]["name"], "makeAudit");
+            assert!(
+                strategies[0]["entry"]["file"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("group.ts")
+            );
+        }
+    }
+    let reverse = call(&state, p, "workspace_query", json!({
+        "type":"reverse_edges","domain":"angular","entity_type":"ProviderToken","name":"AuditApi",
+    }))["result"]["structuredContent"].clone();
+    let reverse = positions(&reverse);
+    assert!(
+        reverse
+            .iter()
+            .any(|edge| edge["evidence"]["provider_strategies"]["position"] == "viewProviders")
+    );
+
+    std::fs::write(p.join("group.ts"), "export const GROUP=[];").unwrap();
+    refresh();
+    let changed = positions(&forward());
+    assert!(
+        changed
+            .iter()
+            .any(|edge| edge["relation"] == "RegistersProvider"
+                && edge["evidence"]["provider_strategies"].is_object())
+    );
+    let view = changed
+        .iter()
+        .find(|edge| edge["relation"] == "RegistersViewProvider")
+        .unwrap();
+    assert!(view["evidence"].get("provider_strategies").is_none());
+}
+
+#[test]
 fn issue_162_view_provider_lifecycle_sqlite_restore_and_independent_position_retirement() {
     restart_positions(both_positions(), false);
 }

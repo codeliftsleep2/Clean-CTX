@@ -10,6 +10,7 @@ use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 pub(crate) const DEMANDED_APIS: &[(&str, &str)] = &[
     ("@angular/platform-browser", "bootstrapApplication"),
     ("@angular/core", "mergeApplicationConfig"),
+    ("@angular/core", "makeEnvironmentProviders"),
     ("@angular/core", "ViewChild"),
     ("@angular/core", "ContentChild"),
     ("@angular/core", "ViewChildren"),
@@ -194,6 +195,20 @@ pub(crate) fn has_call(authority: &TypeScriptAuthority) -> bool {
             .iter()
             .any(|facet| call(authority, facet).is_some())
 }
+pub(super) fn subject(facet: &InvocationFacet) -> EntityRef {
+    let mut subject = EntityRef::new("angular", "ApplicationBootstrap", "bootstrapApplication")
+        .with_file(facet.source.to_string_lossy().into_owned());
+    subject.canonical = Some(CanonicalEndpoint::InvocationOccurrence {
+        invocation_occurrence: InvocationOccurrence {
+            source: facet.source.clone(),
+            source_hash: facet.source_hash.clone(),
+            start: facet.expression.start,
+            end: facet.expression.end,
+        },
+    });
+    subject
+}
+
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
     #[cfg(test)]
     super::delegated_work_metrics::construction(0);
@@ -202,17 +217,7 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
         let Some(args) = call(authority, facet) else {
             continue;
         };
-        let expression = &facet.expression;
-        let mut subject = EntityRef::new("angular", "ApplicationBootstrap", "bootstrapApplication")
-            .with_file(facet.source.to_string_lossy().into_owned());
-        subject.canonical = Some(CanonicalEndpoint::InvocationOccurrence {
-            invocation_occurrence: InvocationOccurrence {
-                source: facet.source.clone(),
-                source_hash: facet.source_hash.clone(),
-                start: expression.start,
-                end: expression.end,
-            },
-        });
+        let subject = subject(facet);
         edges.extend(super::bootstrap_inline_providers::project_call(
             authority,
             facet,

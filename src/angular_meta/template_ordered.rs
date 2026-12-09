@@ -25,6 +25,8 @@ pub(crate) struct OrderedTemplate {
     custom_elements: Vec<String>,
     selector_occurrences: Vec<crate::angular_meta::template_occurrences::SelectorOccurrence>,
     #[cfg(feature = "angular")]
+    pipe_occurrences: Vec<crate::angular_meta::template_occurrences::PipeOccurrence>,
+    #[cfg(feature = "angular")]
     interpolation_count: usize,
     parse_failed: bool,
     #[cfg(feature = "angular")]
@@ -32,6 +34,12 @@ pub(crate) struct OrderedTemplate {
 }
 
 impl OrderedTemplate {
+    #[cfg(feature = "angular")]
+    pub(crate) fn pipe_occurrences(
+        &self,
+    ) -> &[crate::angular_meta::template_occurrences::PipeOccurrence] {
+        &self.pipe_occurrences
+    }
     pub(crate) fn is_supported(&self) -> bool {
         !self.parse_failed
     }
@@ -111,7 +119,8 @@ pub(crate) fn extract(html: &str) -> OrderedTemplate {
     };
     let mut template = OrderedTemplate::default();
     walk(tree.root_node(), html, &mut template);
-    template.selector_occurrences = crate::angular_meta::template_occurrences::extract(html);
+    (template.selector_occurrences, template.pipe_occurrences) =
+        crate::angular_meta::template_occurrences::extract(html);
     template
 }
 

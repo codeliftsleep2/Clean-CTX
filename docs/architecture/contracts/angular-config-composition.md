@@ -25,6 +25,13 @@ namespace envelope and ordinary named native object inputs. Preserve independent
 proved input siblings and root/bootstrap facts; nested/inline/inferred merge values
 and provider flattening stay excluded. A valid result and input elsewhere cannot
 repair missing call/argument authority.
+
+Generic forward and reverse queries may attach non-exhaustive
+`configuration_arguments` evidence to an established IncludesApplicationConfig
+pair. Replay the exact current retained reference for each written argument
+associated with that pair. Preserve repeated argument occurrences and their
+zero-based written positions, source revision and spans. Written positions
+carry no effective configuration ordering or provider flattening claim.
 <!-- pcg:B11-1:end -->
 
 

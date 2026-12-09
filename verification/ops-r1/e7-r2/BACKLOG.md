@@ -823,7 +823,7 @@ The receipt is
 | Workstream | Implemented and evidenced | Remaining work and decision boundary |
 | --- | --- | --- |
 | A. Selector matching | Owner-specific visibility and the consolidated selector matcher are implemented, focused-verified and PCG-admitted. The matcher supports native element names, named property/two-way presence, literal classes and attribute values, compounds, lists and negation. Component conflicts are checked per element across patterns. | Combinators, arbitrary expressions, escaped names and exhaustive compiler parity remain outside this slice. |
-| B. Template relationships | Current template ownership, neutral/control occurrence evidence, typed component/directive uses, string view-query reference links and exact declaration-valued view-query occurrences are implemented and evidenced. Selector extensions feed the existing view-query path. | Prioritize concrete template dependencies. Pipe declarations and composition already exist, but typed pipe usage needs a public relationship decision if no existing suitable relation exists. Exact template binding/member and content query target associations must preserve ownership, scope and written-versus-runtime limits. |
+| B. Template relationships | Current ownership, typed component/directive and pipe uses, view-query evidence, written binding/member and element reference evidence, and non-exhaustive written content-query evidence are implemented, focused-verified and admitted. | Arbitrary expression typing, effective projection and runtime query selection remain outside scope. |
 | C. Component and host composition | Direct and indirect host composition, decorator/signal/model exposures, aliases, metadata-defined direct entries, bounded multi-hop inheritance and directional conflicts are implemented and evidenced. | Admit additional proved decorator options and metadata binding inheritance under the existing lookup where compatible with its contract. Keep effective runtime merge outside scope. |
 | D. DI and providers | Native constructor and field inject, exact tokens, position-specific registration and the bounded strategy and ownership slices are recorded in the matrix. | Deepen static position-to-strategy and injector composition where exact scope proof exists. New effective injector semantics, provider selection and closure require distinct decisions and evidence. |
 | E. Application and routing | Standalone and legacy bootstrap, admitted configuration composition, NgModule composition, route identity, lazy loading, guards, resolver membership and bounded provider facts are recorded in the matrix. | Extend remaining written environment provider and configuration forms under existing authorities. Accepted resolver semantics and E8 remain closed absent a concrete defect. |
@@ -860,3 +860,325 @@ The published selector constraint matched the current contract source.
 The response is
 `target/pcg-b11/angular-selector-pattern-review-20261208-160733-670/publication-20261208-164503-521/2.payload.json`.
 The next workstream is static template relationships.
+
+### Static template relationships checkpoint
+
+The string view-query reference scan now reuses the selector occurrence
+guard for interpolation expressions and modern control headers. A
+tag-shaped string in either context cannot supply a reference or compete
+with a real attribute. The existing external reference and source refresh
+regression now exercises both contexts. The focused operator run passed
+in 1.71 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261209-100234-625592c7c64a4a8ca6c9f1651d4c0d2b/receipt.json`.
+This correction stays within the admitted written-reference contract.
+
+The next public relationship decision is typed pipe usage.
+`HasPipeName` already describes a native Pipe declaration, and templates
+retain written expression context, but no existing relationship connects
+an exact component template occurrence to its visible pipe declaration.
+The bounded proposal is query-time `UsesPipe(Component, Pipe)` with the
+exact template identity, source span and control ancestry as evidence.
+Only uniquely established same-name visible Pipe declarations would
+receive a typed edge. Unsupported, competing or unresolved occurrences
+would remain qualified. Reuse the generic forward and reverse queries
+and existing template ownership and visibility. Reusing `HasPipeName` for
+use would conflate declaration evidence and occurrence evidence, while
+presentation-only hints would leave reverse dependency queries unavailable.
+
+### Host exposure through literal Input decorator options
+
+While the pipe relationship decision is open, the existing host lookup
+now accepts native `@Input` object options with a unique literal string
+alias and optional unique literal boolean `required`. The shared
+directional lookup uses the member name when the alias is omitted.
+Existing direct and inherited regressions exercise the added syntax.
+The combined verification and protected clause admission are recorded below.
+
+### Inherited metadata host exposures
+
+Proved literal metadata bindings now follow the existing host binding
+inheritance chain. They retain their original declaring member and
+metadata entry spans. A derived metadata array still cannot name an
+inherited member directly. The same focused host run covers this extension
+and literal Input options. Both changes share one protected clause review.
+The combined focused operator run passed all seven host tests in 39.60
+seconds of test execution. The receipt is
+`target/focused-rust-tests/20261209-104534-e35f9dbaa9b24c42865ac9f039c50e64/receipt.json`.
+The owner grant matched the reviewed descriptor. PCG published current,
+complete generation
+`fa02d19cedba5d315ccff4b8b88207a8f4684513bc8ea4e81707d08ee024f6d0`.
+The published host clause matches the reviewed clause and current source.
+The response is
+`target/pcg-b11/angular-host-composition-review-20261209/publication-20261209-112524-038/2.payload.json`.
+
+### Static pipe usage in component templates
+
+The owner approved query-time `UsesPipe(Component, Pipe)`. The existing
+ordered template parse supplies supported top-level text interpolation
+occurrences and control ancestry. The component's exact composition
+supplies candidate Pipe declarations. Publication requires a unique
+current native name match, existing `Defines(Pipe, PipeName)` evidence,
+and an in-scope template source matching the observed bytes. The generic
+forward and reverse queries return the relationship. Ambiguous and
+unresolved written occurrences are qualified.
+
+Pipe occurrences are collected once per parsed template snapshot. The
+owner visibility pass builds one name map, and source bytes are checked
+once per owner/template link with supported pipe occurrences. No durable
+producer, endpoint or MCP operation is added. Bindings and nested pipe
+operators remain outside this slice. The focused regression passed in
+5.03 seconds of test execution. Its receipt is
+`target/focused-rust-tests/20261209-115529-3ccf31d6903f47c283e3939a7f3e4c0e/receipt.json`.
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-template-pipe-review-20261209-115718-262/descriptor.json`.
+The owner grant matched the reviewed descriptor. Normal publication
+returned current, complete generation
+`9d482e6827662506f5fe0991e4f9e8b2ea136e836c951c3bed377472089acdd2`.
+The published pipe clause matches the current contract source. The receipt is
+`target/pcg-b11/angular-template-pipe-review-20261209-115718-262/publication-20261209-120110-259/2.payload.json`.
+
+### Pipe occurrences in property bindings
+
+The existing template parse now supplies quoted simple property binding
+values to the same pipe occurrence extractor used by text interpolations.
+`[name]` and `bind-name` use exact template-relative pipe name offsets.
+Event, two-way, structural and dotted attribute binding forms stay outside
+this slice. The existing public test now covers both property forms,
+mixed ancestry and the same forward and reverse relationship. The focused
+regression passed in 5.35 seconds of test execution. The receipt is
+`target/focused-rust-tests/20261209-120536-690589d5361f49069d6f6659a80933c4/receipt.json`.
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-pipe-binding-review-20261209-120641-895/descriptor.json`.
+The owner grant matched the reviewed descriptor. PCG published current,
+complete generation
+`cfa18c8af6ec47c4afb898f7dc36d515b1cc4709abd176c419a0564681716c6e`.
+The published clause matches the reviewed clause and current source.
+The receipt is
+`target/pcg-b11/angular-pipe-binding-review-20261209-120641-895/publication-20261209-120915-442/2.payload.json`.
+
+### Template binding, reference and content-query occurrence evidence
+
+The consolidated template workstream reuses the ordered element facts,
+current template source, exact owner-specific typed occurrences, and the
+same directional member lookup used for host bindings. Named property,
+event and paired two-way bindings can establish exact members on the
+matched declaration. Written unaliased element references are retained
+on established component occurrences. Generic forward and reverse
+relationships reuse the same evidence.
+
+The catalog records direct written child occurrences on exact component
+use sites without crossing control boundaries. An established content
+query can consume the matching declaration or written component reference.
+The association preserves the exact host, receiver and child source
+identities while keeping read tokens and view evidence independent.
+The response explicitly leaves the collection non-exhaustive.
+
+Bindings reuse one current member catalog per exact declaration. The
+ordered pass reads written binding facts once, and template source is
+validated once per applicable link. The content join indexes direct
+parent/child matches in occurrence order and validates each contributing
+template once per query refinement. No new durable producer, entity,
+relationship type or MCP operation is introduced by this slice.
+
+The first focused batch passed six existing query-template tests and
+seven host tests. Its integrated regression failed because legacy
+component I/O name rows qualified the entire canonical binding family.
+The shared lookup now excludes those presentation-only component rows.
+The integrated rerun passed in 4.04 seconds. The owner grant matched
+the reviewed descriptor. PCG returned current, complete generation
+`5c5336904ee0052624e8b457d1a279b838b6760cb95a7276300b200cf0bb8ea5`
+with the consolidated clause matching its current source.
+
+- Integrated failure: `target/focused-rust-tests/20261209-123344-353d3d087960445aaa8ef7af17449926/receipt.json`
+- Integrated pass: `target/focused-rust-tests/20261209-135650-33fa371fc28444998f3f849c1edf4bdc/receipt.json`
+- Query-template pass: `target/focused-rust-tests/20261209-123519-b1e79ee503b14ef2b9f2343a7a05dc00/receipt.json`
+- Host pass: `target/focused-rust-tests/20261209-123538-19a9b66a6d1a4971b7452d2748a376b5/receipt.json`
+- Reviewed candidate: `target/pcg-b11/angular-template-relationships-review-20261209-123617-942/descriptor.json`
+- Publication: `target/pcg-b11/angular-template-relationships-review-20261209-123617-942/publication-20261209-140356-616/2.payload.json`
+
+### Exact provider position and strategy associations
+
+Generic forward and reverse queries replay admitted terminal entries to
+associate exact class, factory declaration and existing-token strategies
+with the canonical ordinary or view registration that owns those entries.
+Distinct occurrences can decorate one deduplicated registration. The
+evidence retains entry file, revision and span and is non-exhaustive.
+Existing registration and strategy relations remain undisturbed.
+
+The query walks each current owner and metadata position once and
+indexes proved entries by canonical token identity. It uses the existing
+provider composition and strategy authorities, with no durable field or
+extra resolver. Effective injector visibility, overrides and runtime
+provider selection remain outside this slice. The focused regression
+passed in 11.45 seconds of test execution. Its receipt is
+`target/focused-rust-tests/20261209-145332-2b0f6f5d34564160b5b5c3afd32d1232/receipt.json`.
+The predecessor-bound descriptor is
+`target/pcg-b11/angular-provider-position-review-20261209-145508-848/descriptor.json`.
+The owner grant matched the reviewed descriptor. PCG published current,
+complete generation
+`3ec7c8181bff3cd375a9754a13d6969f69e9c7c05a747dcb4376ffdc83e0616d`.
+The published provider clause matches the reviewed component and its
+current source. The publication receipt is
+`target/pcg-b11/angular-provider-position-review-20261209-145508-848/publication-20261209-145807-359/2.payload.json`.
+
+### Route and named application configuration strategy associations
+
+The generic edge query now reuses the native route and named
+ApplicationConfig registration roots to attach exact written strategy
+evidence. The query builds one root catalog per requested source and
+owner family and replays each selected canonical owner and position
+once. Distinct routes with equal path labels retain independent entries.
+Inline bootstrap strategy replay and effective injector composition
+remain open. Both focused operator regressions passed after correcting
+the `&str` match that blocked the initial compilation.
+
+- Route identity and reverse query, 5.03s: `target/focused-rust-tests/20261209-153027-da7f190066a546b8b97774395e7dc60a/receipt.json`
+- ApplicationConfig forward query, 4.74s: `target/focused-rust-tests/20261209-153135-2b385173c4a346efada476974d4fa46f/receipt.json`
+- Reviewed PCG descriptor: `target/pcg-b11/angular-config-provider-evidence-review-20261209-153742-598/descriptor.json`
+
+The reviewed protected change is the whole statement of
+`AUTH.ANGULAR_VIEW_POSITION`. Its predecessor-bound digest is
+`6b9f8595e0640d05f7124fad1d32b409c6c748d4c1b7637630eb90f019ca541f`.
+The recorded operator grant matched the reviewed digest. Production
+stdio returned a ready, current, complete authority result in generation
+`2a99c5ab202d59c7cc7d450a002238055bdb4dfb7aa44769b694dbfe11e247dd`.
+The published component hash matched the reviewed statement. Publication
+receipt: `target/pcg-b11/angular-config-provider-evidence-review-20261209-153742-598/publication-20261209-154244-112/receipt.json`.
+
+### Inline bootstrap provider strategy associations
+
+Forward and reverse edge queries now replay the existing native call,
+inline field and terminal provider entry evidence. The query catalogs
+proved inline roots once per source for this owner family and replays
+each selected canonical invocation once. The existing public registration
+and strategy relation shapes are preserved. The focused forward and
+reverse query regression passed in 7.84s.
+
+- Test receipt: `target/focused-rust-tests/20261209-154941-1edeb88372844e3aa46b98ac2fc4c566/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-inline-provider-evidence-review-20261209-155049-466/descriptor.json`
+
+The reviewed protected change is the whole statement of
+`AUTH.ANGULAR_VIEW_POSITION`. Its predecessor-bound digest is
+`6cfa57425a24e1b9ea771bbf606ef72efd0d91ac45ad5b3b3d1110c199546aba`.
+The operator grant matched the descriptor. Production stdio returned a
+ready, current, complete authority result in generation
+`b55a77fc15d31b3fca268695d746398e14e6ccfc99cf49191999f1674814e3e4`.
+The published statement hash matched the reviewed candidate.
+Publication receipt: `target/pcg-b11/angular-inline-provider-evidence-review-20261209-155049-466/publication-20261209-160530-235/receipt.json`.
+
+### Written environment provider groups
+
+The strict provider composition walk recognizes an exact native
+`makeEnvironmentProviders` entry in an admitted route, named application
+configuration or inline bootstrap provider list. It replays the proved
+argument in the same walk, retaining the existing owner, entry provenance,
+cycle checks and strategy policy. Each wrapper adds one native binding and
+call check to the normal traversal. Existing producer generation 81 retires
+older durable Angular projections so the added membership can be captured.
+The focused ApplicationConfig regression passed in 5.62s. It verifies
+public registration through the native wrapper, refusal of foreign and
+malformed calls, and retirement after source replacement.
+
+- Test receipt: `target/focused-rust-tests/20261209-161220-8fa6efeeba30408b882a6c8c792e8672/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-environment-providers-review-20261209-161329-390/descriptor.json`
+
+The protected change is the whole statement of
+`AUTH.ANGULAR_ARRAY_COMPOSITION`. The reviewed predecessor-bound digest
+is `e5e151fceb8facdd7b6ca0881aaf09cf9551ac4d83edccdc27cfcc64b24f700e`.
+The operator grant matched the descriptor. Production stdio returned a
+ready, current, complete authority result in generation
+`b3017b77b81ea3a681d79a4ccbda17f9b76282b3ce752c90a6e014f353cd983e`.
+The published statement hash matched the reviewed candidate.
+Publication receipt: `target/pcg-b11/angular-environment-providers-review-20261209-161329-390/publication-20261209-162835-679/receipt.json`.
+
+The same traversal now follows a native environment provider result from
+an array entry through exact local or imported const alias hops. The
+wrapper initializer requires independent declaration evidence. Group
+results used as array spreads or passed as the wrapper's array argument
+remain outside the admitted path. This reuses the traversal's active
+declaration set and adds no persisted state. Angular semantic producer
+generation 82 refreshes prior projections. The extended public-path
+regression passed in 3.16s, including imported const aliases and refusal
+of a group used as a spread.
+
+- Test receipt: `target/focused-rust-tests/20261209-164359-34a374857cf440779bf7b0aa202fa27d/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-environment-alias-review-20261209-164534-037/descriptor.json`
+
+The review found only the protected `AUTH.ANGULAR_ARRAY_COMPOSITION`
+statement change. The predecessor-bound digest is
+`cd53b287455eeb69ad39b1f10869fbec6be3cce8cb5498db99b69e54c643dfe4`.
+The operator grant matched the descriptor. Production stdio returned a
+ready, current, complete authority result in generation
+`a13eb427a90aead45bfab63b020b50ebd5e208a5a4bbc61c01290f070b01f52c`.
+The published statement hash matched the reviewed candidate.
+Publication receipt: `target/pcg-b11/angular-environment-alias-review-20261209-164534-037/publication-20261209-164901-604/receipt.json`.
+
+### Written configuration composition arguments
+
+Generic forward and reverse queries replay the exact current merge
+arguments behind returned IncludesApplicationConfig pairs. Evidence
+includes each written argument index, source revision and span. Repeated
+arguments retain distinct occurrences while the public pair remains
+deduplicated. Replay runs once per selected canonical result during a
+query. Existing durable facts, coverage, and effective merge semantics
+are separate. The focused regression passed in 8.57s, including repeated
+argument positions in both query directions and retirement of a removed
+occurrence while its pair remains.
+
+- Test receipt: `target/focused-rust-tests/20261209-170512-0d64679fb99c42cd97e8dcbbdad02c98/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-config-arguments-review-20261209-170620-288/descriptor.json`
+
+Only `AUTH.ANGULAR_CONFIG_COMPOSITION` clause `B11-1` changed.
+The reviewed predecessor-bound digest is
+`a9cfe2668a5ec12f3d81f7308620a70454ede6de0800efd8a2b8de31a8b9c47a`.
+The operator grant matched the descriptor. Production stdio returned a
+ready, current, complete authority result in generation
+`37dee75032a9904512246e244315b9c083bd0680bc1a8f0a272aba0da0c4063b`.
+The published clause hash matched the reviewed candidate.
+Publication receipt: `target/pcg-b11/angular-config-arguments-review-20261209-170620-288/publication-20261209-171929-358/receipt.json`.
+
+### Reactive and ecosystem coverage
+
+The capability matrix records existing NgRx relationships, signal and
+form presentation, and symbolic TestBed dependencies. The TestBed
+extractor now requires a complete simple argument before emitting an
+explicit component candidate. A compound expression can no longer
+supply the leading identifier as a candidate. Existing filename evidence
+remains available under its prior policy. The existing lexical scan
+and source-owned lifecycle are reused. Angular semantic generation 83
+retires durable edges produced by the former rule. The focused extractor
+regression passed, covering compound arguments, a lookalike receiver and
+a supported simple identifier.
+
+- Test receipt: `target/focused-rust-tests/20261209-173601-637d2e5c43074c78901c3938086729e1/receipt.json`
+
+### NgRx select operator import binding
+
+The existing store pipe selector path resolves its first operator through
+the TypeScript named value import binder. It recognizes the exact
+`@ngrx/store` import of `select`, including local aliases. Type-only,
+shadowed and foreign imports cannot supply the operator binding. Receiver,
+argument and selector identity checks remain in the existing path. The
+shared binder replaces the prior import scan for each candidate operator.
+Angular semantic generation 84 refreshes durable projections. The focused
+public query regression passed in 3.31s. It covers the alias and refusal
+of type-only, foreign, wrong-export and shadowed bindings.
+
+- Test receipt: `target/focused-rust-tests/20261209-174918-9e919d7424ef4e4694b42736773d86c1/receipt.json`
+
+### NgRx selector import and Store pipe discovery
+
+The NgRx selector consumer now supports a value namespace
+`@ngrx/store` operator in the first Store pipe argument and direct
+relative selector imports written as aliases or namespace members.
+The imported symbol is refined through the existing exact destination
+declaration and scope rules. The producer keeps the existing Store
+receiver and selector declaration checks. Existing one-hop refinement
+limits, factory admission and action relationships remain separate.
+Angular semantic generation 85 retires prior projections. The focused
+operator regression passed in 2.54s. The cross-file public-query group
+passed all eight tests in 5.98s, covering exact imported destinations,
+Store ownership, refusal and lifecycle.
+
+- Operator receipt: `target/focused-rust-tests/20261209-175824-8fbdb5ead07948aba17465f5bdc77112/receipt.json`
+- Cross-file receipt: `target/focused-rust-tests/20261209-175921-d1cc264f86d8421fa071560a2101da34/receipt.json`

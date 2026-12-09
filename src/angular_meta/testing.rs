@@ -466,13 +466,16 @@ fn assignment_target_before(source: &str, end: usize) -> Option<&str> {
 fn create_component_candidates(source: &str, lexical_regions: &LexicalRegions) -> BTreeSet<String> {
     let mut candidates = BTreeSet::new();
     for start in call_positions(source, "TestBed.createComponent(", lexical_regions) {
+        if source[..start].ends_with('$') {
+            continue;
+        }
         let argument = start + "TestBed.createComponent(".len();
         let tail = source[argument..].trim_start();
-        let candidate = tail
-            .split(|byte: char| byte == ')' || byte == ',' || byte.is_whitespace())
-            .next()
-            .unwrap_or("");
-        if type_name(candidate) {
+        let end = tail
+            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'))
+            .unwrap_or(tail.len());
+        let candidate = &tail[..end];
+        if type_name(candidate) && tail[end..].trim_start().starts_with([',', ')']) {
             candidates.insert(candidate.to_string());
         }
     }

@@ -395,6 +395,21 @@ fn red_s1_create_component_infers_angular_tests_edge() {
 }
 
 #[test]
+fn angular_testbed_symbolic_edge_requires_a_complete_identifier_argument() {
+    for source in [
+        "TestBed.createComponent(AccountComponent || OtherComponent);",
+        "TestBed.createComponent(AccountComponent ? AccountComponent : OtherComponent);",
+        "$TestBed.createComponent(AccountComponent);",
+    ] {
+        assert!(extract_testing_semantic_edges(source, Path::new("custom.spec.ts")).is_empty());
+    }
+    let source = "TestBed.createComponent(AccountComponent , options);";
+    let edges = extract_testing_semantic_edges(source, Path::new("custom.spec.ts"));
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].object.name, "AccountComponent");
+}
+
+#[test]
 fn red_s2_filename_inference_uses_actual_path() {
     let edges =
         extract_testing_semantic_edges(BASIC_SPEC, Path::new("src/account.component.spec.ts"));

@@ -102,6 +102,30 @@ fn issue_162_config_composition_controls_standalone_cold_pair_support_retirement
     };
     assert_eq!(args.len(), 2);
     assert_ne!(args[0].start, args[1].start);
+    let argument_indices = |reverse: bool| {
+        let result = call(
+            &state,
+            p,
+            "workspace_query",
+            json!({"type":if reverse{"reverse_edges"}else{"forward_edges"},"domain":"angular","entity_type":"ApplicationConfig","name":if reverse{"leafConfig"}else{"appConfig"}}),
+        );
+        let pair = result["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["relation"] == "IncludesApplicationConfig")
+            .unwrap();
+        let evidence = &pair["evidence"]["configuration_arguments"];
+        assert_eq!(evidence["exhaustive"], false);
+        evidence["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["argument_index"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(argument_indices(false), [0, 1]);
+    assert_eq!(argument_indices(true), [0, 1]);
     for (args, inputs) in [
         ("Base", vec!["base.ts"]),
         ("", vec![]),
@@ -113,6 +137,9 @@ fn issue_162_config_composition_controls_standalone_cold_pair_support_retirement
         )
         .unwrap();
         facts(&state, p, &inputs);
+        if args == "Base" {
+            assert_eq!(argument_indices(false), [0]);
+        }
     }
 }
 #[test]

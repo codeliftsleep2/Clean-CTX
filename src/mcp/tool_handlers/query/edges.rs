@@ -182,6 +182,15 @@ fn try_prepare_forward_edges(
             .ok()
             .and_then(|value| value.as_array().cloned())
             .unwrap_or_default();
+        #[cfg(feature = "angular")]
+        crate::angular_meta::provider_position::evidence::attach(
+            index,
+            scope.as_ref(),
+            &stored_edges,
+            &mut edges,
+        );
+        #[cfg(feature = "angular")]
+        crate::angular_meta::config_composition::evidence::attach(index, &stored_edges, &mut edges);
         let stored_count = edges.len();
         #[cfg(feature = "angular")]
         let (has_angular_declaration_evidence, host_composition, query_inheritance) = {
@@ -371,6 +380,15 @@ fn try_prepare_reverse_edges(
             .ok()
             .and_then(|value| value.as_array().cloned())
             .unwrap_or_default();
+        #[cfg(feature = "angular")]
+        crate::angular_meta::provider_position::evidence::attach(
+            index,
+            scope.as_ref(),
+            &stored_edges,
+            &mut edges,
+        );
+        #[cfg(feature = "angular")]
+        crate::angular_meta::config_composition::evidence::attach(index, &stored_edges, &mut edges);
         let stored_count = edges.len();
         if let (Some(exact), Some(catalog)) = (identity.exact(), angular_catalog.as_ref()) {
             edges.extend(catalog.reverse(&exact.domain, &exact.entity_type, &exact.name));
@@ -469,7 +487,7 @@ fn needs_angular_template_resolution(identity: &IdentityRequest) -> bool {
         exact.domain == "angular"
             && matches!(
                 exact.entity_type.as_str(),
-                "Component" | "Directive" | "Template" | "SelectorRef"
+                "Component" | "Directive" | "Pipe" | "Template" | "SelectorRef"
             )
     })
 }

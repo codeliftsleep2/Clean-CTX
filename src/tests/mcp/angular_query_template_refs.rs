@@ -57,7 +57,9 @@ fn angular_query_template_refs_read_current_external_source() {
     let (root, state) = fixture();
     let path = root.path();
     install_apis(path);
-    let html = "<div #panel></div>";
+    let html = r#"<div #panel></div>
+{{ '<div #panel #fake></div>' }}
+@if (flag === '<div #panel #fake></div>') { <p></p> }"#;
     std::fs::write(path.join("view.html"), html).unwrap();
     publish(
         &state,
@@ -65,12 +67,19 @@ fn angular_query_template_refs_read_current_external_source() {
         r#"
 import {Component, viewChild} from '@angular/core';
 @Component({selector:'test-external', templateUrl:'./view.html'})
-export class External { panel = viewChild('panel'); }
+export class External {
+  panel = viewChild('panel');
+  fake = viewChild('fake');
+}
 "#,
     );
     let before = forward(&state, path, "External");
     let proof = reference(&before, "panel");
     assert_eq!(proof["state"], "established", "{before}");
+    assert_eq!(
+        reference(&before, "fake")["reason"],
+        "reference_not_observed"
+    );
     assert_eq!(proof["span"]["start_byte"], html.find("#panel").unwrap());
     assert_eq!(
         proof["source_hash"],
@@ -202,10 +211,113 @@ export class Second { panel = viewChild('second'); }
     assert_eq!(second["span"]["start_byte"], html.find("#second").unwrap());
 }
 
+#[test]
+fn angular_template_relationships_join_written_bindings_and_content() {
+    let _serial = crate::protocol::handler_response_serial();
+    let (root, state) = fixture();
+    let p = root.path();
+    install_apis(p);
+    let html = r#"<receiver-card accent [heading]="title" (accepted)="save()" [(modelValue)]="chosen" [tone]="theme">
+<inner-child #item></inner-child>
+<div><inner-child #item></inner-child></div>
+@if (flag) { <inner-child #item></inner-child> }
+</receiver-card>"#;
+    std::fs::write(p.join("host.html"), html).unwrap();
+    publish(
+        &state,
+        p,
+        r#"
+import {Component, Directive, Input, Output, model, contentChild, contentChildren, viewChild} from '@angular/core';
+@Component({selector:'inner-child', standalone:true, template:''}) export class Child {}
+export class ReadToken {}
+@Component({selector:'receiver-card', standalone:true, template:''})
+export class Receiver {
+  @Input({alias:'heading'}) title = '';
+  @Output('accepted') done = 0;
+  selected = model(false, {alias:'modelValue'});
+  projected = contentChild(Child, {read: ReadToken});
+  references = contentChildren('item');
+  ownView = viewChild(Child);
+}
+@Directive({selector:'[accent]', standalone:true}) export class Accent {
+  @Input('tone') first = '';
+  @Input('tone') second = '';
+}
+@Component({selector:'test-host', standalone:true, imports:[Receiver, Accent, Child], templateUrl:'./host.html'})
+export class Host {}
+"#,
+    );
+    let host = forward(&state, p, "Host");
+    let typed = |relation, name| {
+        host["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["relation"] == relation && edge["object"]["name"] == name)
+            .unwrap_or_else(|| panic!("{host}"))
+    };
+    let binding = &typed("UsesComponent", "Receiver")["evidence"]["template_bindings"];
+    assert_eq!(
+        binding["source"]["source_hash"],
+        crate::cache::content_hash(html.as_bytes())
+    );
+    let entries = binding["entries"].as_array().unwrap();
+    for (entry, public, direction, member) in [
+        (&entries[0], "heading", "input", "title"),
+        (&entries[1], "accepted", "output", "done"),
+        (&entries[2], "modelValue", "input", "selected"),
+        (&entries[3], "modelValueChange", "output", "selected"),
+    ] {
+        assert_eq!(entry["state"], "established", "{public}: {entry}");
+        assert_eq!(entry["public_name"], public);
+        assert_eq!(entry["direction"], direction);
+        assert_eq!(entry["member"]["name"], member);
+    }
+    assert_eq!(entries[2]["member"], entries[3]["member"]);
+    assert_eq!(entries[2]["span"], entries[3]["span"]);
+    assert_eq!(
+        typed("UsesDirective", "Accent")["evidence"]["template_bindings"]["entries"][0]["reason"],
+        "ambiguous_target_binding"
+    );
+    assert_eq!(
+        typed("UsesComponent", "Child")["evidence"]["written_element_references"]["occurrences"][0]
+            ["name"],
+        "item"
+    );
+
+    let receiver = forward(&state, p, "Receiver");
+    for (query, reference) in [("projected", false), ("references", true)] {
+        let content = &query_evidence(&receiver, query)["written_content_occurrences"];
+        assert_eq!(content["exhaustive"], false, "{receiver}");
+        let occurrences = content["occurrences"].as_array().unwrap();
+        assert_eq!(occurrences.len(), 1, "{receiver}");
+        assert_eq!(occurrences[0]["template_owner"]["name"], "Host");
+        assert_eq!(occurrences[0]["declaration"]["name"], "Child");
+        assert_eq!(!occurrences[0]["reference_span"].is_null(), reference);
+    }
+    assert_eq!(
+        query_evidence(&receiver, "projected")["read_token"]["name"],
+        "ReadToken"
+    );
+    assert!(
+        query_evidence(&receiver, "ownView")
+            .get("template_occurrences")
+            .is_none()
+    );
+
+    std::fs::write(p.join("host.html"), "<receiver-card></receiver-card>").unwrap();
+    let refreshed = forward(&state, p, "Receiver");
+    assert!(
+        query_evidence(&refreshed, "projected")
+            .get("written_content_occurrences")
+            .is_none()
+    );
+}
+
 fn install_apis(path: &Path) {
     std::fs::write(
         path.join("node_modules/@angular/core/index.d.ts"),
-        format!("{APIS}\nexport declare const Directive: any, viewChild: any, viewChildren: any, contentChild: any, ViewChild: any, ViewChildren: any;"),
+        format!("{APIS}\nexport declare const Directive: any, viewChild: any, viewChildren: any, contentChild: any, contentChildren: any, ViewChild: any, ViewChildren: any, Input: any, Output: any;"),
     ).unwrap();
 }
 

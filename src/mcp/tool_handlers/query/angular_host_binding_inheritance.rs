@@ -60,7 +60,7 @@ fn collect_chain<'a>(
         let names = shadow_names(class, text)?;
         if let Some(file) = file.as_deref() {
             let level = staged.inheritance_path.len();
-            let direct = collect(index, proof, id, file, text, root, false);
+            let direct = collect(index, proof, id, file, text, root, true);
             stage_family(&mut staged.inputs, direct.inputs, &shadowed, level);
             stage_family(&mut staged.outputs, direct.outputs, &shadowed, level);
         }
@@ -84,16 +84,20 @@ fn collect_chain<'a>(
     }
 }
 
-fn stage_family(staged: &mut Family, level: Family, shadowed: &BTreeSet<String>, depth: usize) {
+fn stage_family(staged: &mut Family, mut level: Family, shadowed: &BTreeSet<String>, depth: usize) {
     staged.incomplete |= level.incomplete;
     if staged.incomplete {
         return;
     }
+    staged.unresolved_names.extend(level.unresolved_names);
     for (public, members) in level.members {
         for member in members {
             if shadowed.contains(&member.name) {
                 staged.shadowed.insert(public.clone());
             } else {
+                if let Some(metadata) = level.metadata.remove(&member) {
+                    staged.metadata.insert(member.clone(), metadata);
+                }
                 staged.inherited_depth.insert(member.clone(), depth);
                 staged.record(member, Some(public.clone()));
             }
@@ -106,6 +110,8 @@ fn add_family(direct: &mut Family, inherited: Family) {
         return;
     }
     direct.shadowed.extend(inherited.shadowed);
+    direct.unresolved_names.extend(inherited.unresolved_names);
+    direct.metadata.extend(inherited.metadata);
     direct.inherited_depth.extend(inherited.inherited_depth);
     for (public, members) in inherited.members {
         for member in members {

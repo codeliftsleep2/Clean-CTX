@@ -188,6 +188,7 @@ fn issue_162_bootstrap_inline_controls_composition_strategy_and_refusal_siblings
             .filter(|e| e["relation"] == "RegistersProvider" && e["object"]["name"] == "\"named\"")
             .collect::<Vec<_>>();
         assert_eq!(named.len(), 1, "{answer}");
+        assert!(named[0]["evidence"].get("provider_strategies").is_none());
         for endpoint in ["subject", "object"] {
             assert_eq!(
                 crate::dictionary::path::canonical_identity_key(
@@ -198,6 +199,34 @@ fn issue_162_bootstrap_inline_controls_composition_strategy_and_refusal_siblings
                 )
             );
         }
+    }
+    for reverse in [false, true] {
+        let answer = call(
+            &state,
+            p,
+            "workspace_query",
+            json!({
+                "type":if reverse {"reverse_edges"}else{"forward_edges"},
+                "domain":"angular", "entity_type":if reverse {"ProviderToken"}else{"ApplicationBootstrap"},
+                "name":if reverse {"Token"}else{"bootstrapApplication"}
+            }),
+        );
+        let mut strategies: Vec<_> = answer["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| edge["relation"] == "RegistersProvider")
+            .filter_map(|edge| edge["evidence"]["provider_strategies"]["entries"].as_array())
+            .flatten()
+            .map(|entry| entry["strategy"].as_str().unwrap())
+            .collect();
+        strategies.sort_unstable();
+        strategies.dedup();
+        assert_eq!(
+            strategies,
+            ["useClass", "useExisting", "useFactory"],
+            "{answer}"
+        );
     }
 }
 #[test]

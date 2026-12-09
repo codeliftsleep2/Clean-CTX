@@ -93,7 +93,7 @@ pub(super) fn forward(
                 &mut edges[first_edge..],
             );
             if let Some(templates) = templates {
-                templates.associate_view_queries(authority, scope, &mut edges[first_edge..]);
+                templates.associate_queries(authority, scope, &mut edges[first_edge..]);
             }
         }
     }

@@ -1,30 +1,41 @@
 //! Exact native Routes-object provider membership through shared ownership.
 use super::route_objects::{contains, unique};
 use crate::ir::typescript_resolution::TypeScriptAuthority;
-#[cfg(feature = "angular")]
 use crate::layers::meta::semantic::EntityRef;
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
 
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
     #[cfg(all(test, feature = "angular"))]
     super::admission_work_metrics::projection(super::admission_work_metrics::Consumer::Providers);
+    registration_roots(authority)
+        .into_iter()
+        .flat_map(|(subject, id, providers)| {
+            super::provider_imported::project_entries(
+                authority,
+                id,
+                subject,
+                providers,
+                false,
+                SemanticRelation::RegistersProvider,
+                true,
+            )
+        })
+        .collect()
+}
+
+pub(super) fn registration_roots(
+    authority: &TypeScriptAuthority,
+) -> Vec<(
+    EntityRef,
+    &crate::ir::typescript_resolution::DeclarationId,
+    &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
+)> {
     super::route_objects::project(authority)
         .into_iter()
-        .flat_map(|route| {
-            unique(route.fields, "providers")
-                .filter(|value| contains(route.object, value))
-                .map(|providers| {
-                    super::provider_imported::project_entries(
-                        authority,
-                        &route.root.declaration,
-                        route.subject(authority),
-                        providers,
-                        false,
-                        SemanticRelation::RegistersProvider,
-                        true,
-                    )
-                })
-                .unwrap_or_default()
+        .filter_map(|route| {
+            let providers =
+                unique(route.fields, "providers").filter(|value| contains(route.object, value))?;
+            Some((route.subject(authority), &route.root.declaration, providers))
         })
         .collect()
 }

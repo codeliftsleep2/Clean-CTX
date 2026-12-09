@@ -15,6 +15,9 @@ use std::collections::BTreeSet;
 #[cfg(feature = "angular")]
 #[path = "angular_query_template_associations.rs"]
 mod associations;
+#[cfg(feature = "angular")]
+#[path = "angular_template_bindings.rs"]
+mod bindings;
 
 pub(super) struct Catalog {
     edges: Vec<Value>,
@@ -62,6 +65,8 @@ impl Catalog {
         #[cfg(feature = "angular")]
         let mut associations = associations::Catalog::default();
         #[cfg(feature = "angular")]
+        let mut binding_evidence = bindings::Cache::default();
+        #[cfg(feature = "angular")]
         let mut visibility_evidence = Default::default();
         for (_, _, component_name) in component_keys {
             #[cfg(test)]
@@ -108,7 +113,9 @@ impl Catalog {
                 let available = ordered.is_supported();
                 let selectors = ordered.selector_occurrences();
                 #[cfg(feature = "angular")]
-                let visibility = if available && !selectors.is_empty() {
+                let visibility = if available
+                    && (!selectors.is_empty() || !ordered.pipe_occurrences().is_empty())
+                {
                     super::angular_visibility::for_owner(
                         index,
                         &link.subject,
@@ -150,6 +157,38 @@ impl Catalog {
                         inline_source_hash.as_deref(),
                     )
                 });
+                #[cfg(feature = "angular")]
+                let mut checked_source = None;
+                #[cfg(feature = "angular")]
+                if !ordered.pipe_occurrences().is_empty() {
+                    let pipe_source = checked_source.get_or_insert_with(|| {
+                        current_template_source(link, &source, inline_source_hash.as_deref(), scope)
+                    });
+                    for (ordinal, occurrence) in ordered.pipe_occurrences().iter().enumerate() {
+                        let candidates = visibility.pipes(&occurrence.name);
+                        if let ([candidate], Some(source), Some(owner)) =
+                            (candidates, pipe_source.as_ref(), visibility.owner.as_ref())
+                            && visibility.pipes_complete
+                        {
+                            edges.push(json!({
+                                "relation": "UsesPipe", "subject": link.subject, "object": candidate,
+                                "layer": "angular", "occurrence": ordinal,
+                                "evidence": {
+                                    "template": link.object, "owner_declaration": owner,
+                                    "pipe_occurrence": occurrence, "source": source,
+                                    "declaration": candidate.canonical,
+                                },
+                            }));
+                        } else {
+                            source_complete = false;
+                            diagnostics.push(json!({
+                                "code": if candidates.len() > 1 { "pipe_ambiguous" } else { "pipe_unresolved" },
+                                "component": link.subject, "template": link.object,
+                                "pipe_occurrence": occurrence, "candidates": candidates,
+                            }));
+                        }
+                    }
+                }
                 let mut ordinal = 0;
                 for element in selectors {
                     let matches = visibility.matches(element);
@@ -247,16 +286,54 @@ impl Catalog {
                                 };
                             #[cfg(feature = "angular")]
                             if let Some(source) = association_source {
-                                associations.record(source, candidate, edges.len());
+                                associations.record(source, candidate, edges.len(), element);
                             }
-                            edges.push(json!({
+                            let typed_edge = json!({
                                 "relation": relation,
                                 "subject": link.subject.clone(),
                                 "object": candidate,
                                 "layer": "angular",
                                 "occurrence": ordinal,
                                 "evidence": evidence,
-                            }));
+                            });
+                            #[cfg(feature = "angular")]
+                            let typed_edge = {
+                                let mut typed_edge = typed_edge;
+                                if let Some(facts) = &element.element
+                                    && (!facts.bindings.is_empty()
+                                        || (relation == "UsesComponent"
+                                            && !facts.references.is_empty()))
+                                    && let Some(template_source) = checked_source
+                                        .get_or_insert_with(|| {
+                                            current_template_source(
+                                                link,
+                                                &source,
+                                                inline_source_hash.as_deref(),
+                                                scope,
+                                            )
+                                        })
+                                        .as_ref()
+                                {
+                                    bindings::attach(
+                                        index,
+                                        candidate,
+                                        scope,
+                                        (&facts.bindings, template_source),
+                                        &mut binding_evidence,
+                                        &mut typed_edge["evidence"],
+                                    );
+                                    if relation == "UsesComponent" && !facts.references.is_empty() {
+                                        typed_edge["evidence"]["written_element_references"] = json!({
+                                            "source": template_source,
+                                            "occurrences": facts.references.iter().map(|(name, span)| {
+                                                json!({"name":name, "span":span})
+                                            }).collect::<Vec<_>>(),
+                                        });
+                                    }
+                                }
+                                typed_edge
+                            };
+                            edges.push(typed_edge);
                         }
                         ordinal += 1;
                     }
@@ -278,7 +355,7 @@ impl Catalog {
     }
 
     #[cfg(feature = "angular")]
-    pub(super) fn associate_view_queries(
+    pub(super) fn associate_queries(
         &self,
         authority: &crate::ir::typescript_resolution::TypeScriptAuthority,
         scope: Option<&WorkspaceScope>,
@@ -417,6 +494,33 @@ fn template_source(
             .ok()
             .map(|source| (source.to_string(), None))
     }
+}
+
+#[cfg(feature = "angular")]
+fn current_template_source(
+    link: &crate::layers::meta::semantic::SemanticEdge,
+    template: &str,
+    inline_source_hash: Option<&str>,
+    scope: Option<&WorkspaceScope>,
+) -> Option<Value> {
+    let template_hash = crate::cache::content_hash(template.as_bytes());
+    let (path, expected) = if let Some(hash) = inline_source_hash {
+        (link.subject.file.as_deref()?, hash)
+    } else {
+        (link.object.name.as_str(), template_hash.as_str())
+    };
+    let file = std::fs::canonicalize(path).ok()?;
+    let key = crate::dictionary::path::canonical_identity_key(file.to_str()?);
+    if !scope?.admits(&key) {
+        return None;
+    }
+    let current = std::fs::read(&file).ok()?;
+    if crate::cache::content_hash(&current) != expected {
+        return None;
+    }
+    Some(
+        json!({"file": file, "source_hash": expected, "template_hash": template_hash, "span_basis":"template"}),
+    )
 }
 
 fn inline_template(source: &str, component_name: &str) -> Option<String> {

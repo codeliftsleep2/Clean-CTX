@@ -1,5 +1,6 @@
 //! Replay source-qualified provider membership; never evaluate runtime array values.
 use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
+use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
 use std::collections::BTreeSet;
 
@@ -95,6 +96,13 @@ struct ProofPolicy {
     structure: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Placement {
+    Container,
+    ArrayEntry,
+    GroupAlias,
+}
+
 fn walk<'a>(
     authority: &'a TypeScriptAuthority,
     root: &'a ExpressionFacet,
@@ -113,7 +121,7 @@ fn walk<'a>(
         visit(
             authority,
             root,
-            false,
+            Placement::Container,
             ProofPolicy {
                 imported,
                 structure,
@@ -135,7 +143,7 @@ fn walk<'a>(
 fn visit<'a>(
     authority: &'a TypeScriptAuthority,
     entry: Entry<'a>,
-    inside_array: bool,
+    placement: Placement,
     policy: ProofPolicy,
     active: &mut BTreeSet<DeclarationId>,
     result: &mut Vec<Entry<'a>>,
@@ -159,21 +167,64 @@ fn visit<'a>(
                 visit(
                     authority,
                     Entry { facet, ..entry },
-                    true,
+                    Placement::ArrayEntry,
                     policy,
                     active,
                     result,
                 );
             }
         }
-        ExpressionValue::Spread(operand) if inside_array && contains(value, operand) => {
+        ExpressionValue::Spread(operand)
+            if matches!(placement, Placement::ArrayEntry) && contains(value, operand) =>
+        {
             visit(
                 authority,
                 Entry {
                     facet: operand,
                     ..entry
                 },
-                false,
+                Placement::Container,
+                policy,
+                active,
+                result,
+            );
+        }
+        ExpressionValue::Call(callee, args)
+            if !matches!(placement, Placement::Container) && policy.structure =>
+        {
+            let [providers] = args.as_slice() else {
+                return;
+            };
+            if !matches!(
+                providers.value,
+                ExpressionValue::Array(_) | ExpressionValue::Reference(_)
+            ) || !authority.admits_demanded_structure(entry.source, entry.hash, value)
+            {
+                return;
+            }
+            let Some(api) = entry.reference(authority, callee) else {
+                return;
+            };
+            if authority.demanded_reference_at(entry.source, entry.hash, callee.start, callee.end)
+                != Some(api)
+                || !super::class_role_authority::public_entry_api(
+                    authority,
+                    api,
+                    "@angular/core",
+                    "@angular/core",
+                    "makeEnvironmentProviders",
+                    crate::ir::typescript_resolution::Namespace::Value,
+                )
+            {
+                return;
+            }
+            visit(
+                authority,
+                Entry {
+                    facet: providers,
+                    ..entry
+                },
+                Placement::Container,
                 policy,
                 active,
                 result,
@@ -215,10 +266,21 @@ fn visit<'a>(
                 && id.start <= initializer.start
                 && initializer.start < initializer.end
                 && initializer.end <= id.end
-                && matches!(
+                && (matches!(
                     initializer.value,
                     ExpressionValue::Array(_) | ExpressionValue::Reference(_)
-                )
+                ) || (policy.structure
+                    && !matches!(placement, Placement::Container)
+                    && matches!(initializer.value, ExpressionValue::Call(..))
+                    && matches!(
+                        authority.demanded_at(&id.source, &id.source_hash, id.start, id.end),
+                        Some(DemandedValue::Declaration {
+                            id: proved,
+                            is_const: true,
+                            initializer: Some(span),
+                            ..
+                        }) if proved == id && *span == (initializer.start, initializer.end)
+                    )))
             {
                 visit(
                     authority,
@@ -228,7 +290,10 @@ fn visit<'a>(
                         facet: initializer,
                         crossed: entry.crossed || id.source.as_path() != entry.source,
                     },
-                    false,
+                    match placement {
+                        Placement::Container => Placement::Container,
+                        Placement::ArrayEntry | Placement::GroupAlias => Placement::GroupAlias,
+                    },
                     policy,
                     active,
                     result,
@@ -236,7 +301,9 @@ fn visit<'a>(
             }
             active.remove(id);
         }
-        ExpressionValue::Object(_) | ExpressionValue::Reference(_) if inside_array => {
+        ExpressionValue::Object(_) | ExpressionValue::Reference(_)
+            if matches!(placement, Placement::ArrayEntry) =>
+        {
             result.push(entry)
         }
         _ => {}

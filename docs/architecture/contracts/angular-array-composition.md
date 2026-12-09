@@ -1,5 +1,22 @@
 # ANGULAR ARRAY COMPOSITION
 
+## Written environment provider groups
+
+In a proved native route, named ApplicationConfig or inline bootstrap
+provider list, an array entry can be a current call to the exact Angular
+core public `makeEnvironmentProviders` binding. Require independent
+source-qualified call and callee evidence and one supported array
+argument or const-array reference. Replay that argument with the existing
+provider composition policy and retain each terminal entry's original
+source and registration owner. An array entry may also reference the
+result through an exact current local or imported const initializer chain.
+Prove the wrapper initializer and each alias in its own source. This does
+not treat an environment provider group as an array spread or as the
+wrapper's array argument. Unresolved calls and unsupported
+arguments contribute no membership. This establishes written membership
+only. Injector visibility, execution and effective ordering are outside
+this evidence boundary.
+
 Agent: **Agent MaxHeadRoom**. Current normative owner for the bounded semantic clauses below. B4b relocates the approved contract; it grants no implementation/run permission or language certification.
 
 ## Standing and stage interpretation

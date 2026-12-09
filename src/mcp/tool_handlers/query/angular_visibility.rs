@@ -22,10 +22,15 @@ pub(super) struct Selectors {
     patterns: BTreeMap<String, Pattern>,
     anchors: BTreeMap<String, BTreeSet<String>>,
     class_patterns: BTreeSet<String>,
+    pipe_names: BTreeMap<String, Vec<EntityRef>>,
+    pub(super) pipes_complete: bool,
     pub(super) owner: Option<CanonicalDeclaration>,
 }
 
 impl Selectors {
+    pub(super) fn pipes(&self, name: &str) -> &[EntityRef] {
+        self.pipe_names.get(name).map_or(&[], Vec::as_slice)
+    }
     pub(super) fn complete(&self) -> bool {
         self.complete
     }
@@ -162,18 +167,20 @@ pub(super) fn for_owner<'a>(
     }
     let mut result = Selectors {
         complete: visible.complete,
+        pipes_complete: visible.complete,
         owner: Some(id.into()),
         ..Default::default()
     };
     for id in &visible.declarations {
         let Some((kind, metadata)) = visible.metadata(id) else {
             result.complete = false;
+            result.pipes_complete = false;
             continue;
         };
         let kind = match kind {
             ClassKind::Component => "Component",
             ClassKind::Directive => "Directive",
-            ClassKind::Pipe => continue,
+            ClassKind::Pipe => "Pipe",
             _ => {
                 result.complete = false;
                 continue;
@@ -181,10 +188,39 @@ pub(super) fn for_owner<'a>(
         };
         let file = crate::dictionary::path::canonical_identity_key(id.source.to_str()?);
         if scope.is_some_and(|scope| !scope.admits(&file)) {
-            result.complete = false;
+            if kind == "Pipe" {
+                result.pipes_complete = false;
+            } else {
+                result.complete = false;
+            }
             continue;
         }
-        let Some(selector) = selector(id, metadata, &mut evidence.snapshots) else {
+        let mut target = EntityRef::new("angular", kind, &id.name);
+        target.file = Some(file.clone());
+        target.canonical = Some(CanonicalEndpoint::Declaration {
+            declaration: id.into(),
+            site: None,
+        });
+        if kind == "Pipe" {
+            if let Some(name) = literal_metadata_name(id, metadata, &mut evidence.snapshots, "name")
+                && has_current_written_name(
+                    index,
+                    evidence,
+                    id,
+                    &file,
+                    &name,
+                    ("Pipe", SemanticRelation::Defines),
+                )
+            {
+                result.pipe_names.entry(name).or_default().push(target);
+            } else {
+                result.pipes_complete = false;
+            }
+            continue;
+        }
+        let Some(selector) =
+            literal_metadata_name(id, metadata, &mut evidence.snapshots, "selector")
+        else {
             result.complete = false;
             continue;
         };
@@ -192,16 +228,19 @@ pub(super) fn for_owner<'a>(
             result.complete = false;
             continue;
         };
-        if kind == "Component" && !has_current_selector(index, evidence, id, &file, &selector) {
+        if kind == "Component"
+            && !has_current_written_name(
+                index,
+                evidence,
+                id,
+                &file,
+                &selector,
+                ("Component", SemanticRelation::HasSelector),
+            )
+        {
             result.complete = false;
             continue;
         }
-        let mut target = EntityRef::new("angular", kind, &id.name);
-        target.file = Some(file);
-        target.canonical = Some(CanonicalEndpoint::Declaration {
-            declaration: id.into(),
-            site: None,
-        });
         if !result.patterns.contains_key(&selector) {
             for anchor in pattern.anchors() {
                 if anchor.starts_with('.') {
@@ -220,12 +259,13 @@ pub(super) fn for_owner<'a>(
     Some(result)
 }
 
-fn has_current_selector<'a>(
+fn has_current_written_name<'a>(
     index: &'a WorkspaceIndex,
     evidence: &mut Evidence<'a>,
     id: &DeclarationId,
     file: &str,
-    selector: &str,
+    written: &str,
+    (kind, relation): (&str, SemanticRelation),
 ) -> bool {
     // The existing public HasSelector carrier is name/file based. Join it
     // only to the one physical declaration with that name in this snapshot.
@@ -243,20 +283,23 @@ fn has_current_selector<'a>(
     if declarations.next() != Some(id) || declarations.next().is_some() {
         return false;
     }
-    let edges = index.forward_edges_by_identity("angular", "Component", &id.name);
+    let edges = index.forward_edges_by_identity("angular", kind, &id.name);
     let mut selectors = edges.into_iter().filter(|edge| {
-        edge.relation == SemanticRelation::HasSelector && edge.subject.file.as_deref() == Some(file)
+        edge.relation == relation
+            && edge.subject.file.as_deref() == Some(file)
+            && (kind != "Pipe" || edge.object.entity_type == "PipeName")
     });
     selectors
         .next()
-        .is_some_and(|edge| edge.object.name == selector)
+        .is_some_and(|edge| edge.object.name == written)
         && selectors.next().is_none()
 }
 
-fn selector(
+fn literal_metadata_name(
     id: &DeclarationId,
     metadata: &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
     snapshots: &mut SourceSnapshots,
+    field: &str,
 ) -> Option<String> {
     // The admitted facet chooses the exact decorator argument. Read and hash the
     // same bytes used for the selector, including for cross-file declarations.
@@ -286,7 +329,7 @@ fn selector(
         }
         if member.kind() == "shorthand_property_identifier" {
             let name = member.utf8_text(wrapped.as_bytes()).ok()?;
-            if name == "selector" || name.contains('\\') {
+            if name == field || name.contains('\\') {
                 return None;
             }
             continue;
@@ -301,7 +344,7 @@ fn selector(
             "string" => decode(text)?,
             _ => return None,
         };
-        if key != "selector" {
+        if key != field {
             continue;
         }
         let value = member.child_by_field_name("value")?;

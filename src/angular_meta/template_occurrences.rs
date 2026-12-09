@@ -3,6 +3,9 @@
 #[cfg(feature = "angular")]
 #[path = "template_selector_patterns.rs"]
 pub(crate) mod patterns;
+#[cfg(feature = "angular")]
+#[path = "template_pipe_occurrences.rs"]
+mod pipes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SourceSpan {
@@ -64,6 +67,17 @@ pub(crate) struct SelectorOccurrence {
     #[cfg(feature = "angular")]
     #[serde(skip)]
     pub(crate) element: Option<patterns::ElementFacts>,
+    #[cfg(feature = "angular")]
+    #[serde(skip)]
+    pub(crate) parent_element_start: Option<usize>,
+}
+
+#[cfg(feature = "angular")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PipeOccurrence {
+    pub(crate) name: String,
+    pub(crate) span: SourceSpan,
+    pub(crate) control_ancestry: Vec<TemplateControlFrame>,
 }
 
 #[cfg(feature = "angular")]
@@ -77,6 +91,8 @@ pub(crate) fn reference_declarations(
     let tree = parser
         .parse(source, None)
         .filter(|tree| !tree.root_node().has_error())?;
+    let modern = modern_regions(source);
+    let interpolations = interpolation_spans(source, tree.root_node());
     let mut references = std::collections::BTreeMap::<String, Vec<SourceSpan>>::new();
     let mut pending = vec![tree.root_node()];
     while let Some(node) = pending.pop() {
@@ -91,9 +107,10 @@ pub(crate) fn reference_declarations(
             continue;
         }
         if node.kind() == "attribute"
-            && node
-                .parent()
-                .is_some_and(|tag| matches!(tag.kind(), "start_tag" | "self_closing_tag"))
+            && node.parent().is_some_and(|tag| {
+                matches!(tag.kind(), "start_tag" | "self_closing_tag")
+                    && markup_position(tag.start_byte(), &modern, &interpolations)
+            })
             && let Some(name) = node
                 .named_children(&mut cursor)
                 .find(|part| part.kind() == "attribute_name")
@@ -149,14 +166,14 @@ struct ModernRegion {
 }
 
 #[cfg(feature = "angular")]
-pub(crate) fn extract(source: &str) -> Vec<SelectorOccurrence> {
+pub(crate) fn extract(source: &str) -> (Vec<SelectorOccurrence>, Vec<PipeOccurrence>) {
     let mut parser = tree_sitter::Parser::new();
     let language: tree_sitter::Language = tree_sitter_html::LANGUAGE.into();
     if parser.set_language(&language).is_err() {
-        return Vec::new();
+        return Default::default();
     }
     let Some(tree) = parser.parse(source.as_bytes(), None) else {
-        return Vec::new();
+        return Default::default();
     };
     let modern = modern_regions(source);
     let interpolations = interpolation_spans(source, tree.root_node());
@@ -170,7 +187,12 @@ pub(crate) fn extract(source: &str) -> Vec<SelectorOccurrence> {
         &mut occurrences,
     );
     occurrences.sort_by_key(|occurrence| occurrence.span.start_byte);
-    occurrences
+    let pipes = if tree.root_node().has_error() {
+        Vec::new()
+    } else {
+        pipes::extract(source, tree.root_node(), &modern, &interpolations)
+    };
+    (occurrences, pipes)
 }
 
 #[cfg(feature = "angular")]
@@ -262,22 +284,39 @@ fn capture_tag(
             .cmp(&right.span.start_byte)
             .then_with(|| right.span.end_byte.cmp(&left.span.end_byte))
     });
-    let interpolation = interpolations.partition_point(|range| range.end_byte <= span.start_byte);
     let element = (!matches!(name.as_str(), "ng-content" | "ng-template" | "ng-container")
-        && !interpolations
-            .get(interpolation)
-            .is_some_and(|range| range.start_byte < span.start_byte)
-        && !modern.iter().any(|region| {
-            (region.frame.span.start_byte..region.body_start).contains(&span.start_byte)
-        }))
+        && markup_position(span.start_byte, modern, interpolations))
     .then(|| patterns::ElementFacts::capture(tag, source));
+    let parent_element_start = tag.parent().and_then(|parent| {
+        let parent = if parent.kind() == "element" && parent.named_child(0) == Some(tag) {
+            parent.parent()?
+        } else {
+            parent
+        };
+        (parent.kind() == "element")
+            .then_some(parent.named_child(0)?)
+            .filter(|opening| opening.kind() == "start_tag")
+            .map(|opening| opening.start_byte())
+    });
     occurrences.push(SelectorOccurrence {
         written_selector: name,
         span,
         control_ancestry,
         non_bindable,
         element,
+        parent_element_start,
     });
+}
+
+#[cfg(feature = "angular")]
+fn markup_position(offset: usize, modern: &[ModernRegion], interpolations: &[SourceSpan]) -> bool {
+    let interpolation = interpolations.partition_point(|range| range.end_byte <= offset);
+    !interpolations
+        .get(interpolation)
+        .is_some_and(|range| range.start_byte < offset)
+        && !modern
+            .iter()
+            .any(|region| (region.frame.span.start_byte..region.body_start).contains(&offset))
 }
 
 #[cfg(feature = "angular")]

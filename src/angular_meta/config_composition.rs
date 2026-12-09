@@ -7,6 +7,10 @@ use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthorit
 use crate::layers::meta::semantic::EntityRef;
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
 
+#[cfg(feature = "angular")]
+#[path = "config_composition_evidence.rs"]
+pub(crate) mod evidence;
+
 pub(super) fn result_args<'a>(
     authority: &TypeScriptAuthority,
     facet: &'a DeclarationFacet,

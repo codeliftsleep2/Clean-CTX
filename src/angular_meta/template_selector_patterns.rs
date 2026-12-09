@@ -1,5 +1,5 @@
 //! Bounded Angular selector patterns over written element facts.
-use super::{SourceSpan, attribute_parts, simple_attribute_name};
+use super::{SourceSpan, attribute_parts, is_reference_name, simple_attribute_name};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -7,6 +7,15 @@ pub(crate) struct ElementFacts {
     attributes: BTreeMap<String, Attribute>,
     classes: BTreeSet<String>,
     unknown_classes: bool,
+    pub(crate) bindings: Vec<WrittenBinding>,
+    pub(crate) references: Vec<(String, SourceSpan)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WrittenBinding {
+    pub(crate) name: String,
+    pub(crate) input: bool,
+    pub(crate) span: SourceSpan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +36,54 @@ impl ElementFacts {
             let Some((written, value)) = attribute_parts(node, source) else {
                 continue;
             };
+            let span = SourceSpan {
+                start_byte: node.start_byte(),
+                end_byte: node.end_byte(),
+            };
+            if value.as_ref().is_none_or(String::is_empty)
+                && let Some(name) = written
+                    .strip_prefix('#')
+                    .or_else(|| written.strip_prefix("ref-"))
+                    .filter(|name| is_reference_name(name))
+            {
+                facts.references.push((name.to_owned(), span));
+            }
+            if let Some(name) = written
+                .strip_prefix("[(")
+                .and_then(|name| name.strip_suffix(")]"))
+                .or_else(|| written.strip_prefix("bindon-"))
+                .filter(|name| simple_attribute_name(name))
+            {
+                facts.bindings.push(WrittenBinding {
+                    name: name.to_owned(),
+                    input: true,
+                    span,
+                });
+                facts.bindings.push(WrittenBinding {
+                    name: format!("{name}Change"),
+                    input: false,
+                    span,
+                });
+            } else if let Some(name) =
+                binding_name(&written).filter(|name| simple_attribute_name(name))
+            {
+                facts.bindings.push(WrittenBinding {
+                    name: name.to_owned(),
+                    input: true,
+                    span,
+                });
+            } else if let Some(name) = written
+                .strip_prefix('(')
+                .and_then(|name| name.strip_suffix(')'))
+                .or_else(|| written.strip_prefix("on-"))
+                .filter(|name| simple_attribute_name(name))
+            {
+                facts.bindings.push(WrittenBinding {
+                    name: name.to_owned(),
+                    input: false,
+                    span,
+                });
+            }
             let (name, bound) =
                 binding_name(&written).map_or((written.as_str(), false), |name| (name, true));
             if !simple_attribute_name(name)
@@ -42,10 +99,7 @@ impl ElementFacts {
             let static_value = (!bound && !interpolated && !value.contains('&'))
                 .then(|| value.to_ascii_lowercase());
             let attribute = Attribute {
-                span: SourceSpan {
-                    start_byte: node.start_byte(),
-                    end_byte: node.end_byte(),
-                },
+                span,
                 value: static_value,
                 uncertain: interpolated,
             };

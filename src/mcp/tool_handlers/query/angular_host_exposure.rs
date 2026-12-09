@@ -1,6 +1,9 @@
 //! Binding evidence for direct host directive exposure lists.
 use super::angular_host_directives::node_span;
-use crate::angular_meta::class_role_authority::public_api;
+use crate::angular_meta::{
+    class_role_authority::{declaration_role, public_api},
+    decorators::ClassKind,
+};
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority, string_value::decode};
 use crate::layers::meta::{
@@ -48,6 +51,46 @@ impl Family {
     }
 }
 
+impl Bindings {
+    pub(super) fn resolve_template_name(
+        &self,
+        input: bool,
+        name: &str,
+    ) -> Option<Result<&CanonicalDeclaration, &'static str>> {
+        let family = if input { &self.inputs } else { &self.outputs };
+        if family.incomplete
+            || family.unresolved_names.contains(name)
+            || family.shadowed.contains(name)
+        {
+            return Some(Err("member_binding_unresolved"));
+        }
+        match family.members.get(name)?.as_slice() {
+            [member] => Some(Ok(member)),
+            _ => Some(Err("ambiguous_target_binding")),
+        }
+    }
+}
+
+pub(super) fn template_bindings(
+    index: &WorkspaceIndex,
+    candidate: &CanonicalDeclaration,
+    file: &str,
+    scope: Option<&WorkspaceScope>,
+) -> Option<Bindings> {
+    let proof = index.retained_typescript_authority(file)?;
+    let target = proof
+        .declarations
+        .iter()
+        .find(|id| CanonicalDeclaration::from(*id) == *candidate)?;
+    let (source, tree) = super::angular_query_inheritance::read_snapshot(proof)?;
+    bindings(
+        index,
+        (proof, target, file),
+        (proof, &source, tree.root_node()),
+        scope,
+    )
+}
+
 pub(super) fn bindings(
     index: &WorkspaceIndex,
     (proof, target, file): (&TypeScriptAuthority, &DeclarationId, &str),
@@ -85,7 +128,14 @@ fn collect(
     include_metadata: bool,
 ) -> Bindings {
     let mut result = Bindings::default();
-    let Some(metadata) = metadata::inspect(proof, target, source, root) else {
+    let kind = match declaration_role(proof, target) {
+        Some(ClassKind::Component) => Some((ClassKind::Component, "Component")),
+        Some(ClassKind::Directive) => Some((ClassKind::Directive, "Directive")),
+        _ => None,
+    };
+    let Some((label, metadata)) = kind.and_then(|(kind, label)| {
+        Some((label, metadata::inspect(proof, target, source, root, kind)?))
+    }) else {
         result.inputs.incomplete = true;
         result.outputs.incomplete = true;
         return result;
@@ -93,7 +143,7 @@ fn collect(
     result.inputs.incomplete = !include_metadata && metadata.inputs.is_some();
     result.outputs.incomplete = !include_metadata && metadata.outputs.is_some();
     let owner_id = CanonicalDeclaration::from(target);
-    for edge in index.forward_edges_by_identity("angular", "Directive", &target.name) {
+    for edge in index.forward_edges_by_identity("angular", label, &target.name) {
         let (family, input) = match edge.relation {
             SemanticRelation::HasInput => (&mut result.inputs, true),
             SemanticRelation::HasOutput => (&mut result.outputs, false),
@@ -104,7 +154,9 @@ fn collect(
         }
         let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &edge.subject.canonical
         else {
-            family.incomplete = true;
+            // Component projections also carry legacy name-only I/O rows.
+            // The typed lookup uses canonical signal rows and source-proved decorators.
+            family.incomplete |= label != "Component";
             continue;
         };
         if *declaration != owner_id {
@@ -211,7 +263,7 @@ fn collect_decorated_bindings<'tree>(
                 family.incomplete = true;
                 continue;
             }
-            if let Some((member, alias)) = member.zip(decorator_alias(call, source)) {
+            if let Some((member, alias)) = member.zip(decorator_alias(call, source, input)) {
                 family.record((&member).into(), alias);
             } else {
                 family.incomplete = true;
@@ -259,7 +311,7 @@ fn binding_decorator<'tree>(
     public_api(proof, api, "@angular/core", &api.name).then_some((input, call))
 }
 
-fn decorator_alias(call: Node<'_>, source: &str) -> Option<Option<String>> {
+fn decorator_alias(call: Node<'_>, source: &str, input: bool) -> Option<Option<String>> {
     let arguments = call.child_by_field_name("arguments")?;
     let mut cursor = arguments.walk();
     let mut args = arguments
@@ -268,7 +320,13 @@ fn decorator_alias(call: Node<'_>, source: &str) -> Option<Option<String>> {
     let Some(alias) = args.next() else {
         return Some(None);
     };
-    if alias.kind() != "string" || args.next().is_some() {
+    if args.next().is_some() {
+        return None;
+    }
+    if input && alias.kind() == "object" {
+        return literal_alias(alias, source, true);
+    }
+    if alias.kind() != "string" {
         return None;
     }
     Some(Some(
@@ -325,7 +383,7 @@ fn signal_alias(
             options = Some(argument);
         }
     }
-    let alias = options.map_or(Some(None), |node| literal_alias(node, source))?;
+    let alias = options.map_or(Some(None), |node| literal_alias(node, source, false))?;
     if api.name == "model" && !input {
         return Some(Some(format!(
             "{}Change",
@@ -335,17 +393,26 @@ fn signal_alias(
     Some(alias)
 }
 
-fn literal_alias(options: Node<'_>, source: &str) -> Option<Option<String>> {
+fn literal_alias(options: Node<'_>, source: &str, decorator_input: bool) -> Option<Option<String>> {
     if options.kind() != "object" {
         return None;
     }
     let mut cursor = options.walk();
     let mut alias = None;
+    let mut required_seen = false;
     for property in options
         .named_children(&mut cursor)
         .filter(|node| node.kind() != "comment")
     {
-        if ordinary_key(property, source)? != "alias" {
+        let key = ordinary_key(property, source)?;
+        if key != "alias" {
+            if decorator_input {
+                let value = property.child_by_field_name("value")?;
+                if key != "required" || required_seen || !matches!(value.kind(), "true" | "false") {
+                    return None;
+                }
+                required_seen = true;
+            }
             continue;
         }
         let value = property.child_by_field_name("value")?;

@@ -16,7 +16,7 @@ fn setup(
     let root = crate::tests::angular_authority_fixture::PersistentProject::new();
     let p = root.path();
     crate::tests::angular_authority_fixture::install(p);
-    std::fs::write(p.join("node_modules/@angular/core/index.d.ts"),"export declare function Component(metadata:unknown):any; export interface ApplicationConfig {providers:unknown[];}").unwrap();
+    std::fs::write(p.join("node_modules/@angular/core/index.d.ts"),"export declare function Component(metadata:unknown):any; export interface ApplicationConfig {providers:unknown[];} export declare function makeEnvironmentProviders(providers:unknown[]):unknown;").unwrap();
     for name in ["left.ts", "right.ts"] {
         std::fs::write(p.join(name), "export class Token {}").unwrap();
     }
@@ -123,6 +123,39 @@ fn answers(state: &crate::mcp::McpState, p: &Path, expected: &[(&str, &str)]) {
 const BOTH: &[(&str, &str)] = &[("config.ts", "left.ts"), ("config.ts", "right.ts")];
 
 #[test]
+fn issue_162_application_config_provider_native_environment_wrapper() {
+    let _serial = crate::protocol::handler_response_serial();
+    let body = "import {makeEnvironmentProviders as wrap} from '@angular/core'; function foreign(value:unknown){return value;} export const appConfig:NativeConfig={providers:[wrap([{provide:Left,useClass:Right}]),foreign([Right]),wrap([Right],[])]};";
+    let (root, config) = setup(body);
+    let p = root.path();
+    let state = crate::mcp::McpState::new(config);
+    answers(&state, p, &[("config.ts", "left.ts")]);
+    std::fs::write(
+        p.join("env-group.ts"),
+        "import {makeEnvironmentProviders as wrap} from '@angular/core'; import {Token as Left} from './left'; export const group=wrap([Left]);",
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("config.ts"),
+        format!("{PREFIX} import {{group}} from './env-group'; const alias=group; export const appConfig:NativeConfig={{providers:[alias]}};"),
+    )
+    .unwrap();
+    answers(&state, p, &[("config.ts", "left.ts")]);
+    std::fs::write(
+        p.join("config.ts"),
+        format!("{PREFIX} import {{group}} from './env-group'; export const appConfig:NativeConfig={{providers:[...group,Right]}};"),
+    )
+    .unwrap();
+    answers(&state, p, &[("config.ts", "right.ts")]);
+    std::fs::write(
+        p.join("config.ts"),
+        format!("{PREFIX} function wrap(value:unknown){{return value;}} export const appConfig:NativeConfig={{providers:[wrap([Left]),Right]}};"),
+    )
+    .unwrap();
+    answers(&state, p, &[("config.ts", "right.ts")]);
+}
+
+#[test]
 fn issue_162_application_config_provider_native_roots_refusals_and_position_policy() {
     let _serial = crate::protocol::handler_response_serial();
     let (root, config) = setup(SOURCE);
@@ -193,6 +226,28 @@ fn issue_162_application_config_provider_shared_strategies_cycles_and_negative_s
     ] {
         assert!(edges.iter().any(|e| e.relation == relation), "{edges:?}");
     }
+    let public = call(
+        &state,
+        p,
+        "workspace_query",
+        json!({"type":"forward_edges","domain":"angular","entity_type":"ApplicationConfig","name":"appConfig"}),
+    );
+    let mut strategies: Vec<_> = public["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| edge["relation"] == "RegistersProvider")
+        .filter_map(|edge| edge["evidence"]["provider_strategies"]["entries"].as_array())
+        .flatten()
+        .map(|entry| entry["strategy"].as_str().unwrap())
+        .collect();
+    strategies.sort_unstable();
+    strategies.dedup();
+    assert_eq!(
+        strategies,
+        ["useClass", "useExisting", "useFactory"],
+        "{public}"
+    );
     std::fs::write(
         p.join("ambiguous.ts"),
         "export * from '@angular/core'; export * from './fake';",

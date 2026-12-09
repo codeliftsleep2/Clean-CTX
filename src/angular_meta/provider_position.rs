@@ -6,6 +6,10 @@ use crate::ir::typescript_resolution::{Resolution, TypeScriptAuthority};
 use crate::layers::meta::semantic::SemanticEdge;
 use crate::layers::meta::semantic::{EntityRef, SemanticRelation};
 
+#[cfg(feature = "angular")]
+#[path = "provider_position_evidence.rs"]
+pub(crate) mod evidence;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Position {
     Ordinary,

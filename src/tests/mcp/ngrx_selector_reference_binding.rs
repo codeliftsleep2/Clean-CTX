@@ -78,8 +78,31 @@ fn public_relationship_requires_exact_authoritative_declaration() {
 fn exact_binding_changes_only_the_angular_semantic_generation() {
     assert_eq!(
         crate::layers::meta::ANGULAR_SEMANTIC_PRODUCER_GENERATION,
-        80
+        85
     );
     assert_eq!(crate::layers::meta::ANGULAR_MARKER_PRODUCER_GENERATION, 6);
     assert_eq!(crate::ir::pipeline::CANONICAL_PIPELINE_GENERATION, 1);
+}
+
+#[test]
+fn ngrx_pipe_selector_operator_requires_exact_value_import() {
+    let _serial = crate::protocol::handler_response_serial();
+    let body = source("return this.store.pipe(choose(selectAudit));");
+    for (import, expected) in [
+        ("import {select as choose} from '@ngrx/store';", 1),
+        ("import type {select as choose} from '@ngrx/store';", 0),
+        ("import {select as choose} from './foreign';", 0),
+        ("import {map as choose} from '@ngrx/store';", 0),
+    ] {
+        let edges = publish_and_selects(&format!("{import}\n{body}"), "AuditComponent");
+        assert_eq!(edges.len(), expected, "{import}: {edges:?}");
+        if let Some(edge) = edges.first() {
+            assert_eq!(edge["object"]["name"], "selectAudit");
+        }
+    }
+    let shadowed = source(
+        "const choose = (value: unknown) => value; return this.store.pipe(choose(selectAudit));",
+    );
+    let shadowed = format!("import {{select as choose}} from '@ngrx/store';\n{shadowed}");
+    assert!(publish_and_selects(&shadowed, "AuditComponent").is_empty());
 }

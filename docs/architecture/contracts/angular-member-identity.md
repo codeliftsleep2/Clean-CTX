@@ -220,6 +220,50 @@ view-query association. The contract makes no runtime or exhaustive
 selector claim.
 <!-- pcg:ANGULAR-template-selector-patterns:end -->
 
+<!-- pcg:ANGULAR-template-pipe-occurrences:begin -->
+The generic Angular forward and reverse relationship queries may expose
+`UsesPipe(Component, Pipe)` for a written supported pipe occurrence.
+The exact current component must own the current template and its
+visible declarations must establish one exact native Pipe with the
+written name. The existing `Defines(Pipe, PipeName)` declaration
+evidence remains independent. Each use retains the template and
+declaring identities, source hash, template-relative name span and
+written control ancestry.
+
+The supported slice recognizes top-level named pipe operators in text
+interpolations and quoted simple property bindings written as `[name]`
+or `bind-name`. Competing declarations, unresolved visibility or stale
+or out-of-scope sources supply no typed association. Other binding forms,
+nested pipe operators, runtime execution and usage completeness are
+outside this slice. The relationship is query-time evidence and is not
+stored as a durable edge.
+<!-- pcg:ANGULAR-template-pipe-occurrences:end -->
+
+<!-- pcg:ANGULAR-template-binding-and-content-evidence:begin -->
+An established `UsesComponent` or `UsesDirective` occurrence may
+carry written binding evidence for that exact matched declaration.
+Supported named property, event and paired two-way syntax supplies
+the written direction, public name and template-relative span.
+The current declaration's existing binding lookup supplies an exact
+member when that name is unique. Unknown or conflicting bindings do
+not retract the independently established typed occurrence. Ordinary
+unaliased reference attributes on exactly matched components may also
+be retained as written element reference evidence. These records make
+no claim about expression values, event dispatch or runtime references.
+
+An independently established `HasContentQuery` on a component may
+carry non-exhaustive written content occurrence evidence. In an exact
+current consumer template, the receiving component and its directly
+nested written child must both have established typed occurrences.
+The child must match the query's exact declaration locator, or be an
+exact component occurrence bearing the written unaliased string
+reference locator. This slice excludes control-flow and embedded
+boundaries. Evidence retains the consumer template owner, receiving
+and child declaration identities, source hashes, and occurrence spans.
+The query's read token remains independent. Nested descendants, actual
+projection, runtime query results and absence are outside this slice.
+<!-- pcg:ANGULAR-template-binding-and-content-evidence:end -->
+
 <!-- pcg:ANGULAR-written-host-directive:begin -->
 ## Direct written host directive targets
 
@@ -240,6 +284,10 @@ ordinary instance field with a supported direct native Angular core
 expected options argument of `input`, `input.required`, or `output` replaces
 the member spelling for lookup. For a decorator call, omitted arguments use
 the member name and a single literal string supplies the public name.
+A native `@Input` call also accepts a literal options object containing
+only a unique string `alias` and an optional unique boolean `required`.
+Omitting `alias` uses the member name. The required flag does not affect
+exposure lookup.
 Decorator and signal candidates participate in the same directional
 lookup. The direction, target public name, host exposed alias, and exact
 member identity stay separate.
@@ -263,8 +311,10 @@ An established exposure also retains the exact host owner, direct
 target, and written host alias. Equivalent evidence for the same field,
 direction and public name contributes one candidate. Conflicting names
 or incomplete evidence remain unresolved at the applicable name or
-direction. Metadata cannot name an inherited field, and metadata-defined
-candidates do not propagate through binding inheritance.
+direction. A metadata entry must name a field declared directly on its
+own directive. That proved binding can propagate through the same
+current directive base chain as a signal or decorator binding, with its
+original metadata provenance and declaring member identity.
 
 Unsupported or competing exposures remain qualified while the independently
 proved directive target is retained. Unsupported decorator arguments,
@@ -336,6 +386,8 @@ knowledge_content:
   - constraint:view_query_template_reference self#ANGULAR-view-query-template-reference
   - constraint:view_query_declaration_occurrence self#ANGULAR-view-query-declaration-occurrence
   - constraint:template_selector_patterns self#ANGULAR-template-selector-patterns
+  - constraint:template_pipe_occurrences self#ANGULAR-template-pipe-occurrences
+  - constraint:template_binding_and_content_evidence self#ANGULAR-template-binding-and-content-evidence
   - constraint:written_host_directive self#ANGULAR-written-host-directive
   - observation:source self#whole
 ```

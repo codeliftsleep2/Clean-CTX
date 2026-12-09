@@ -28,6 +28,7 @@ pub(super) fn inspect<'a, 'tree>(
     target: &DeclarationId,
     source: &str,
     root: Node<'tree>,
+    kind: ClassKind,
 ) -> Option<Metadata<'a, 'tree>> {
     let facet = proof
         .declaration_facets
@@ -35,7 +36,7 @@ pub(super) fn inspect<'a, 'tree>(
         .find(|facet| facet.declaration == *target)?;
     let mut directives = facet.decorators.iter().filter(|decorator| {
         matches!(&decorator.callee.value, ExpressionValue::Reference(binding)
-            if decorator_role(proof, binding) == Some(ClassKind::Directive))
+            if decorator_role(proof, binding) == Some(kind))
     });
     let decorator = directives.next()?;
     let [argument] = decorator.arguments.as_slice() else {

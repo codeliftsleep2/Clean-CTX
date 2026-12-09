@@ -1,5 +1,5 @@
 //! Native ApplicationConfig declaration ownership; no application selection.
-use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
+use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
 use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::EntityRef;
@@ -21,7 +21,29 @@ pub(crate) fn has_owner(authority: &TypeScriptAuthority) -> bool {
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
     #[cfg(test)]
     super::delegated_work_metrics::construction(1);
-    let mut edges = Vec::new();
+    registration_roots(authority)
+        .into_iter()
+        .flat_map(|(id, provider)| {
+            super::provider_imported::project_entries(
+                authority,
+                id,
+                super::string_token_authority::owner(id, "ApplicationConfig"),
+                provider,
+                false,
+                SemanticRelation::RegistersProvider,
+                true,
+            )
+        })
+        .collect()
+}
+
+pub(super) fn registration_roots(
+    authority: &TypeScriptAuthority,
+) -> Vec<(
+    &crate::ir::typescript_resolution::DeclarationId,
+    &ExpressionFacet,
+)> {
+    let mut roots = Vec::new();
     for facet in &authority.declaration_facets {
         if !super::typed_provider_root::admits(
             authority,
@@ -62,18 +84,9 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
         {
             continue;
         }
-        let subject = super::string_token_authority::owner(&facet.declaration, "ApplicationConfig");
-        edges.extend(super::provider_imported::project_entries(
-            authority,
-            &facet.declaration,
-            subject,
-            provider,
-            false,
-            SemanticRelation::RegistersProvider,
-            true,
-        ));
+        roots.push((&facet.declaration, provider));
     }
-    edges
+    roots
 }
 
 #[cfg(test)]
