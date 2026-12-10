@@ -38,9 +38,9 @@ use std::path::Path;
 /// Increment marker and semantic generations independently when identical
 /// Angular inputs change that producer's durable markers or semantic edges.
 #[cfg(feature = "angular")]
-pub(crate) const ANGULAR_MARKER_PRODUCER_GENERATION: u32 = 12;
+pub(crate) const ANGULAR_MARKER_PRODUCER_GENERATION: u32 = 15;
 #[cfg(feature = "angular")]
-pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 94;
+pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 97;
 
 /// Structured output of a single meta-layer pass.
 ///

@@ -2,6 +2,23 @@ use super::*;
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 
 #[test]
+fn issue_162_route_provider_satisfies_routes_requires_a_native_type() {
+    let _serial = crate::protocol::handler_response_serial();
+    let (root, config) =
+        setup("export const routes=[{path:'same',providers:[Left]}] satisfies NativeRoutes;");
+    let p = root.path();
+    let state = crate::mcp::McpState::new(config);
+    answers(&state, p, "same", 1);
+    for source in [
+        "type Foreign=unknown[]; export const routes=[{path:'same',providers:[Left]}] satisfies Foreign;",
+        "export const routes=[{path:'same',providers:[Left]}] as NativeRoutes;",
+    ] {
+        std::fs::write(p.join("routes.ts"), format!("{PREFIX}{source}")).unwrap();
+        answers(&state, p, "same", 0);
+    }
+}
+
+#[test]
 fn issue_162_route_provider_complete_private_identity_roundtrip_before_public_queries() {
     let _serial = crate::protocol::handler_response_serial();
     let source = "export const routes:NativeRoutes=[{path:'same',providers:[{provide:Left,useClass:Right},{provide:Left,useClass:Right}]},{path:'same',providers:[{provide:Left,useExisting:Right}]},{path:'',providers:[Right]},{path:'',providers:[Right]}];";

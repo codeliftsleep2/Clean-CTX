@@ -168,6 +168,10 @@ pub(crate) fn extract_formly_shape_with_regions(
         return None;
     }
 
+    if let Some(fields) = structured_fields(source) {
+        return (!fields.is_empty()).then_some(FormlyShape { fields });
+    }
+
     let mut fields = Vec::new();
     let mut consumed_until = 0usize;
     for (equals, _) in source.match_indices('=') {
@@ -194,6 +198,110 @@ pub(crate) fn extract_formly_shape_with_regions(
     }
 
     (!fields.is_empty()).then_some(FormlyShape { fields })
+}
+
+fn structured_fields(source: &str) -> Option<Vec<FormlyField>> {
+    use tree_sitter::Node;
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::compression::language::safe_typescript_language()?)
+        .ok()?;
+    let tree = parser.parse(source, None)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let import_gated = root.named_children(&mut root.walk()).any(|node| {
+        node.kind() == "import_statement"
+            && node
+                .child_by_field_name("source")
+                .and_then(|value| value.named_child(0))
+                .and_then(|value| value.utf8_text(bytes).ok())
+                == Some("@ngx-formly/core")
+    });
+    let native_array = |ty: Node<'_>| {
+        let element = match ty.kind() {
+            "array_type" => ty.named_child(0),
+            "generic_type"
+                if ty
+                    .child_by_field_name("name")
+                    .and_then(|name| name.utf8_text(bytes).ok())
+                    .is_some_and(|name| matches!(name, "Array" | "ReadonlyArray")) =>
+            {
+                ty.named_children(&mut ty.walk())
+                    .find(|child| child.kind() == "type_arguments")
+                    .filter(|args| args.named_child_count() == 1)
+                    .and_then(|args| args.named_child(0))
+            }
+            _ => None,
+        };
+        element
+            .and_then(|node| {
+                crate::ir::invocation_evidence::SourceSpan::new(node.start_byte(), node.end_byte())
+                    .ok()
+            })
+            .and_then(|span| {
+                crate::ir::typescript_type_import_binding::bind_written_type_import_in_tree(
+                    "formly-presentation",
+                    source,
+                    span,
+                    root,
+                )
+            })
+            .is_some_and(|binding| {
+                binding.module_specifier() == "@ngx-formly/core"
+                    && binding.imported_symbol_name() == "FormlyFieldConfig"
+            })
+    };
+    let mut fields = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let children: Vec<_> = node.named_children(&mut node.walk()).collect();
+        pending.extend(children.into_iter().rev());
+        let (name, value, annotation) = match node.kind() {
+            "public_field_definition" | "variable_declarator" => (
+                node.child_by_field_name("name"),
+                node.child_by_field_name("value"),
+                node.child_by_field_name("type")
+                    .and_then(|ty| ty.named_child(0)),
+            ),
+            "assignment_expression" => (
+                node.child_by_field_name("left").and_then(|left| {
+                    if left.kind() == "member_expression" {
+                        left.child_by_field_name("property")
+                    } else {
+                        Some(left)
+                    }
+                }),
+                node.child_by_field_name("right"),
+                None,
+            ),
+            _ => continue,
+        };
+        let Some(mut value) = value else {
+            continue;
+        };
+        let proved = if value.kind() == "satisfies_expression" {
+            let Some(array) = value.named_child(0) else {
+                continue;
+            };
+            let proved = value.named_child(1).is_some_and(native_array);
+            value = array;
+            proved && annotation.is_none_or(native_array)
+        } else if let Some(annotation) = annotation {
+            native_array(annotation)
+        } else {
+            import_gated && name.and_then(|name| name.utf8_text(bytes).ok()) == Some("fields")
+        };
+        if proved
+            && value.kind() == "array"
+            && let Some(array) = source.get(value.start_byte() + 1..value.end_byte() - 1)
+        {
+            fields.extend(parse_field_array(array));
+        }
+    }
+    Some(fields)
 }
 
 fn has_formly_import(source: &str, lexical_regions: &crate::meta_util::LexicalRegions) -> bool {

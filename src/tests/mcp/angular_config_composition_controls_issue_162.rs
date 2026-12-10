@@ -3,6 +3,59 @@ use super::angular_bootstrap_inline_controls_tests::{call, capture, raw, setup a
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 use serde_json::json;
 pub(super) const NATIVE: &str = "import type {ApplicationConfig} from '@angular/core'; import {mergeApplicationConfig as combine} from '@angular/core'; import {leafConfig as Base} from './base'; import {leafConfig as Feature} from './feature';";
+
+#[test]
+fn issue_162_satisfies_config_shares_provider_merge_and_bootstrap_evidence() {
+    let _serial = crate::protocol::handler_response_serial();
+    let (root, config) = setup("Base");
+    let p = root.path();
+    let state = crate::mcp::McpState::new(config);
+    let base = p.join("base.ts");
+    std::fs::write(
+        p.join("foreign-config.ts"),
+        "export interface ApplicationConfig {providers:unknown[];}",
+    )
+    .unwrap();
+    std::fs::write(p.join("caller.ts"), "import {bootstrapApplication} from '@angular/platform-browser'; import {Root} from './root'; import {leafConfig} from './base'; bootstrapApplication(Root,leafConfig);").unwrap();
+    for (operator, module, expected) in [
+        ("satisfies", "@angular/core", true),
+        ("satisfies", "./foreign-config", false),
+        ("as", "@angular/core", false),
+    ] {
+        std::fs::write(&base, format!("import type {{ApplicationConfig as Config}} from '{module}'; import {{Token}} from './left'; export const leafConfig = {{providers:[Token]}} {operator} Config;")).unwrap();
+        facts(&state, p, if expected { &["base.ts"] } else { &[] });
+        for (entity, name, relation) in [
+            ("ApplicationConfig", "leafConfig", "RegistersProvider"),
+            (
+                "ApplicationBootstrap",
+                "bootstrapApplication",
+                "UsesApplicationConfig",
+            ),
+        ] {
+            let answer = call(
+                &state,
+                p,
+                "workspace_query",
+                json!({"type":"forward_edges","domain":"angular","entity_type":entity,"name":name}),
+            );
+            assert_eq!(
+                answer["edges"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|edge| edge["relation"] == relation
+                        && (edge["subject"]["file"]
+                            .as_str()
+                            .is_some_and(|file| file.ends_with("base.ts"))
+                            || edge["object"]["file"]
+                                .as_str()
+                                .is_some_and(|file| file.ends_with("base.ts")))),
+                expected,
+                "{answer}"
+            );
+        }
+    }
+}
 pub(super) fn setup(args: &str) -> (tempfile::TempDir, crate::config::CleanCtxConfig) {
     let (root, config) = base_setup("");
     let p = root.path();
@@ -162,7 +215,14 @@ fn issue_162_config_composition_controls_native_and_result_input_refusals() {
             vec!["base.ts"],
         ),
         ("combine(Base)", "let appConfig:ApplicationConfig", vec![]),
-        ("combine(Base)", "const appConfig", vec![]),
+        ("combine(Base)", "const appConfig", vec!["base.ts"]),
+        (
+            "combine(Base)",
+            "const appConfig:Readonly<ApplicationConfig>",
+            vec![],
+        ),
+        ("combine(Base)", "let appConfig", vec![]),
+        ("foreign(Base)", "const appConfig", vec![]),
         (
             "({providers:[]})",
             "const appConfig:ApplicationConfig",
@@ -172,9 +232,29 @@ fn issue_162_config_composition_controls_native_and_result_input_refusals() {
     ] {
         let (root, config) = setup("Base,Feature");
         let p = root.path();
-        std::fs::write(p.join("result.ts"),format!("{NATIVE} import {{mergeApplicationConfig as foreign}} from './fake-merge'; export {declaration}={initializer};")).unwrap();
+        let prefix = if declaration == "const appConfig" {
+            NATIVE.trim_start_matches("import type {ApplicationConfig} from '@angular/core'; ")
+        } else {
+            NATIVE
+        };
+        std::fs::write(p.join("result.ts"),format!("{prefix} import {{mergeApplicationConfig as foreign}} from './fake-merge'; export {declaration}={initializer};")).unwrap();
         let state = crate::mcp::McpState::new(config);
         facts(&state, p, &expected);
+        if !expected.is_empty() && declaration == "const appConfig" {
+            let bootstrap = call(
+                &state,
+                p,
+                "workspace_query",
+                json!({"type":"forward_edges","domain":"angular","entity_type":"ApplicationBootstrap","name":"bootstrapApplication"}),
+            );
+            assert!(
+                bootstrap["edges"].as_array().unwrap().iter().any(|edge| {
+                    edge["relation"] == "UsesApplicationConfig"
+                        && edge["object"]["name"] == "appConfig"
+                }),
+                "{bootstrap}"
+            );
+        }
     }
 }
 #[test]

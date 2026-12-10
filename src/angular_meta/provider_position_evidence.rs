@@ -3,12 +3,15 @@
 use super::Position;
 use crate::angular_meta::{
     application_config_providers, bootstrap_inline_providers, bootstrap_references,
-    provider_composition::{proved_entries, qualified_entries},
+    provider_composition::{Entry, proved_entries, qualified_entries},
     provider_pair_authority::{Strategy, pair_entry},
     route_providers,
     string_token_authority::{owner, provider_array_at},
 };
-use crate::ir::typescript_resolution::declaration_facets::ExpressionFacet;
+use crate::ir::typescript_resolution::{
+    TypeScriptAuthority,
+    declaration_facets::{ExpressionFacet, ExpressionValue},
+};
 use crate::layers::meta::{
     canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
     semantic::{EntityRef, SemanticEdge, SemanticRelation},
@@ -41,6 +44,12 @@ impl Token {
 type SourceRevision<'a> = (&'a Path, &'a str);
 type Roots<'a> = HashMap<CanonicalEndpoint, (SourceRevision<'a>, &'a ExpressionFacet)>;
 
+#[derive(Default)]
+struct StrategyEvidence {
+    canonical: Vec<Value>,
+    written: Vec<Value>,
+}
+
 pub(crate) fn attach(
     index: &WorkspaceIndex,
     scope: Option<&WorkspaceScope>,
@@ -69,9 +78,17 @@ pub(crate) fn attach(
         else {
             continue;
         };
-        if let Some(entries) = proof.get(&token) {
+        let Some(entries) = proof.get(&token) else {
+            continue;
+        };
+        if !entries.canonical.is_empty() {
             value["evidence"]["provider_strategies"] = json!({
-                "position": position.field(), "exhaustive": false, "entries": entries,
+                "position": position.field(), "exhaustive": false, "entries": entries.canonical,
+            });
+        }
+        if !entries.written.is_empty() {
+            value["evidence"]["written_provider_strategies"] = json!({
+                "position": position.field(), "exhaustive": false, "entries": entries.written,
             });
         }
     }
@@ -84,7 +101,7 @@ fn collect<'a>(
     subject: &EntityRef,
     position: Position,
     roots: &mut HashMap<(&'a str, &'static str), Roots<'a>>,
-) -> Option<HashMap<Token, Vec<Value>>> {
+) -> Option<HashMap<Token, StrategyEvidence>> {
     let authority = index.retained_typescript_authority(file)?;
     let actual = subject.canonical.as_ref()?;
     let (revision, array, strict) = match subject.entity_type {
@@ -139,7 +156,7 @@ fn collect<'a>(
             ((id.source.as_path(), id.source_hash.as_str()), array, false)
         }
     };
-    let mut by_token = HashMap::<Token, Vec<Value>>::new();
+    let mut by_token = HashMap::<Token, StrategyEvidence>::new();
     let mut observed = HashSet::new();
     let entries = if strict {
         proved_entries(authority, array)
@@ -150,6 +167,23 @@ fn collect<'a>(
         if scope.is_some_and(|scope| !entry.source.to_str().is_some_and(|path| scope.admits(path)))
         {
             continue;
+        }
+        if let Some((token, strategy, kind, target)) =
+            written_strategy(authority, scope, revision, entry)
+            && observed.insert((
+                entry.source,
+                entry.hash,
+                entry.facet.start,
+                entry.facet.end,
+                strategy,
+            ))
+        {
+            by_token.entry(token).or_default().written.push(json!({
+                "strategy": strategy, "expression_kind": kind,
+                "entry": { "file": entry.source, "source_hash": entry.hash,
+                    "span": {"start_byte": entry.facet.start, "end_byte": entry.facet.end} },
+                "expression_span": {"start_byte": target.start, "end_byte": target.end},
+            }));
         }
         for (written, strategy) in [
             ("useClass", Strategy::Class),
@@ -177,7 +211,7 @@ fn collect<'a>(
                 entry.facet.end,
                 written,
             )) {
-                by_token.entry(token).or_default().push(json!({
+                by_token.entry(token).or_default().canonical.push(json!({
                     "strategy": written,
                     "target": target,
                     "target_identity": target.canonical,
@@ -188,4 +222,46 @@ fn collect<'a>(
         }
     }
     Some(by_token)
+}
+
+fn written_strategy<'a>(
+    authority: &TypeScriptAuthority,
+    scope: Option<&WorkspaceScope>,
+    revision: SourceRevision<'_>,
+    entry: Entry<'a>,
+) -> Option<(Token, &'static str, &'static str, &'a ExpressionFacet)> {
+    let ExpressionValue::Object(fields) = &entry.facet.value else {
+        return None;
+    };
+    let (field, expression) = fields
+        .iter()
+        .find(|(key, _)| matches!(key.as_str(), "useValue" | "useFactory"))?;
+    let (strategy, kind) = if let Some(reference) = entry.reference(authority, expression) {
+        if scope.is_some_and(|scope| {
+            !reference
+                .source
+                .to_str()
+                .is_some_and(|path| scope.admits(path))
+        }) {
+            return None;
+        }
+        match field.as_str() {
+            "useValue" => ("useValue", "reference"),
+            "useFactory" if reference.kind == "variable_declarator" => {
+                ("useFactory", "variable_reference")
+            }
+            _ => return None,
+        }
+    } else if field == "useValue" && entry.literal(authority, expression).is_some() {
+        ("useValue", "literal")
+    } else {
+        return None;
+    };
+    let registration = super::registration_entry(authority, revision, entry)?;
+    Some((
+        Token::from_entity(&registration)?,
+        strategy,
+        kind,
+        expression,
+    ))
 }

@@ -8,14 +8,29 @@ pub(super) fn extract(file: &str, source: &str, root: Node<'_>, shape: &mut RxSh
     while let Some(node) = pending.pop() {
         let children: Vec<_> = node.named_children(&mut node.walk()).collect();
         pending.extend(children.into_iter().rev());
-        let Some((name, initializer)) = declaration(node, source.as_bytes()) else {
+        let Some(name) = declaration_name(node, source.as_bytes()) else {
+            continue;
+        };
+        let annotated = observable_type(file, source, root, node).map(|type_param| {
+            let index = shape.observables.len();
+            shape.observables.push(ObservableDecl {
+                name: name.to_owned(),
+                source: None,
+                type_param,
+            });
+            index
+        });
+        let Some(initializer) = node
+            .child_by_field_name("value")
+            .and_then(|value| initializer_origin(value, source.as_bytes()))
+        else {
             continue;
         };
         let constructor = initializer.kind() == "new_expression";
         if !constructor
             && let Some(origin) = super::http::origin(file, source, root, node, initializer)
         {
-            add_observable(shape, name, origin, None);
+            add_observable(shape, name, annotated, origin, None);
             continue;
         }
         let callee_field = if constructor {
@@ -88,17 +103,20 @@ pub(super) fn extract(file: &str, source: &str, root: Node<'_>, shape: &mut RxSh
                 | "zip"
                 | "ajax"
         ) {
-            add_observable(shape, name, imported, type_param);
+            add_observable(shape, name, annotated, imported, type_param);
         }
     }
 }
 
-fn add_observable(shape: &mut RxShape, name: &str, source: String, type_param: Option<String>) {
-    if let Some(observable) = shape
-        .observables
-        .iter_mut()
-        .find(|observable| observable.name == name && observable.source.is_none())
-    {
+fn add_observable(
+    shape: &mut RxShape,
+    name: &str,
+    annotated: Option<usize>,
+    source: String,
+    type_param: Option<String>,
+) {
+    if let Some(index) = annotated {
+        let observable = &mut shape.observables[index];
         observable.source = Some(source);
         if observable.type_param.is_none() {
             observable.type_param = type_param;
@@ -112,10 +130,7 @@ fn add_observable(shape: &mut RxShape, name: &str, source: String, type_param: O
     }
 }
 
-fn declaration<'tree, 'source>(
-    node: Node<'tree>,
-    source: &'source [u8],
-) -> Option<(&'source str, Node<'tree>)> {
+fn declaration_name<'source>(node: Node<'_>, source: &'source [u8]) -> Option<&'source str> {
     if !matches!(
         node.kind(),
         "public_field_definition" | "variable_declarator"
@@ -126,13 +141,56 @@ fn declaration<'tree, 'source>(
     if !matches!(name.kind(), "identifier" | "property_identifier") {
         return None;
     }
-    let value = node.child_by_field_name("value")?;
-    if !matches!(value.kind(), "new_expression" | "call_expression")
-        || value
-            .children(&mut value.walk())
-            .any(|child| matches!(child.kind(), "optional_chain" | "?."))
-    {
+    name.utf8_text(source).ok()
+}
+
+fn observable_type(
+    file: &str,
+    source: &str,
+    root: Node<'_>,
+    declaration: Node<'_>,
+) -> Option<Option<String>> {
+    use crate::ir::typescript_type_import_binding::bind_written_type_import_in_tree;
+    let ty = declaration.child_by_field_name("type")?.named_child(0)?;
+    let span = SourceSpan::new(ty.start_byte(), ty.end_byte()).ok()?;
+    let binding = bind_written_type_import_in_tree(file, source, span, root)?;
+    if binding.module_specifier() != "rxjs" || binding.imported_symbol_name() != "Observable" {
         return None;
     }
-    Some((name.utf8_text(source).ok()?, value))
+    Some(
+        ty.named_children(&mut ty.walk())
+            .find(|node| node.kind() == "type_arguments")
+            .and_then(|node| node.utf8_text(source.as_bytes()).ok())
+            .and_then(|text| text.strip_prefix('<')?.strip_suffix('>'))
+            .map(|text| text.trim().to_owned()),
+    )
+}
+
+fn initializer_origin<'tree>(mut value: Node<'tree>, source: &[u8]) -> Option<Node<'tree>> {
+    loop {
+        if !matches!(value.kind(), "call_expression" | "new_expression") || optional(value) {
+            return None;
+        }
+        let Some(callee) = value.child_by_field_name("function") else {
+            return Some(value);
+        };
+        let is_pipe = callee.kind() == "member_expression"
+            && !optional(callee)
+            && callee
+                .child_by_field_name("property")
+                .and_then(|property| property.utf8_text(source).ok())
+                == Some("pipe");
+        if !is_pipe {
+            return Some(value);
+        }
+        value = callee.child_by_field_name("object")?;
+        if value.kind() == "new_expression" {
+            return None;
+        }
+    }
+}
+
+fn optional(node: Node<'_>) -> bool {
+    node.children(&mut node.walk())
+        .any(|child| matches!(child.kind(), "optional_chain" | "?."))
 }

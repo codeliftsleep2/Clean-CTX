@@ -19,11 +19,14 @@ The original proposed/requested wording, generation transitions, pre-change comp
 
 <!-- pcg:B11-1:begin -->
 Approve IncludesApplicationConfig as a written declaration-to-declaration input
-relation, native const annotated merge-result admission and UsesApplicationConfig
+relation, native const merge-result admission and UsesApplicationConfig
 references to that exact proved result, within the original direct/alias/barrel/
 namespace envelope and ordinary named native object inputs. Preserve independently
-proved input siblings and root/bootstrap facts; nested/inline/inferred merge values
-and provider flattening stay excluded. A valid result and input elsewhere cannot
+proved input siblings and root/bootstrap facts. A named const without a written
+annotation may derive its merge-result role from the exact native call and
+retained initializer. A present annotation must satisfy the existing native
+type proof. Inline merge values and provider flattening stay excluded. A valid
+result and input elsewhere cannot
 repair missing call/argument authority.
 
 Generic forward and reverse queries may attach non-exhaustive
@@ -39,7 +42,7 @@ carry no effective configuration ordering or provider flattening claim.
 <!-- pcg:B11-2:begin -->
 Reuse existing neutral declaration/type/initializer/call/argument proof and native
 resolver/Host acquisition. Extend typed root demand only as required for exact
-native typed merge results on the actual production path; do not capture unrelated
+native merge results on the actual production path; do not capture unrelated
 arbitrary calls or nominate every typed call by shape as semantic authority.
 Producer and retained admission replay one exact path, including source/hash/span,
 unique initializer association, public native API/type and per-argument joins.

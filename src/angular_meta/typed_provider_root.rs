@@ -1,5 +1,6 @@
 //! Shared exact native annotation/const-initializer proof for typed provider roots.
 use crate::ir::typescript_resolution::declaration_facets::{DeclarationFacet, ExpressionValue};
+use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
 use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
 
 pub(super) fn admits(
@@ -68,7 +69,6 @@ pub(super) fn admits_qualified(
     package: &str,
     export: &str,
 ) -> bool {
-    use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
     let id = &facet.declaration;
     if id.kind != "variable_declarator"
         || authority
@@ -125,4 +125,72 @@ pub(super) fn admits_qualified(
             Namespace::Type,
         )
         && authority.admits_demanded_structure(&id.source, &id.source_hash, initializer)
+}
+
+pub(super) fn admits_satisfies(
+    authority: &TypeScriptAuthority,
+    facet: &DeclarationFacet,
+    package: &str,
+    export: &str,
+) -> bool {
+    let id = &facet.declaration;
+    let Some(object) = &facet.initializer else {
+        return false;
+    };
+    if facet.type_annotation.is_some()
+        || id.kind != "variable_declarator"
+        || authority
+            .declaration_facets
+            .iter()
+            .filter(|entry| entry.declaration == *id)
+            .count()
+            != 1
+    {
+        return false;
+    }
+    let Some(DemandedValue::Declaration {
+        id: actual,
+        is_const: true,
+        annotation: None,
+        initializer: Some((start, end)),
+        ..
+    }) = authority.demanded_at(&id.source, &id.source_hash, id.start, id.end)
+    else {
+        return false;
+    };
+    if actual != id
+        || !(id.start <= *start && *start == object.start && object.end < *end && *end <= id.end)
+    {
+        return false;
+    }
+    let Some(DemandedValue::Structure { kind, children }) =
+        authority.demanded_at(&id.source, &id.source_hash, *start, *end)
+    else {
+        return false;
+    };
+    let [(value, value_start, value_end), (ty, ty_start, ty_end)] = children.as_slice() else {
+        return false;
+    };
+    if kind != "satisfies"
+        || value != "value"
+        || ty != "type"
+        || (*value_start, *value_end) != (object.start, object.end)
+        || !(object.end <= *ty_start && *ty_start < *ty_end && *ty_end <= *end)
+        || !authority.admits_demanded_structure(&id.source, &id.source_hash, object)
+    {
+        return false;
+    }
+    let Some(DemandedValue::TypeReference(Resolution::Resolved(target))) =
+        authority.demanded_at(&id.source, &id.source_hash, *ty_start, *ty_end)
+    else {
+        return false;
+    };
+    super::class_role_authority::public_entry_api(
+        authority,
+        target,
+        package,
+        package,
+        export,
+        Namespace::Type,
+    )
 }

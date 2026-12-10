@@ -18,19 +18,7 @@ fn target_role(
         .iter()
         .filter(|facet| facet.declaration == *target);
     let routes = facets.next().is_some_and(|facet| {
-        facets.next().is_none()
-            && matches!(
-                facet.initializer.as_ref().map(|v| &v.value),
-                Some(
-                    crate::ir::typescript_resolution::declaration_facets::ExpressionValue::Array(_)
-                )
-            )
-            && super::typed_provider_root::admits_qualified(
-                authority,
-                facet,
-                "@angular/router",
-                "Routes",
-            )
+        facets.next().is_none() && super::route_objects::qualified_root(authority, facet)
     });
     match (module, routes) {
         (true, false) => Some("Module"),

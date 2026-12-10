@@ -87,6 +87,43 @@ pub(crate) fn bind_type_reference_to_named_import_in_tree(
     type_reference_span: SourceSpan,
     root: tree_sitter::Node<'_>,
 ) -> Option<TypeImportBinding> {
+    bind_type_reference_in_tree(source_id, source, type_reference_span, root, false)
+}
+
+pub(crate) fn bind_type_reference_in_tree(
+    source_id: &str,
+    source: &str,
+    type_reference_span: SourceSpan,
+    root: tree_sitter::Node<'_>,
+    allow_alias: bool,
+) -> Option<TypeImportBinding> {
+    bind_type_reference_with_options(
+        source_id,
+        source,
+        type_reference_span,
+        root,
+        allow_alias,
+        false,
+    )
+}
+
+pub(crate) fn bind_written_type_import_in_tree(
+    source_id: &str,
+    source: &str,
+    type_reference_span: SourceSpan,
+    root: tree_sitter::Node<'_>,
+) -> Option<TypeImportBinding> {
+    bind_type_reference_with_options(source_id, source, type_reference_span, root, true, true)
+}
+
+fn bind_type_reference_with_options(
+    source_id: &str,
+    source: &str,
+    type_reference_span: SourceSpan,
+    root: tree_sitter::Node<'_>,
+    allow_alias: bool,
+    allow_type_only: bool,
+) -> Option<TypeImportBinding> {
     if root.has_error() {
         return None;
     }
@@ -114,10 +151,13 @@ pub(crate) fn bind_type_reference_to_named_import_in_tree(
     }
 
     let mut imports = Vec::new();
-    collect_matching_imports(root, name, source.as_bytes(), &mut imports);
-    let [(statement, binding, module)] = imports.as_slice() else {
+    collect_matching_imports(root, name, source.as_bytes(), allow_type_only, &mut imports);
+    let [(statement, binding, imported, module)] = imports.as_slice() else {
         return None;
     };
+    if !allow_alias && binding != imported {
+        return None;
+    }
     let module_value = module.utf8_text(source.as_bytes()).ok()?;
     Some(TypeImportBinding {
         source_id: source_id.to_owned(),
@@ -126,8 +166,8 @@ pub(crate) fn bind_type_reference_to_named_import_in_tree(
         type_head_span: span(head)?,
         import_statement_span: span(*statement)?,
         local_binding_span: span(*binding)?,
-        imported_symbol_span: span(*binding)?,
-        imported_symbol_name: name.to_owned(),
+        imported_symbol_span: span(*imported)?,
+        imported_symbol_name: imported.utf8_text(source.as_bytes()).ok()?.to_owned(),
         module_specifier_span: span(*module)?,
         module_specifier: module_value.to_owned(),
     })
@@ -141,19 +181,21 @@ fn collect_matching_imports<'tree>(
     node: tree_sitter::Node<'tree>,
     name: &str,
     source: &[u8],
+    allow_type_only: bool,
     output: &mut Vec<(
+        tree_sitter::Node<'tree>,
         tree_sitter::Node<'tree>,
         tree_sitter::Node<'tree>,
         tree_sitter::Node<'tree>,
     )>,
 ) {
     if node.kind() == "import_statement" {
-        collect_from_import(node, name, source, output);
+        collect_from_import(node, name, source, allow_type_only, output);
         return;
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_matching_imports(child, name, source, output);
+        collect_matching_imports(child, name, source, allow_type_only, output);
     }
 }
 
@@ -161,13 +203,15 @@ fn collect_from_import<'tree>(
     statement: tree_sitter::Node<'tree>,
     name: &str,
     source: &[u8],
+    allow_type_only: bool,
     output: &mut Vec<(
+        tree_sitter::Node<'tree>,
         tree_sitter::Node<'tree>,
         tree_sitter::Node<'tree>,
         tree_sitter::Node<'tree>,
     )>,
 ) {
-    if has_direct_child(statement, "type") {
+    if !allow_type_only && has_direct_child(statement, "type") {
         return;
     }
     let Some(module) = statement
@@ -194,17 +238,18 @@ fn collect_from_import<'tree>(
         .named_children(&mut cursor)
         .filter(|node| node.kind() == "import_specifier")
     {
-        if specifier.child_by_field_name("alias").is_some() || has_direct_child(specifier, "type") {
+        if !allow_type_only && has_direct_child(specifier, "type") {
             continue;
         }
-        let Some(binding) = specifier
+        let Some(imported) = specifier
             .child_by_field_name("name")
             .filter(|node| node.kind() == "identifier")
         else {
             continue;
         };
+        let binding = specifier.child_by_field_name("alias").unwrap_or(imported);
         if binding.utf8_text(source).ok() == Some(name) {
-            output.push((statement, binding, module));
+            output.push((statement, binding, imported, module));
         }
     }
 }

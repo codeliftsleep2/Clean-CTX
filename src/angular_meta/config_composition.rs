@@ -2,6 +2,7 @@
 use crate::ir::typescript_resolution::declaration_facets::{
     DeclarationFacet, ExpressionFacet, ExpressionValue,
 };
+use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
 use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::EntityRef;
@@ -15,22 +16,37 @@ pub(super) fn result_args<'a>(
     authority: &TypeScriptAuthority,
     facet: &'a DeclarationFacet,
 ) -> Option<&'a [ExpressionFacet]> {
+    let initializer = facet.initializer.as_ref()?;
+    let id = &facet.declaration;
     if !super::typed_provider_root::admits_qualified(
         authority,
         facet,
         "@angular/core",
         "ApplicationConfig",
-    ) {
+    ) && !(facet.type_annotation.is_none()
+        && id.kind == "variable_declarator"
+        && id.start <= initializer.start
+        && initializer.start < initializer.end
+        && initializer.end <= id.end
+        && authority
+            .declaration_facets
+            .iter()
+            .filter(|other| other.declaration == *id)
+            .count()
+            == 1
+        && matches!(authority.demanded_at(&id.source, &id.source_hash, id.start, id.end),
+            Some(DemandedValue::Declaration { id: actual, is_const: true, annotation: None, initializer: Some(span), .. })
+                if actual == id && *span == (initializer.start, initializer.end))
+        && authority.admits_demanded_structure(&id.source, &id.source_hash, initializer))
+    {
         return None;
     }
-    let initializer = facet.initializer.as_ref()?;
     let ExpressionValue::Call(callee, args) = &initializer.value else {
         return None;
     };
     let ExpressionValue::Reference(Resolution::Resolved(api)) = &callee.value else {
         return None;
     };
-    let id = &facet.declaration;
     if authority.demanded_reference_at(&id.source, &id.source_hash, callee.start, callee.end)
         != Some(api)
         || !super::class_role_authority::public_entry_api(
@@ -92,16 +108,8 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
             else {
                 continue;
             };
-            if !super::typed_provider_root::admits_qualified(
-                authority,
-                leaf,
-                "@angular/core",
-                "ApplicationConfig",
-            ) || !(leaf
-                .initializer
-                .as_ref()
-                .is_some_and(|v| matches!(v.value, ExpressionValue::Object(_)))
-                || result_args(authority, leaf).is_some())
+            if result_args(authority, leaf).is_none()
+                && !super::application_config_providers::qualified_object(authority, leaf)
             {
                 continue;
             }

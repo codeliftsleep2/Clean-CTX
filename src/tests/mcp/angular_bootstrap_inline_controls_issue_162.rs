@@ -134,7 +134,7 @@ pub(super) fn facts(state: &crate::mcp::McpState, p: &Path, expected: &[(&str, u
 #[test]
 fn issue_162_bootstrap_inline_controls_composition_strategy_and_refusal_siblings() {
     let _serial = crate::protocol::handler_response_serial();
-    let body = "import {Token as Left} from './left'; import {Token as Right} from './right'; const LOCAL=[Left]; const CYCLE=[...CYCLE,Right]; launch(Root,{providers:[...LOCAL,[...GROUP],...CYCLE,{provide:Left,useClass:Right},{provide:Right,useExisting:Left},{provide:Left,useFactory:make},{provide:'named',useValue:Left}]}); function make(){return {};}; launch(Root,{providers:[],providers:[Left]}); launch(Root,{providers:[Left],...{providers:[Right]}});";
+    let body = "import {Token as Left} from './left'; import {Token as Right} from './right'; const LOCAL=[Left]; const CYCLE=[...CYCLE,Right]; const build=()=>({}); launch(Root,{providers:[...LOCAL,[...GROUP],...CYCLE,{provide:Left,useClass:Right},{provide:Right,useExisting:Left},{provide:Left,useFactory:make},{provide:Left,useFactory:build},{provide:'named',useValue:Left}]}); function make(){return {};}; launch(Root,{providers:[],providers:[Left]}); launch(Root,{providers:[Left],...{providers:[Right]}});";
     let (root, config) = setup(body);
     let p = root.path();
     let state = crate::mcp::McpState::new(config);
@@ -189,6 +189,10 @@ fn issue_162_bootstrap_inline_controls_composition_strategy_and_refusal_siblings
             .collect::<Vec<_>>();
         assert_eq!(named.len(), 1, "{answer}");
         assert!(named[0]["evidence"].get("provider_strategies").is_none());
+        let written = &named[0]["evidence"]["written_provider_strategies"]["entries"][0];
+        assert_eq!(written["strategy"], "useValue");
+        assert_eq!(written["expression_kind"], "reference");
+        assert!(written.get("target_identity").is_none());
         for endpoint in ["subject", "object"] {
             assert_eq!(
                 crate::dictionary::path::canonical_identity_key(
@@ -225,6 +229,27 @@ fn issue_162_bootstrap_inline_controls_composition_strategy_and_refusal_siblings
         assert_eq!(
             strategies,
             ["useClass", "useExisting", "useFactory"],
+            "{answer}"
+        );
+        let written: Vec<_> = answer["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|edge| {
+                edge["evidence"]["written_provider_strategies"]["entries"].as_array()
+            })
+            .flatten()
+            .collect();
+        assert!(
+            written.iter().any(|entry| entry["strategy"] == "useFactory"
+                && entry["expression_kind"] == "variable_reference"),
+            "{answer}"
+        );
+        assert!(
+            written
+                .iter()
+                .any(|entry| entry["strategy"] == "useValue"
+                    && entry["expression_kind"] == "literal"),
             "{answer}"
         );
     }

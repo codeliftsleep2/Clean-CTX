@@ -824,10 +824,10 @@ The receipt is
 | --- | --- | --- |
 | A. Selector matching | Owner-specific visibility and the consolidated selector matcher are implemented, focused-verified and PCG-admitted. The matcher supports native element names, named property/two-way presence, literal classes and attribute values, compounds, lists and negation. Component conflicts are checked per element across patterns. | Combinators, arbitrary expressions, escaped names and exhaustive compiler parity remain outside this slice. |
 | B. Template relationships | Current ownership, typed component/directive and pipe uses, view-query evidence, written binding/member and element reference evidence, and non-exhaustive written content-query evidence are implemented, focused-verified and admitted. | Arbitrary expression typing, effective projection and runtime query selection remain outside scope. |
-| C. Component and host composition | Direct and indirect host composition, decorator/signal/model exposures, aliases, metadata-defined direct entries, bounded multi-hop inheritance and directional conflicts are implemented and evidenced. | Admit additional proved decorator options and metadata binding inheritance under the existing lookup where compatible with its contract. Keep effective runtime merge outside scope. |
-| D. DI and providers | Native constructor and field inject, exact tokens, position-specific registration and the bounded strategy and ownership slices are recorded in the matrix. | Deepen static position-to-strategy and injector composition where exact scope proof exists. New effective injector semantics, provider selection and closure require distinct decisions and evidence. |
-| E. Application and routing | Standalone and legacy bootstrap, admitted configuration composition, NgModule composition, route identity, lazy loading, guards, resolver membership and bounded provider facts are recorded in the matrix. | Extend remaining written environment provider and configuration forms under existing authorities. Accepted resolver semantics and E8 remain closed absent a concrete defect. |
-| F. Reactive and ecosystem | Existing Angular member/initializer evidence and bounded NgRx producers remain available. | Prioritize practical dependency and impact queries for signal/computed/effect, RxJS, NgRx, forms, Formly, HTTP/interceptors and TestBed. Inventory existing evidence before proposing new canonical relationships. Runtime tracing and exhaustive API coverage are outside scope. |
+| C. Component and host composition | Direct and indirect host composition, decorator/signal/model exposures, aliases, literal Input options, inherited metadata, bounded multi-hop inheritance and directional conflicts are implemented, focused-verified and admitted. | Dynamic metadata and effective runtime binding merging remain outside the supported envelope. |
+| D. DI and providers | Native constructor and field inject, exact tokens and registration positions are implemented. Exact canonical strategy evidence and written value/factory-variable spans are admitted on existing supported owners. | Effective injector visibility, provider selection and closure require distinct proof and authority. |
+| E. Application and routing | Standalone and legacy bootstrap, configuration composition, NgModule composition, routes and bounded provider facts are implemented. Native environment groups and const aliases are admitted. Unannotated named native merge results and their bootstrap and nested uses are focused-verified and admitted. | Written route installation via native bootstrap configuration is a candidate for a separately authorized relationship. Runtime activation and effective provider order remain open. Accepted resolver semantics and E8 stay closed absent a concrete defect. |
+| F. Reactive and ecosystem | NgRx action, reducer, effect and selector refinements are focused-verified. Exact binding improves signal, RxJS, forms, Formly and HTTP presentation. TestBed retains symbolic component edges. Functional interceptor injection dependencies are implemented. | Canonical callback dependency and interceptor configuration relationships require explicit authority. Runtime tracing and exhaustive API coverage are outside scope. |
 
 Legacy acquisition, inventory efficiency, validation amplification, and
 model-facing evidence presentation remain separate workstreams.
@@ -1416,3 +1416,148 @@ passed.
 - RxJS extraction, 28 passed: `target/focused-rust-tests/20261210-125551-a3f4b091585342fe94fc53de96e6a19b/receipt.json`
 - HTTP and RxJS presentation, 4 passed: `target/focused-rust-tests/20261210-125657-ec6d4e103bbe4a2ea9f318e320936602/receipt.json`
 - Type import binding, 6 passed: `target/focused-rust-tests/20261210-125701-344a04fff527439d9afa5602c83631a4/receipt.json`
+
+### FormBuilder receiver and validator options presentation
+
+Parsed source now derives top-level FormBuilder markers from the same
+class's unique constructor property or native injected field. Aliased
+builder annotations and the written nonNullable access path are
+supported. The pass shares one syntax tree with explicit constructors.
+Static validator option objects contribute their written validators
+through the existing presentation path. Competing keys and unknown
+property sources withhold this attribution. Existing fragment
+compatibility remains in place. Angular marker generation 13 refreshes
+prior output. The initial focused runs stopped at compilation because
+the selected validator borrowed from an iteration-local string. The
+property list now lives through validator extraction. All 57 tests
+passed on rerun.
+
+- Initial forms receipt: `target/focused-rust-tests/20261210-132417-7839ea94c8dc4c25add0f2119aa7e583/receipt.json`
+- Initial type binding receipt: `target/focused-rust-tests/20261210-132440-6e71ff4d6130418eac6ab2d963a52edc/receipt.json`
+- Passing forms receipt: `target/focused-rust-tests/20261210-132634-9095e07d80be49fe83b5d15b56f478f3/receipt.json`
+- Passing type binding receipt: `target/focused-rust-tests/20261210-132736-dc72ea38f4cc46a1b39267f7d9de1358/receipt.json`
+
+### Formly typed array presentation
+
+Parsed TypeScript Formly arrays now use the exact named type import
+for the written array element. Aliased type-only imports, array
+annotations and supported `satisfies` expressions reuse the same field
+summaries. Foreign and locally competing type names cannot supply
+that proof. Existing untyped named-field and fragment presentation
+conventions remain available. The pass parses one syntax tree and
+does not evaluate field expressions. Angular marker generation 14
+refreshes older output. All 27 focused Formly and type binding tests
+passed.
+
+- Formly, 21 passed: `target/focused-rust-tests/20261210-133857-6e5736ec82054c4c9e1c062ee6de1bfd/receipt.json`
+- Type import binding, 6 passed: `target/focused-rust-tests/20261210-133955-5499c6bf122a4c07b028d908a95e49b5/receipt.json`
+
+### Written provider value and factory variable occurrences
+
+Generic forward and reverse edges can attach optional written strategy
+evidence to a canonical registration. The existing terminal-entry walk
+replays exact useValue literal or reference evidence and useFactory
+variable references admitted by the existing registration authority.
+The evidence retains source revision and spans for the entry and
+expression. It has no strategy target identity or evaluated value.
+Canonical strategy evidence keeps its existing shape and durable
+projections remain unchanged. The focused regression passed in 15.51s.
+The reviewed PCG descriptor changes only the protected
+`AUTH.ANGULAR_VIEW_POSITION` statement. The operator grant matched the
+reviewed digest. Production stdio returned a ready, current, complete
+authority result in generation
+`2cf020d06b0b74b675c6697b8e32b08ccfe7080534bab835cc56ec1a2579e932`.
+The published statement hash matched the candidate.
+
+- Test receipt: `target/focused-rust-tests/20261210-135006-0c21f73d13f3474f8bad6865b87e658f/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-written-provider-strategies-review-20261210-135123-738/descriptor.json`
+- Predecessor-bound digest: `7ccba9b8043f6cfbf81befa0024400a10ff101eef639b00a831ff377dd9a6fa1`
+- Publication receipt: `target/pcg-b11/angular-written-provider-strategies-review-20261210-135123-738/publication-20261210-135621-530/receipt.json`
+
+### Named native merge results without annotations
+
+Config composition and bootstrap producers now accept a named const
+without an annotation when its direct initializer is the exact native
+merge call. Neutral capture nominates selected merge initializers and
+records unsupported written annotations so they cannot take the
+unannotated path. Named merged inputs share the same proof and
+lifecycle. Angular semantic generation 95 refreshes prior projections.
+All eight focused configuration tests passed. The grouped review found
+only clauses B11-1 and B11-2 of each configuration authority. The operator
+grant matched the reviewed digest. Production PCG returned both authorities
+ready, current and complete in generation
+`4b7fb1e073cbf7ee2a6b1ac4c81afef54448d5755db302f5323e78330f527436`.
+All four published clause hashes matched the reviewed descriptor.
+
+- Controls receipt: `target/focused-rust-tests/20261210-141210-3bf0136b06474e3c9b92448ae6db88f7/receipt.json`
+- Exit receipt: `target/focused-rust-tests/20261210-141343-03305912c7e142d192a49e660104871e/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-native-merge-result-review-20261210-141421-990/descriptor.json`
+- Predecessor-bound digest: `65f5e7a55235a2e5a92179fe818de6b96ff82813ee135469de8dcb48999e601a`
+- Publication receipt: `target/pcg-b11/angular-native-merge-result-review-20261210-141421-990/publication-20261210-152213-781/receipt.json`
+
+A follow-up proof correction keeps the original direct-call requirement
+when a named input is discovered through the outer merge argument. Retained
+expression normalization can unwrap assertions or parentheses. The
+unannotated merge role now refuses an initializer whose original syntax
+was wrapped or optional. A focused regression covers the wrapped input
+and preservation of its valid sibling. That regression passed in 26.38s.
+The reviewed contract is unchanged.
+
+- Direct-call regression receipt: `target/focused-rust-tests/20261210-145539-d860696281014378b496ca4dfba60113/receipt.json`
+
+### Observable type and initializer ownership
+
+RxJS and HTTP presentation join a written Observable annotation and a
+proved initializer origin on the same declaration. RxJS type-only
+aliases use the existing type binder. Same-name fields in different
+classes keep separate evidence. Supported pipe chains retain the source
+initializer, and HTTP constructor properties accept exact native type
+aliases. This reuses the existing per-source syntax tree and changes
+presentation only. Angular marker generation 15 refreshes earlier
+output. All 33 focused RxJS and HTTP presentation tests passed.
+
+- RxJS extraction, 28 passed: `target/focused-rust-tests/20261210-151822-f2bf8b3477504485b7358690eca8da13/receipt.json`
+- RxJS and HTTP presentation, 5 passed: `target/focused-rust-tests/20261210-151924-dbdc134e13804264add282915c311836/receipt.json`
+
+### Native satisfies configuration objects
+
+Direct named const objects with an exact native ApplicationConfig
+`satisfies` type reuse the existing provider registration, merge input
+and bootstrap target relationships. Retained evidence joins the original
+initializer to the object and written type through the existing demanded
+occurrence structure. A type assertion or a foreign type cannot supply
+the role. Angular semantic generation 96 refreshes older projections.
+All eight focused configuration tests passed. The descriptor identifies
+only the protected `AUTH.ANGULAR_CONFIG_PROVIDERS` statement. The operator
+grant matched the digest. Production PCG returned a ready, current and
+complete authority result in generation
+`80333533dcdd16b9daba437d1d6aff0e6b118f707770d4b51f527bc3268dafbd`.
+The published statement hash matched the reviewed candidate.
+
+- Satisfies regression: `target/focused-rust-tests/20261210-152842-4de45118d8134d648519d4f67b92d830/receipt.json`
+- ApplicationConfig controls: `target/focused-rust-tests/20261210-152954-c98e568c809449feb23b7fab5816cfc1/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-satisfies-config-review-20261210-153025-122/descriptor.json`
+- Predecessor-bound digest: `affae0eef808c97f05a809429aa495a872cc260e37dd5555e7dbdd5dfac801c4`
+- Publication receipt: `target/pcg-b11/angular-satisfies-config-review-20261210-153025-122/publication-20261210-153317-162/receipt.json`
+
+### Native satisfies route roots and lazy targets
+
+Direct named const arrays with an exact native `satisfies Routes` type
+reuse the existing route root, occurrence and lazy target identities.
+The capture and proof share the retained structure already used for
+ApplicationConfig. The source-owned root and qualified lazy target use
+the same native role check. The written resolver query contract remains
+unchanged. Angular semantic generation 97 refreshes older projections.
+All three focused route and configuration regressions passed. The
+operator grant matched the reviewed digest. Production PCG returned
+`AUTH.ANGULAR_ROUTE_PROVIDERS` and `AUTH.ANGULAR_LOAD_CHILDREN` ready,
+current and complete in generation
+`4471786022b25ed8d653456cc3340f652db1ed9c72888d78e26896abf86032ba`.
+Both published clause hashes matched the reviewed descriptor.
+
+- Route providers: `target/focused-rust-tests/20261210-154025-deb7261630994a86b8728486d55146d3/receipt.json`
+- Lazy targets: `target/focused-rust-tests/20261210-154144-8b8cc1fbf90444c1914b117593778077/receipt.json`
+- Configuration preservation: `target/focused-rust-tests/20261210-154155-925f022fd3cc461fb014f3da73cbfdad/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-satisfies-routes-review-20261210-154202-969/descriptor.json`
+- Predecessor-bound digest: `eff58a99d64c84cbc3803200daeeb9302d4eb2db0921cd46ab8f160f551b2953`
+- Publication receipt: `target/pcg-b11/angular-satisfies-routes-review-20261210-154202-969/publication-20261210-160456-940/receipt.json`

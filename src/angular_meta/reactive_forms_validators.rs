@@ -47,6 +47,37 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
     if trimmed.is_empty() {
         return;
     }
+    if trimmed.starts_with('{') {
+        let Some(close) = find_matching_brace(trimmed, '{') else {
+            return;
+        };
+        if !trimmed[close + 1..].trim().is_empty() {
+            return;
+        }
+        let mut selected = None;
+        let properties = split_top_level(&trimmed[1..close], ',');
+        for property in &properties {
+            let property = property.trim();
+            if property.starts_with("...") || property.starts_with('[') {
+                return;
+            }
+            let Some((key, value)) = property.split_once(':') else {
+                if property == "validators" {
+                    return;
+                }
+                continue;
+            };
+            if matches!(key.trim(), "validators" | "'validators'" | "\"validators\"") {
+                if selected.replace(value).is_some() {
+                    return;
+                }
+            }
+        }
+        if let Some(value) = selected {
+            collect_validator_expression(value, validators);
+        }
+        return;
+    }
     if trimmed.starts_with('[') {
         if let Some(close) = find_matching_brace(trimmed, '[') {
             for item in split_top_level(&trimmed[1..close], ',') {
@@ -55,11 +86,13 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
         }
         return;
     }
-    if let Some(compose) = trimmed.strip_prefix("Validators.compose") {
-        if let Some(open) = compose.find('(') {
-            if let Some((_, body)) = consume_call_expression(compose, open) {
-                collect_validator_expression(&body, validators);
-            }
+    if let Some(compose) = trimmed
+        .strip_prefix("Validators.compose")
+        .map(str::trim_start)
+        && compose.starts_with('(')
+    {
+        if let Some((_, body)) = consume_call_expression(compose, 0) {
+            collect_validator_expression(&body, validators);
         }
         return;
     }

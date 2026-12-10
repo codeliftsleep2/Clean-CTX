@@ -6,7 +6,7 @@ const IMPORT: &str = "import {mergeApplicationConfig as combine} from '@angular/
 #[test]
 fn issue_162_config_composition_exit_api_type_and_input_refusals() {
     let _serial = crate::protocol::handler_response_serial();
-    for mode in 0..11 {
+    for mode in 0..12 {
         let (root, config) = setup("Base,Feature");
         let p = root.path();
         std::fs::write(
@@ -68,12 +68,16 @@ fn issue_162_config_composition_exit_api_type_and_input_refusals() {
                 initializer = "={providers:[]}";
             }
             9 => {
-                prefix.push_str(" const nested:ApplicationConfig=combine(Base,Feature);");
+                prefix.push_str(" const nested=combine(Base,Feature);");
                 initializer = "=combine(Base,nested)";
             }
-            _ => {
+            10 => {
                 prefix.push_str(" const Alias=Base;");
                 initializer = "=combine(Base,Alias)";
+            }
+            _ => {
+                prefix.push_str(" const wrapped=(combine(Base,Feature) as ApplicationConfig);");
+                initializer = "=combine(Base,wrapped)";
             }
         }
         std::fs::write(
@@ -87,7 +91,7 @@ fn issue_162_config_composition_exit_api_type_and_input_refusals() {
             p,
             if mode == 9 {
                 &["base.ts", "result.ts"]
-            } else if matches!(mode, 6 | 7 | 10) {
+            } else if matches!(mode, 6 | 7 | 10 | 11) {
                 &["base.ts"]
             } else {
                 &[]

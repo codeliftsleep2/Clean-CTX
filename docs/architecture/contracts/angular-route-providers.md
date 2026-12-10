@@ -20,6 +20,13 @@ unique initializer association and route-object membership in the admitted root.
 Do not infer authority from a variable named routes, source text containing Routes,
 a matching path or an arbitrary object containing providers.
 
+A direct named const array written with `satisfies Routes` may
+establish the same native role. Require the exact router type binding
+and retained join from the original initializer to its array and type
+children. The existing route occurrence and lazy target identities
+apply. A type assertion does not establish the role. This clause does
+not amend the written resolver query contract.
+
 Admit explicit route-object arrays and nested children arrays under that root.
 Each object's ordinary providers field may reuse the approved direct/local/imported
 const-array/alias/spread provider composition and existing token/strategy limits.

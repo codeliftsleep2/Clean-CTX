@@ -1,7 +1,7 @@
 //! Written HttpClient calls attached to observable initializer markers.
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_this_property_binding::parameter_properties;
-use crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree;
+use crate::ir::typescript_type_import_binding::bind_type_reference_in_tree;
 use crate::ir::typescript_value_import_binding::bind_value_callee_in_tree;
 use tree_sitter::Node;
 
@@ -52,13 +52,11 @@ pub(super) fn origin(
         })
         .collect::<Vec<_>>();
     let proved = match (parameters.as_slice(), fields.pop(), fields.is_empty()) {
-        ([(_, Some(ty))], None, true) => bind_type_reference_to_named_import_in_tree(
-            file, source, *ty, root,
-        )
-        .is_some_and(|binding| {
-            binding.module_specifier() == "@angular/common/http"
-                && binding.imported_symbol_name() == "HttpClient"
-        }),
+        ([(_, Some(ty))], None, true) => bind_type_reference_in_tree(file, source, *ty, root, true)
+            .is_some_and(|binding| {
+                binding.module_specifier() == "@angular/common/http"
+                    && binding.imported_symbol_name() == "HttpClient"
+            }),
         ([], Some(field), true) => injected_client(file, source, root, field),
         _ => false,
     };

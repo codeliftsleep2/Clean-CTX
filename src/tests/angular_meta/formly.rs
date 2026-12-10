@@ -64,6 +64,30 @@ fn ambiguous_formly_properties_do_not_publish_guessed_metadata() {
 }
 
 #[test]
+fn valid_formly_arrays_require_the_exact_written_type() {
+    let source = r#"
+import type { FormlyFieldConfig as Field, FormlyFieldConfig as ShadowField } from '@ngx-formly/core';
+import { FormlyFieldConfig } from './foreign';
+const typed: Field[] = [{key:'typed'}];
+const structural = [{key:'satisfied'}] satisfies Field[];
+const generic: ReadonlyArray<Field> = [{key:'generic'}];
+const fields: FormlyFieldConfig[] = [{key:'foreign'}];
+function scoped() {
+  type ShadowField = { key: string };
+  const nested: ShadowField[] = [{key:'shadowed'}];
+}
+"#;
+    let output = render(source, Fidelity::High);
+    for included in ["typed", "satisfied", "generic"] {
+        assert!(output.contains(&format!("Φffield:{included}")), "{output}");
+    }
+    assert!(
+        !output.contains("foreign") && !output.contains("shadowed"),
+        "{output}"
+    );
+}
+
+#[test]
 fn red_fm4_low_counts_top_level_fields_only() {
     let source = imported(
         "[{ key: 'a', type: 'input' }, { key: 'b', type: 'select' }, \

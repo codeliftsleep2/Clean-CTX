@@ -4,6 +4,9 @@ use super::{DeclarationId, Resolution, Resolver};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+#[path = "declaration_facets/satisfies.rs"]
+mod satisfies;
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ExpressionFacet {
     pub start: usize,
@@ -114,21 +117,34 @@ pub(super) fn capture(
                 .filter(|id| id.kind == "variable_declarator")
             {
                 if exact(tree.root_node(), id).is_some_and(|node| {
-                    node.child_by_field_name("type").is_some()
-                        && node.child_by_field_name("value").is_some_and(|value| {
-                            matches!(value.kind(), "arrow_function" | "function_expression")
-                                || (!fields.is_empty()
-                                    && (matches!(value.kind(), "array" | "object")
-                                        || (value.kind() == "call_expression"
-                                            && value.child_by_field_name("function").is_some_and(
-                                                |callee| {
-                                                    selected_calls.contains(&(
-                                                        callee.start_byte(),
-                                                        callee.end_byte(),
-                                                    ))
-                                                },
-                                            ))))
-                        })
+                    let annotated = node.child_by_field_name("type").is_some();
+                    node.child_by_field_name("value").is_some_and(|value| {
+                        if !annotated {
+                            return !fields.is_empty()
+                                && (satisfies::typed_root_candidate(
+                                    demand.resolver,
+                                    request,
+                                    value,
+                                ) || selected_merge_initializer(
+                                    demand.resolver,
+                                    request,
+                                    value,
+                                    selected_calls,
+                                ));
+                        }
+                        matches!(value.kind(), "arrow_function" | "function_expression")
+                            || (!fields.is_empty()
+                                && (matches!(value.kind(), "array" | "object")
+                                    || (value.kind() == "call_expression"
+                                        && value.child_by_field_name("function").is_some_and(
+                                            |callee| {
+                                                selected_calls.contains(&(
+                                                    callee.start_byte(),
+                                                    callee.end_byte(),
+                                                ))
+                                            },
+                                        ))))
+                    })
                 }) {
                     demand.declaration(id);
                 }
@@ -155,6 +171,39 @@ pub(super) fn capture(
             demand.mappings,
         )
     })
+}
+
+fn selected_merge_initializer(
+    resolver: &mut super::Resolver,
+    file: &Path,
+    value: tree_sitter::Node<'_>,
+    selected: &[(usize, usize)],
+) -> bool {
+    if !direct_call(value) {
+        return false;
+    }
+    let Some(callee) = value.child_by_field_name("function") else {
+        return false;
+    };
+    let key = (callee.start_byte(), callee.end_byte());
+    if !selected.contains(&key) {
+        return false;
+    }
+    let Some(source) = resolver.host.read(file) else {
+        return false;
+    };
+    let Ok(span) = crate::ir::invocation_evidence::SourceSpan::new(key.0, key.1) else {
+        return false;
+    };
+    matches!(resolver.value_reference_for_invocation(file, &source, span),
+        Some(Resolution::Resolved(api)) if api.name == "mergeApplicationConfig")
+}
+
+fn direct_call(node: tree_sitter::Node<'_>) -> bool {
+    node.kind() == "call_expression"
+        && !node
+            .children(&mut node.walk())
+            .any(|child| matches!(child.kind(), "optional_chain" | "?."))
 }
 
 impl Demand<'_> {
@@ -275,8 +324,13 @@ impl Demand<'_> {
                         .any(|child| child.kind() == "const")
             }))
         .then(|| {
-            node.child_by_field_name("value")
-                .map(|value| self.expression(value, &id.source, &source))
+            let value = node.child_by_field_name("value")?;
+            let facet = self.expression(value, &id.source, &source);
+            let unannotated_merge = node.child_by_field_name("type").is_none()
+                && matches!(&facet.value, ExpressionValue::Call(callee, _)
+                    if matches!(&callee.value, ExpressionValue::Reference(Resolution::Resolved(api))
+                        if api.name == "mergeApplicationConfig"));
+            (!unannotated_merge || direct_call(value)).then_some(facet)
         })
         .flatten();
         // Neutral exact annotation occurrence; no framework role is inferred.
@@ -314,6 +368,10 @@ impl Demand<'_> {
                 value: ExpressionValue::Reference(resolution),
             })
         });
+        let initializer_span = initializer.as_ref().map(|a| {
+            self.satisfies_initializer(node, id, &source)
+                .unwrap_or((a.start, a.end))
+        });
         self.occurrence(
             node,
             &id.source,
@@ -321,8 +379,14 @@ impl Demand<'_> {
             DemandedValue::Declaration {
                 id: id.clone(),
                 is_const: initializer.is_some(),
-                annotation: type_annotation.as_ref().map(|a| (a.start, a.end)),
-                initializer: initializer.as_ref().map(|a| (a.start, a.end)),
+                annotation: type_annotation
+                    .as_ref()
+                    .map(|a| (a.start, a.end))
+                    .or_else(|| {
+                        node.child_by_field_name("type")
+                            .map(|written| (written.start_byte(), written.end_byte()))
+                    }),
+                initializer: initializer_span,
                 decorators: decorators.iter().map(|d| (d.start, d.end)).collect(),
             },
         );

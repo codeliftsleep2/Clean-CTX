@@ -29,6 +29,44 @@ fn explicit_form_constructor_markers_require_exact_value_bindings() {
     );
 }
 
+#[test]
+fn form_builder_markers_keep_receiver_scope_and_validator_options() {
+    let source = r#"
+import { FormBuilder as Builder, Validators } from '@angular/forms';
+import * as forms from '@angular/forms';
+import { inject as obtain } from '@angular/core';
+class First {
+  constructor(private fb: Builder) {}
+  name = this.fb.nonNullable.control('', {validators: [Validators.required]});
+  uncertain = this.fb.control('', {validators: Validators.required, ...other});
+}
+class Second {
+  private fb = obtain(forms.FormBuilder);
+  detail = this.fb.group({ title: [''] });
+}
+class Foreign {
+  private fb = obtain(OtherBuilder);
+  hidden = this.fb.group({ invalid: [''] });
+}
+"#;
+    let output = extract_reactive_form_shape(source, Fidelity::High)
+        .unwrap()
+        .render(Fidelity::High);
+    assert!(
+        output.contains("Φcontrol:name") && output.contains("required"),
+        "{output}"
+    );
+    assert!(
+        output.contains("Φform:detail") && output.contains("title"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("hidden") && !output.contains("invalid"),
+        "{output}"
+    );
+    assert_eq!(output.matches("required").count(), 1, "{output}");
+}
+
 fn render(body: &str, fidelity: Fidelity) -> String {
     extract_reactive_form_shape(&source(body), fidelity)
         .expect("reactive form shape")

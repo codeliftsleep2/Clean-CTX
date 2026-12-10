@@ -23,7 +23,9 @@ canonical declaration selected by the unique ordinary loadChildren field's compl
 arrow_selection_at proof. Keep two explicit framework target branches: Module
 requires exact native NgModule class role/structure; RouteConfig requires exact
 source-qualified native typed-const Routes Array declaration and initializer proof,
-without requiring providers, a nonempty Array or a Component relation. A plain class
+including a direct `satisfies Routes` initializer admitted by the native route
+root authority, without requiring providers, a nonempty Array or a Component
+relation. A plain class
 or untyped/mutable/foreign Array must not substitute. Shared neutral selection does
 not make these roles equivalent. Reject competing/ambiguous target-role proof.
 

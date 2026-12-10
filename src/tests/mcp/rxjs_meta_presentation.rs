@@ -57,6 +57,7 @@ class Client {
   fake = obtain(Foreign);
   ignored = this.fake.get('/ignored');
 }
+
 "#;
     let shape =
         crate::angular_meta::rx::extract_rx_shape(source, crate::compression::Fidelity::High)
@@ -158,5 +159,44 @@ fn provide_code_context_keeps_rxjs_annotations_method_local_and_intelligible() {
             .iter()
             .all(|line| !line.ends_with(')') && !line.contains("false)")),
         "parameter fragments must not render as observable annotations: {observable_lines:?}"
+    );
+}
+
+#[test]
+fn observable_type_and_origin_stay_with_the_exact_declaration() {
+    let source = r#"
+import type {Observable as Stream} from 'rxjs';
+import {map} from 'rxjs';
+import {HttpClient as Client} from '@angular/common/http';
+import {Observable} from './foreign';
+class First {
+  declare items: Stream<Map<string, number>>;
+  declare wrong: Observable<number>;
+}
+class Second {
+  constructor(private api: Client) {}
+  items: Stream<number> = this.api.get<number>(buildUrl()).pipe(map(x => x));
+}
+"#;
+    let shape =
+        crate::angular_meta::rx::extract_rx_shape(source, crate::compression::Fidelity::High)
+            .unwrap();
+    let entries: Vec<_> = shape
+        .observables
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.as_str(),
+                entry.type_param.as_deref(),
+                entry.source.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("items", Some("Map<string, number>"), None),
+            ("items", Some("number"), Some("http.get(buildUrl())")),
+        ]
     );
 }

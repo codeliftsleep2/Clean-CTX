@@ -8,6 +8,9 @@ use crate::angular_meta::util::{
 };
 use crate::compression::Fidelity;
 
+#[path = "reactive_forms_bound.rs"]
+mod bound;
+
 #[path = "reactive_forms_validators.rs"]
 mod validators;
 use validators::{validators_from_control_body, validators_from_value};
@@ -275,7 +278,7 @@ fn find_candidates(
     lexical_regions: &crate::meta_util::LexicalRegions,
     source_root: bool,
 ) -> Vec<Candidate> {
-    let exact = source_root.then(|| explicit_candidates(source)).flatten();
+    let exact = source_root.then(|| bound::candidates(source)).flatten();
     let mut candidates = if let Some(candidates) = exact {
         candidates
     } else {
@@ -287,99 +290,34 @@ fn find_candidates(
         ] {
             collect_explicit_candidates(source, names, kind, &mut candidates, lexical_regions);
         }
+        collect_builder_candidates(
+            source,
+            builder_aliases,
+            "group",
+            ConstructionKind::Group,
+            &mut candidates,
+            lexical_regions,
+        );
+        collect_builder_candidates(
+            source,
+            builder_aliases,
+            "control",
+            ConstructionKind::Control,
+            &mut candidates,
+            lexical_regions,
+        );
+        collect_builder_candidates(
+            source,
+            builder_aliases,
+            "array",
+            ConstructionKind::Array,
+            &mut candidates,
+            lexical_regions,
+        );
         candidates
     };
-    collect_builder_candidates(
-        source,
-        builder_aliases,
-        "group",
-        ConstructionKind::Group,
-        &mut candidates,
-        lexical_regions,
-    );
-    collect_builder_candidates(
-        source,
-        builder_aliases,
-        "control",
-        ConstructionKind::Control,
-        &mut candidates,
-        lexical_regions,
-    );
-    collect_builder_candidates(
-        source,
-        builder_aliases,
-        "array",
-        ConstructionKind::Array,
-        &mut candidates,
-        lexical_regions,
-    );
     candidates.sort_by_key(|candidate| (candidate.start, candidate.open_paren));
     candidates
-}
-
-fn explicit_candidates(source: &str) -> Option<Vec<Candidate>> {
-    let tree = crate::compression::language::safe_typescript_language().and_then(|language| {
-        let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&language).ok()?;
-        parser.parse(source, None)
-    })?;
-    let root = tree.root_node();
-    if root.has_error() {
-        return None;
-    }
-    let mut candidates = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        pending.extend(node.named_children(&mut node.walk()));
-        if node.kind() != "new_expression"
-            || !node.parent().is_some_and(|owner| match owner.kind() {
-                "variable_declarator" | "public_field_definition" => {
-                    owner.child_by_field_name("value") == Some(node)
-                }
-                "assignment_expression" => owner.child_by_field_name("right") == Some(node),
-                _ => false,
-            })
-        {
-            continue;
-        }
-        let (Some(callee), Some(arguments)) = (
-            node.child_by_field_name("constructor"),
-            node.child_by_field_name("arguments"),
-        ) else {
-            continue;
-        };
-        let Ok(span) =
-            crate::ir::invocation_evidence::SourceSpan::new(callee.start_byte(), callee.end_byte())
-        else {
-            continue;
-        };
-        let Some((module, name)) =
-            crate::ir::typescript_value_import_binding::bind_value_callee_in_tree(
-                "reactive-forms-presentation",
-                source,
-                root,
-                span,
-                callee.kind() == "member_expression",
-            )
-        else {
-            continue;
-        };
-        if module != "@angular/forms" {
-            continue;
-        }
-        let kind = match name.as_str() {
-            "FormGroup" | "UntypedFormGroup" => ConstructionKind::Group,
-            "FormControl" | "UntypedFormControl" => ConstructionKind::Control,
-            "FormArray" | "UntypedFormArray" => ConstructionKind::Array,
-            _ => continue,
-        };
-        candidates.push(Candidate {
-            start: node.start_byte(),
-            open_paren: arguments.start_byte(),
-            kind,
-        });
-    }
-    Some(candidates)
 }
 
 fn collect_explicit_candidates(

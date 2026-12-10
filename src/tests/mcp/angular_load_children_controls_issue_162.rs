@@ -183,6 +183,7 @@ fn issue_162_children_controls_empty_provider_free_config_and_native_module() {
     for target in [
         "import {Routes} from '@angular/router'; export const Screen:Routes=[];",
         "import {Routes} from '@angular/router'; export const Screen:Routes=[{path:'empty'}];",
+        "import type {Routes as NativeRoutes} from '@angular/router'; export const Screen=[] satisfies NativeRoutes;",
         "import {NgModule} from '@angular/core'; @NgModule({}) export class Screen {}",
     ] {
         std::fs::write(p.join("feature-a.ts"), target).unwrap();

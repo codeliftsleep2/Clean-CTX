@@ -18,7 +18,7 @@ The original proposed/requested wording, generation transitions, pre-change comp
 
 
 <!-- pcg:B11-1:begin -->
-Approve native typed const merge-result declarations as direct ordinary named
+Approve native const merge-result declarations as direct ordinary named
 inputs alongside existing native typed const object configs, reusing the existing
 result_args role proof. Require the exact outer argument-to-input DeclarationId
 join and independent native input/result proof. Preserve asserting ownership at
@@ -41,7 +41,9 @@ independently. Shared producer/admission can consume Object OR independently pro
 merge-result input role without graph traversal or transitive/provider expansion.
 
 <!-- pcg:B11-2:begin -->
-No arbitrary aliases, inferred/mutable values or inline merge expressions follow.
+A named const with no written annotation may use the exact native merge-result
+proof from the configuration composition authority. No arbitrary aliases,
+mutable values or inline merge expressions follow.
 <!-- pcg:B11-2:end -->
 
 

@@ -1,5 +1,7 @@
 //! Native ApplicationConfig declaration ownership; no application selection.
-use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
+use crate::ir::typescript_resolution::declaration_facets::{
+    DeclarationFacet, ExpressionFacet, ExpressionValue,
+};
 use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::EntityRef;
@@ -9,13 +11,10 @@ use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
 /// by project/admission; no written type name or import text grants authority.
 #[cfg(feature = "angular")]
 pub(crate) fn has_owner(authority: &TypeScriptAuthority) -> bool {
-    authority.declaration_facets.iter().any(|facet| {
-        super::typed_provider_root::admits(authority, facet, "@angular/core", "ApplicationConfig")
-            && facet
-                .initializer
-                .as_ref()
-                .is_some_and(|value| matches!(value.value, ExpressionValue::Object(_)))
-    })
+    authority
+        .declaration_facets
+        .iter()
+        .any(|facet| source_object(authority, facet))
 }
 
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
@@ -45,12 +44,7 @@ pub(super) fn registration_roots(
 )> {
     let mut roots = Vec::new();
     for facet in &authority.declaration_facets {
-        if !super::typed_provider_root::admits(
-            authority,
-            facet,
-            "@angular/core",
-            "ApplicationConfig",
-        ) {
+        if !source_object(authority, facet) {
             continue;
         }
         // A competing same-source binding cannot be resolved by display name.
@@ -87,6 +81,46 @@ pub(super) fn registration_roots(
         roots.push((&facet.declaration, provider));
     }
     roots
+}
+
+fn source_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
+    let id = &facet.declaration;
+    id.source == authority.source
+        && id.source_hash == authority.source_hash
+        && authority.declarations.contains(id)
+        && (super::typed_provider_root::admits(
+            authority,
+            facet,
+            "@angular/core",
+            "ApplicationConfig",
+        ) || super::typed_provider_root::admits_satisfies(
+            authority,
+            facet,
+            "@angular/core",
+            "ApplicationConfig",
+        ))
+        && facet
+            .initializer
+            .as_ref()
+            .is_some_and(|value| matches!(value.value, ExpressionValue::Object(_)))
+}
+
+pub(super) fn qualified_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
+    facet
+        .initializer
+        .as_ref()
+        .is_some_and(|value| matches!(value.value, ExpressionValue::Object(_)))
+        && (super::typed_provider_root::admits_qualified(
+            authority,
+            facet,
+            "@angular/core",
+            "ApplicationConfig",
+        ) || super::typed_provider_root::admits_satisfies(
+            authority,
+            facet,
+            "@angular/core",
+            "ApplicationConfig",
+        ))
 }
 
 #[cfg(test)]

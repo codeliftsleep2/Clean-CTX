@@ -60,6 +60,12 @@ entry and token under the existing native strategy admission rules.
 The evidence carries the exact class, factory declaration or existing
 token target and the terminal source revision and span. It can retain
 several independently proved entries for a deduplicated registration.
+For registrations admitted under existing compatibility rules, optional
+`written_provider_strategies` evidence may identify the source revision
+and span of an exact supported useValue literal or reference, or an exact
+useFactory variable reference. Require the same owner, position,
+terminal entry and token proof. The written expression does not establish
+canonical strategy target identity, callability, execution or value equality.
 The collection is non-exhaustive. Missing evidence makes no absence claim.
 No registration relation, endpoint identity, token-to-strategy relation or
 durable producer is changed. Written position and strategy evidence do

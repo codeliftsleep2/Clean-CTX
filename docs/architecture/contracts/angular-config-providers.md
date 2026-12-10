@@ -20,6 +20,13 @@ Require the unique native type occurrence within that actual config declaration,
 package/public-entry evidence, const initializer association, source/hash and
 the exact retained object/providers field.
 
+A named const object may establish the same role through a direct
+`satisfies ApplicationConfig` initializer with the exact native type
+binding. Retained proof must join the declaration to the original
+satisfies occurrence and its object and type children. Reuse that role
+for existing provider registration, named merge inputs and bootstrap
+references. A type assertion or shape alone does not establish this role.
+
 The semantic subject is the real configuration declaration:
 
     RegistersProvider(ApplicationConfig appConfig, Token)

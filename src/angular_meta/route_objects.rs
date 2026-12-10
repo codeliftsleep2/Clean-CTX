@@ -24,17 +24,31 @@ pub(super) fn unique<'a>(
 }
 
 fn root(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
-    super::typed_provider_root::admits(authority, facet, "@angular/router", "Routes")
-        && super::typed_provider_root::admits_qualified(
+    let id = &facet.declaration;
+    id.source == authority.source
+        && id.source_hash == authority.source_hash
+        && authority.declarations.contains(id)
+        && (facet.type_annotation.is_none()
+            || super::typed_provider_root::admits(authority, facet, "@angular/router", "Routes"))
+        && qualified_root(authority, facet)
+}
+
+pub(super) fn qualified_root(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
+    facet
+        .initializer
+        .as_ref()
+        .is_some_and(|value| matches!(value.value, ExpressionValue::Array(_)))
+        && (super::typed_provider_root::admits_qualified(
             authority,
             facet,
             "@angular/router",
             "Routes",
-        )
-        && facet
-            .initializer
-            .as_ref()
-            .is_some_and(|value| matches!(value.value, ExpressionValue::Array(_)))
+        ) || super::typed_provider_root::admits_satisfies(
+            authority,
+            facet,
+            "@angular/router",
+            "Routes",
+        ))
 }
 
 fn objects<'a>(

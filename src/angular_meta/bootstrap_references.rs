@@ -175,16 +175,8 @@ fn config(authority: &TypeScriptAuthority, id: &DeclarationId) -> bool {
     else {
         return false;
     };
-    super::typed_provider_root::admits_qualified(
-        authority,
-        facet,
-        "@angular/core",
-        "ApplicationConfig",
-    ) && (facet
-        .initializer
-        .as_ref()
-        .is_some_and(|i| matches!(i.value, ExpressionValue::Object(_)))
-        || super::config_composition::result_args(authority, facet).is_some())
+    super::config_composition::result_args(authority, facet).is_some()
+        || super::application_config_providers::qualified_object(authority, facet)
 }
 /// Applicability shares the exact retained callee/call path with projection.
 #[cfg(feature = "angular")]
