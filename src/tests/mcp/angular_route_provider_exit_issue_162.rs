@@ -2,6 +2,128 @@ use super::*;
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 
 #[test]
+fn issue_162_provide_router_retains_exact_written_route_installations() {
+    let _serial = crate::protocol::handler_response_serial();
+    let (root, config) = setup(
+        "export const routes=[{path:'same',providers:[Left]}] satisfies NativeRoutes; export const unrelated=[];",
+    );
+    let p = root.path();
+    std::fs::write(p.join("node_modules/@angular/router/index.d.ts"), "export type Routes=unknown[]; export declare function provideRouter(routes:Routes,...features:unknown[]):unknown;").unwrap();
+    std::fs::write(
+        p.join("router-api.ts"),
+        "export {provideRouter as install} from '@angular/router';",
+    )
+    .unwrap();
+    let core = p.join("node_modules/@angular/core/index.d.ts");
+    let mut core_source = std::fs::read_to_string(&core).unwrap();
+    core_source.push_str("export interface ApplicationConfig { providers: unknown[]; }");
+    std::fs::write(core, core_source).unwrap();
+    let browser = p.join("node_modules/@angular/platform-browser");
+    std::fs::create_dir_all(&browser).unwrap();
+    std::fs::write(
+        browser.join("package.json"),
+        r#"{"name":"@angular/platform-browser","version":"20.0.0","types":"index.d.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        browser.join("index.d.ts"),
+        "export declare function bootstrapApplication(root:unknown, options:unknown):unknown;",
+    )
+    .unwrap();
+    let app = p.join("app.ts");
+    std::fs::write(
+        &app,
+        r#"
+import {install} from './router-api';
+import * as router from '@angular/router';
+import type {Routes} from '@angular/router';
+import type {ApplicationConfig as Config} from '@angular/core';
+import {bootstrapApplication as launch} from '@angular/platform-browser';
+import {routes, unrelated} from './routes';
+install(routes);
+router.provideRouter(routes);
+export const appConfig: Config = {providers: [install(routes)]};
+launch(null, {providers: [router.provideRouter(routes)]});
+const nearby = {providers: [install(routes)]};
+install(unrelated);
+install(routes as Routes);
+install?.(routes);
+function shadow(install:(r:Routes)=>void) { install(routes); }
+"#,
+    )
+    .unwrap();
+    let state = crate::mcp::McpState::new(config);
+    let capture_app = || {
+        call(
+            &state,
+            p,
+            "compress_code_context",
+            json!({"filePath":app,"fidelity":"high"}),
+        );
+    };
+    let installations = |reverse: bool| {
+        let answer = call(
+            &state,
+            p,
+            "workspace_query",
+            json!({
+                "type": if reverse {"reverse_edges"} else {"forward_edges"},
+                "domain":"angular",
+                "entity_type": if reverse {"RouteConfig"} else {"RouterInstallation"},
+                "name": if reverse {"routes"} else {"provideRouter"},
+            }),
+        );
+        answer["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| {
+                edge["relation"] == "ProvidesRouteConfig"
+                    && edge["object"]["name"] == "routes"
+                    && edge["object"]["file"]
+                        .as_str()
+                        .is_some_and(|path| path.ends_with("routes.ts"))
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    capture_app();
+    for reverse in [false, true] {
+        let edges = installations(reverse);
+        assert_eq!(edges.len(), 5, "{edges:?}");
+        let mut owners = Vec::new();
+        for edge in &edges {
+            if let Some(position) = edge["evidence"].get("provider_position") {
+                assert_eq!(position["field"], "providers");
+                assert!(position["owner_identity"].is_object());
+                owners.push(position["owner"]["name"].as_str().unwrap());
+            }
+        }
+        owners.sort_unstable();
+        assert_eq!(owners, ["appConfig", "bootstrapApplication"], "{edges:?}");
+    }
+    let alias = state.alias_for_path(&app.to_string_lossy()).unwrap();
+    let snapshot = state.semantic_snapshot(&alias).unwrap();
+    assert!(snapshot.authority.admits_relation_evidence(&snapshot.edges));
+    let mut forged = snapshot
+        .edges
+        .iter()
+        .find(|edge| edge.relation == SemanticRelation::ProvidesRouteConfig)
+        .unwrap()
+        .clone();
+    forged.object.name = "unrelated".into();
+    assert!(!snapshot.authority.admits_relation_evidence(&[forged]));
+    std::fs::write(
+        p.join("routes.ts"),
+        "export const routes=[]; export const unrelated=[];",
+    )
+    .unwrap();
+    capture_app();
+    assert!(installations(false).is_empty());
+    assert!(installations(true).is_empty());
+}
+
+#[test]
 fn issue_162_route_provider_satisfies_routes_requires_a_native_type() {
     let _serial = crate::protocol::handler_response_serial();
     let (root, config) =

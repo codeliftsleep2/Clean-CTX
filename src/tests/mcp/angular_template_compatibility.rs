@@ -12,7 +12,7 @@ export class HostComponent {}
 fn angular_template_semantics_increment_only_the_existing_angular_producer() {
     assert_eq!(
         crate::layers::meta::ANGULAR_SEMANTIC_PRODUCER_GENERATION,
-        97,
+        98,
         "Decorator binding evidence advances the existing Angular/NgRx producer cohort"
     );
     assert_eq!(

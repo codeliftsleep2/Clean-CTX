@@ -121,6 +121,8 @@ pub enum SemanticRelation {
     UsesApplicationConfig,
     /// Written named native config inputs; no evaluated provider union.
     IncludesApplicationConfig,
+    /// A written native provideRouter call names this route configuration.
+    ProvidesRouteConfig,
     /// Component injects a Service via constructor/DI.
     Injects,
     /// An Angular declaration registers a provider token in its own scope.

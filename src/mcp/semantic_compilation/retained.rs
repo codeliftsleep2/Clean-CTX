@@ -25,16 +25,18 @@ impl RetainedAuthority {
             return authority.admits_relation_evidence(edges);
         }
         edges.iter().all(|edge| {
-            edge.subject.entity_type != "ApplicationBootstrap"
-                && !matches!(
-                    edge.relation,
-                    crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapRoot
+            !matches!(
+                edge.subject.entity_type,
+                "ApplicationBootstrap" | "RouterInstallation"
+            ) && !matches!(
+                edge.relation,
+                crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapRoot
                     | crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapModule
-                        | crate::layers::meta::semantic::SemanticRelation::UsesApplicationConfig
-                        | crate::layers::meta::semantic::SemanticRelation::IncludesApplicationConfig
-                )
-                && edge.relation
-                    != crate::layers::meta::semantic::SemanticRelation::ProviderUsesExisting
+                    | crate::layers::meta::semantic::SemanticRelation::UsesApplicationConfig
+                    | crate::layers::meta::semantic::SemanticRelation::IncludesApplicationConfig
+                    | crate::layers::meta::semantic::SemanticRelation::ProvidesRouteConfig
+            ) && edge.relation
+                != crate::layers::meta::semantic::SemanticRelation::ProviderUsesExisting
                 && edge.relation
                     != crate::layers::meta::semantic::SemanticRelation::RegistersViewProvider
                 && edge.subject.canonical.is_none()

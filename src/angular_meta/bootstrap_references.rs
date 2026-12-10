@@ -7,10 +7,15 @@ use crate::ir::typescript_resolution::{DeclarationId, Namespace, Resolution, Typ
 use crate::layers::meta::canonical_endpoint::{CanonicalEndpoint, InvocationOccurrence};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
+#[cfg(feature = "angular")]
+#[path = "router_installation_placement.rs"]
+pub(crate) mod router_placement;
+
 pub(crate) const DEMANDED_APIS: &[(&str, &str)] = &[
     ("@angular/platform-browser", "bootstrapApplication"),
     ("@angular/core", "mergeApplicationConfig"),
     ("@angular/core", "makeEnvironmentProviders"),
+    ("@angular/router", "provideRouter"),
     ("@angular/core", "ViewChild"),
     ("@angular/core", "ContentChild"),
     ("@angular/core", "ViewChildren"),
@@ -27,7 +32,30 @@ pub(super) fn call<'a>(
     authority: &'a TypeScriptAuthority,
     facet: &'a InvocationFacet,
 ) -> Option<&'a [ExpressionFacet]> {
+    call_for(
+        authority,
+        facet,
+        "@angular/platform-browser",
+        "bootstrapApplication",
+    )
+}
+
+fn call_for<'a>(
+    authority: &'a TypeScriptAuthority,
+    facet: &'a InvocationFacet,
+    package: &str,
+    export: &str,
+) -> Option<&'a [ExpressionFacet]> {
     let expression = &facet.expression;
+    let ExpressionValue::Call(callee, args) = &expression.value else {
+        return None;
+    };
+    let ExpressionValue::Reference(Resolution::Resolved(api)) = &callee.value else {
+        return None;
+    };
+    if api.name != export {
+        return None;
+    }
     if facet.source != authority.source
         || facet.source_hash != authority.source_hash
         || authority
@@ -43,9 +71,6 @@ pub(super) fn call<'a>(
     {
         return None;
     }
-    let ExpressionValue::Call(callee, args) = &expression.value else {
-        return None;
-    };
     let Some(DemandedValue::Structure { kind, children }) = authority.demanded_at(
         &facet.source,
         &facet.source_hash,
@@ -72,9 +97,6 @@ pub(super) fn call<'a>(
     }) {
         return None;
     }
-    let ExpressionValue::Reference(Resolution::Resolved(api)) = &callee.value else {
-        return None;
-    };
     let span = crate::ir::invocation_evidence::SourceSpan::new(callee.start, callee.end).ok()?;
     if authority.value_reference_at(span) != Some(api)
         || authority.demanded_reference_at(
@@ -86,9 +108,9 @@ pub(super) fn call<'a>(
         || !super::class_role_authority::public_entry_api(
             authority,
             api,
-            "@angular/platform-browser",
-            "@angular/platform-browser",
-            "bootstrapApplication",
+            package,
+            package,
+            export,
             Namespace::Value,
         )
     {
@@ -182,13 +204,20 @@ fn config(authority: &TypeScriptAuthority, id: &DeclarationId) -> bool {
 #[cfg(feature = "angular")]
 pub(crate) fn has_call(authority: &TypeScriptAuthority) -> bool {
     !super::legacy_bootstrap::project(authority).is_empty()
-        || authority
-            .invocation_facets
-            .iter()
-            .any(|facet| call(authority, facet).is_some())
+        || authority.invocation_facets.iter().any(|facet| {
+            call(authority, facet).is_some() || router_config(authority, facet).is_some()
+        })
 }
 pub(super) fn subject(facet: &InvocationFacet) -> EntityRef {
-    let mut subject = EntityRef::new("angular", "ApplicationBootstrap", "bootstrapApplication")
+    invocation_subject(facet, "ApplicationBootstrap", "bootstrapApplication")
+}
+
+fn invocation_subject(
+    facet: &InvocationFacet,
+    kind: &'static str,
+    name: &'static str,
+) -> EntityRef {
+    let mut subject = EntityRef::new("angular", kind, name)
         .with_file(facet.source.to_string_lossy().into_owned());
     subject.canonical = Some(CanonicalEndpoint::InvocationOccurrence {
         invocation_occurrence: InvocationOccurrence {
@@ -201,11 +230,36 @@ pub(super) fn subject(facet: &InvocationFacet) -> EntityRef {
     subject
 }
 
+fn router_config<'a>(
+    authority: &'a TypeScriptAuthority,
+    facet: &'a InvocationFacet,
+) -> Option<&'a DeclarationId> {
+    let args = call_for(authority, facet, "@angular/router", "provideRouter")?;
+    let id = target(authority, args, 0)?;
+    let mut candidates = authority
+        .declaration_facets
+        .iter()
+        .filter(|facet| facet.declaration == *id);
+    let facet = candidates.next()?;
+    (candidates.next().is_none() && super::route_objects::qualified_root(authority, facet))
+        .then_some(id)
+}
+
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
     #[cfg(test)]
     super::delegated_work_metrics::construction(0);
     let mut edges = super::legacy_bootstrap::project(authority);
     for facet in &authority.invocation_facets {
+        if let Some(id) = router_config(authority, facet) {
+            edges.push(SemanticEdge {
+                subject: invocation_subject(facet, "RouterInstallation", "provideRouter"),
+                object: super::string_token_authority::owner(id, "RouteConfig"),
+                relation: SemanticRelation::ProvidesRouteConfig,
+                layer: "angular",
+                call_evidence: None,
+            });
+            continue;
+        }
         let Some(args) = call(authority, facet) else {
             continue;
         };

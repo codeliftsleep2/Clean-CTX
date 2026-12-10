@@ -19,6 +19,8 @@ use super::{
     prepare::{PreparationContext, PreparedQuery},
     required_name,
 };
+#[cfg(feature = "angular")]
+use crate::angular_meta::bootstrap_references::router_placement;
 use crate::mcp::McpState;
 use crate::mcp::acquisition::AcquisitionTarget;
 use crate::mcp::tool_handlers::hydration::HydrationRequirement;
@@ -191,6 +193,8 @@ fn try_prepare_forward_edges(
         );
         #[cfg(feature = "angular")]
         crate::angular_meta::config_composition::evidence::attach(index, &stored_edges, &mut edges);
+        #[cfg(feature = "angular")]
+        router_placement::attach(index, &stored_edges, &mut edges);
         let stored_count = edges.len();
         #[cfg(feature = "angular")]
         let (has_angular_declaration_evidence, host_composition, query_inheritance) = {
@@ -389,6 +393,8 @@ fn try_prepare_reverse_edges(
         );
         #[cfg(feature = "angular")]
         crate::angular_meta::config_composition::evidence::attach(index, &stored_edges, &mut edges);
+        #[cfg(feature = "angular")]
+        router_placement::attach(index, &stored_edges, &mut edges);
         let stored_count = edges.len();
         if let (Some(exact), Some(catalog)) = (identity.exact(), angular_catalog.as_ref()) {
             edges.extend(catalog.reverse(&exact.domain, &exact.entity_type, &exact.name));

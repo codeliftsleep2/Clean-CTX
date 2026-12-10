@@ -516,7 +516,7 @@ fn issue_162_resolver_registration_generation78_sqlite_payload_requires_reacquis
         .unwrap()
         .remove("resolver_registrations");
     let mut identity: Value = serde_json::from_str(&identity).unwrap();
-    assert_eq!(identity["relevant_producers"]["angular_semantic"], 97);
+    assert_eq!(identity["relevant_producers"]["angular_semantic"], 98);
     identity["relevant_producers"]["angular_semantic"] = json!(78);
     // Simulated predecessor envelope using the real unchanged SQLite codec.
     db.execute("UPDATE semantic_edge_snapshots SET edges_json=?1,semantic_producer_identity=?2 WHERE file_path=?3",

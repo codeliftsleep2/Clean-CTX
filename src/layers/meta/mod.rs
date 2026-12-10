@@ -40,7 +40,7 @@ use std::path::Path;
 #[cfg(feature = "angular")]
 pub(crate) const ANGULAR_MARKER_PRODUCER_GENERATION: u32 = 15;
 #[cfg(feature = "angular")]
-pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 97;
+pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 98;
 
 /// Structured output of a single meta-layer pass.
 ///

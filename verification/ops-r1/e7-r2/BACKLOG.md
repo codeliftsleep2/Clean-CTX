@@ -1561,3 +1561,48 @@ Both published clause hashes matched the reviewed descriptor.
 - Reviewed descriptor: `target/pcg-b11/angular-satisfies-routes-review-20261210-154202-969/descriptor.json`
 - Predecessor-bound digest: `eff58a99d64c84cbc3803200daeeb9302d4eb2db0921cd46ab8f160f551b2953`
 - Publication receipt: `target/pcg-b11/angular-satisfies-routes-review-20261210-154202-969/publication-20261210-160456-940/receipt.json`
+
+### Written router installation
+
+`ProvidesRouteConfig` relates the exact written native provideRouter
+invocation to a named native Routes declaration in its first ordinary
+argument. The existing bootstrap proof path and invocation occurrence
+carrier now serve this relationship during projection and admission.
+Typed and satisfies route roots use the same established RouteConfig
+role. Generic forward and reverse queries read the source-owned edges
+through the existing index and scope checks. No separate discovery or
+runtime interpretation is introduced. Angular semantic generation 98
+refreshes prior projections. Both focused tests passed after correcting
+the initial compile error on the entity type match. Only the protected
+`AUTH.ANGULAR_ROUTE_PROVIDERS` statement changed in the reviewed
+descriptor. The PCG database records the reviewed grant and its
+predecessor-bound publication in generation
+`5d631c854747c9fbb10d97bbf58043c4a62d8307b5ec54004d3e496cf36ffa7b`.
+Production retrieval returned the reviewed statement hash with current,
+complete coverage. A later authorization attempt returned
+`governance_authorization_descriptor_mismatch` because the reviewed
+predecessor had already advanced.
+
+- Router registration, 1 passed in 4.80s: `target/focused-rust-tests/20261210-163540-b6b2c3e904d747128e6b84cf921f17cb/receipt.json`
+- Bootstrap preservation, 1 passed in 0.26s: `target/focused-rust-tests/20261210-163658-b55082d26dfa4be09835db6aff782b21/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-router-installation-review-20261210-162718-155/descriptor.json`
+- Predecessor-bound digest: `54ea13ea128893a251e68788220e57ddc4d115be83888141847602f3dfab9c04`
+- Publication receipt: `target/pcg-b11/angular-router-installation-review-20261210-162718-155/publication-20261210-165109-683/receipt.json`
+
+#### Written router placement
+
+Forward and reverse relationship rendering reuse retained ApplicationConfig
+and inline bootstrap provider roots. Each selected source with a current
+installation edge is evaluated once per response. Placement joins the exact
+invocation source revision and span to a direct array entry and reports the
+owner identity and array span. The existing installation edge remains usable
+independently. The expanded focused regression passed. The exact owner grant was recorded and the amendment was published. This session lacks the document knowledge tool. The earlier
+production publication receipt and the tracked authority supplied the base
+clause for the amendment.
+
+- Placement regression, 1 passed in 5.58s: `target/focused-rust-tests/20261210-170805-282dce42b0bf4f9388451f62c6ceedd6/receipt.json`
+- Reviewed descriptor: `target/pcg-b11/angular-router-placement-review-20261210-170953-267/descriptor.json`
+- Predecessor-bound digest: `b43bd9f013956d46fa2ba576ed94ce5c512d3c0463f945f39b3a0b024bfb2c39`
+- Publication receipt: `target/pcg-b11/angular-router-placement-review-20261210-170953-267/publication-20261210-172958-839/receipt.json`
+- Published generation: `ec348d39921945ef985def450b714570c50507d8753abddac2d094e36dfe89ac`
+- Production retrieval returned the reviewed clause hash `de8ec8a866133400d1d30a0e8c0cfd596de0bbe15a2ce6b6e36adbf1736e336b` with current, complete catalog coverage.

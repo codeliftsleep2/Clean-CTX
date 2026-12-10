@@ -1,5 +1,5 @@
 //! Only consumer-demanded native call sites enter the existing retained payload.
-use super::{Demand, ExpressionFacet};
+use super::{Demand, ExpressionFacet, ExpressionValue, Resolution};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -51,6 +51,13 @@ impl Demand<'_> {
                 }
             }
             let expression = self.expression(node, &file, &source);
+            if matches!(&expression.value, ExpressionValue::Call(callee, _)
+                if matches!(&callee.value, ExpressionValue::Reference(Resolution::Resolved(api))
+                    if api.name == "provideRouter"))
+                && !direct_router_call(node, callee)
+            {
+                continue;
+            }
             self.invocations.push(InvocationFacet {
                 source: file.clone(),
                 source_hash: self
@@ -63,4 +70,20 @@ impl Demand<'_> {
         }
         self.invocations.sort_by_key(|call| call.expression.start);
     }
+}
+
+fn direct_router_call(call: tree_sitter::Node<'_>, callee: tree_sitter::Node<'_>) -> bool {
+    let optional = |node: tree_sitter::Node<'_>| {
+        node.children(&mut node.walk())
+            .any(|child| matches!(child.kind(), "optional_chain" | "?."))
+    };
+    !optional(call)
+        && !optional(callee)
+        && call.child_by_field_name("arguments").is_some_and(|args| {
+            args.named_children(&mut args.walk())
+                .find(|arg| arg.kind() != "comment")
+                .is_some_and(|arg| {
+                    matches!(arg.kind(), "identifier" | "member_expression") && !optional(arg)
+                })
+        })
 }

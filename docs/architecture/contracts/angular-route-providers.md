@@ -32,9 +32,30 @@ Each object's ordinary providers field may reuse the approved direct/local/impor
 const-array/alias/spread provider composition and existing token/strategy limits.
 Imported provider contributors do not become asserting owners. Keep the owner file
 and exact route object as the source of each RegistersProvider fact. Route-array
-root imports, arbitrary route-object spreads, RouterModule/provideRouter calls,
+root imports, arbitrary route-object spreads, RouterModule calls,
 bootstrap/config merges and activation are separate boundaries unless demonstrated
 and approved; record them as open, not silently supported.
+
+## Written router installation
+
+`ProvidesRouteConfig` relates the exact written native
+`provideRouter` invocation to the named native Routes declaration
+referenced in its first ordinary argument. Reuse InvocationOccurrence
+identity for the RouterInstallation subject and the existing RouteConfig
+declaration identity for the target. Independently prove the callee,
+call structure, argument binding and current native typed or satisfies
+route root. Match scope and source evidence under the existing generic
+relationship query rules. Unsupported first arguments do not acquire
+named route identity. The relation records written intent and carries
+no runtime activation, feature evaluation, ordering or injector claims.
+
+The generic relationship response may attach `evidence.provider_position`
+when current retained evidence proves that this exact invocation is a
+direct entry in the written `providers` array of a named native
+`ApplicationConfig` or the inline options of a native
+`bootstrapApplication` call. Preserve the exact owner identity and
+provider array span. An unproved placement leaves the independently
+established installation relationship intact.
 
 Require a typed private route-occurrence identity anchored to the exact native
 configuration declaration plus actual route-object source/hash/span. Prefer a

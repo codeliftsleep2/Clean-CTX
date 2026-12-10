@@ -171,8 +171,11 @@ impl TypeScriptAuthority {
                 crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapRoot
                     | crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapModule
                     | crate::layers::meta::semantic::SemanticRelation::UsesApplicationConfig
-            ) || edge.subject.entity_type == "ApplicationBootstrap"
-            {
+                    | crate::layers::meta::semantic::SemanticRelation::ProvidesRouteConfig
+            ) || matches!(
+                edge.subject.entity_type,
+                "ApplicationBootstrap" | "RouterInstallation"
+            ) {
                 #[cfg(feature = "angular")]
                 {
                     let projected = bootstrap_projection.get_or_insert_with(|| {
