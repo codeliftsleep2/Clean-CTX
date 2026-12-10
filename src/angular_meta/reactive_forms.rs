@@ -1,8 +1,6 @@
 //! Angular Reactive Forms source-shape detector.
 //!
-//! The layer is deliberately string-based and independent from template
-//! extraction. It activates only when an `@angular/forms` import and a
-//! statically recognizable reactive-form construction coexist.
+//! Source-shaped presentation independent from template extraction.
 
 use crate::angular_meta::phi::PhiMarker;
 use crate::angular_meta::util::{
@@ -16,9 +14,7 @@ use validators::{validators_from_control_body, validators_from_value};
 
 #[path = "reactive_forms_imports.rs"]
 mod imports;
-use imports::{
-    ImportedForms, extract_builder_aliases, extract_forms_imports, has_construction_hint,
-};
+use imports::{ImportedForms, extract_builder_aliases, extract_forms_imports};
 
 #[path = "reactive_forms_normalize.rs"]
 mod normalize;
@@ -213,12 +209,12 @@ pub(crate) fn extract_reactive_form_shape_with_regions(
     _fidelity: Fidelity,
     lexical_regions: &crate::meta_util::LexicalRegions,
 ) -> Option<ReactiveFormShape> {
-    let imports = extract_forms_imports(source, lexical_regions);
-    if imports.is_empty() || !has_construction_hint(source, &imports) {
+    if !source.contains("@angular/forms") {
         return None;
     }
+    let imports = extract_forms_imports(source, lexical_regions);
     let builder_aliases = extract_builder_aliases(source, &imports.builders, lexical_regions);
-    let candidates = find_candidates(source, &imports, &builder_aliases, lexical_regions);
+    let candidates = find_candidates(source, &imports, &builder_aliases, lexical_regions, true);
     let mut artifacts = Vec::new();
     let mut consumed_until = 0usize;
 
@@ -277,29 +273,22 @@ fn find_candidates(
     imports: &ImportedForms,
     builder_aliases: &[String],
     lexical_regions: &crate::meta_util::LexicalRegions,
+    source_root: bool,
 ) -> Vec<Candidate> {
-    let mut candidates = Vec::new();
-    collect_explicit_candidates(
-        source,
-        &imports.groups,
-        ConstructionKind::Group,
-        &mut candidates,
-        lexical_regions,
-    );
-    collect_explicit_candidates(
-        source,
-        &imports.controls,
-        ConstructionKind::Control,
-        &mut candidates,
-        lexical_regions,
-    );
-    collect_explicit_candidates(
-        source,
-        &imports.arrays,
-        ConstructionKind::Array,
-        &mut candidates,
-        lexical_regions,
-    );
+    let exact = source_root.then(|| explicit_candidates(source)).flatten();
+    let mut candidates = if let Some(candidates) = exact {
+        candidates
+    } else {
+        let mut candidates = Vec::new();
+        for (names, kind) in [
+            (&imports.groups, ConstructionKind::Group),
+            (&imports.controls, ConstructionKind::Control),
+            (&imports.arrays, ConstructionKind::Array),
+        ] {
+            collect_explicit_candidates(source, names, kind, &mut candidates, lexical_regions);
+        }
+        candidates
+    };
     collect_builder_candidates(
         source,
         builder_aliases,
@@ -328,6 +317,71 @@ fn find_candidates(
     candidates
 }
 
+fn explicit_candidates(source: &str) -> Option<Vec<Candidate>> {
+    let tree = crate::compression::language::safe_typescript_language().and_then(|language| {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&language).ok()?;
+        parser.parse(source, None)
+    })?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        pending.extend(node.named_children(&mut node.walk()));
+        if node.kind() != "new_expression"
+            || !node.parent().is_some_and(|owner| match owner.kind() {
+                "variable_declarator" | "public_field_definition" => {
+                    owner.child_by_field_name("value") == Some(node)
+                }
+                "assignment_expression" => owner.child_by_field_name("right") == Some(node),
+                _ => false,
+            })
+        {
+            continue;
+        }
+        let (Some(callee), Some(arguments)) = (
+            node.child_by_field_name("constructor"),
+            node.child_by_field_name("arguments"),
+        ) else {
+            continue;
+        };
+        let Ok(span) =
+            crate::ir::invocation_evidence::SourceSpan::new(callee.start_byte(), callee.end_byte())
+        else {
+            continue;
+        };
+        let Some((module, name)) =
+            crate::ir::typescript_value_import_binding::bind_value_callee_in_tree(
+                "reactive-forms-presentation",
+                source,
+                root,
+                span,
+                callee.kind() == "member_expression",
+            )
+        else {
+            continue;
+        };
+        if module != "@angular/forms" {
+            continue;
+        }
+        let kind = match name.as_str() {
+            "FormGroup" | "UntypedFormGroup" => ConstructionKind::Group,
+            "FormControl" | "UntypedFormControl" => ConstructionKind::Control,
+            "FormArray" | "UntypedFormArray" => ConstructionKind::Array,
+            _ => continue,
+        };
+        candidates.push(Candidate {
+            start: node.start_byte(),
+            open_paren: arguments.start_byte(),
+            kind,
+        });
+    }
+    Some(candidates)
+}
+
 fn collect_explicit_candidates(
     source: &str,
     names: &[String],
@@ -338,7 +392,9 @@ fn collect_explicit_candidates(
     for name in names {
         let pattern = format!("new {name}");
         for (start, _) in source.match_indices(&pattern) {
-            if lexical_regions.contains(start) || !has_word_boundary(source, start) {
+            if lexical_regions.contains(start)
+                || (start > 0 && is_identifier_byte(source.as_bytes()[start - 1]))
+            {
                 continue;
             }
             let after_name = start + pattern.len();
@@ -417,10 +473,6 @@ fn expression_start(source: &str, receiver_start: usize) -> usize {
     start
 }
 
-fn has_word_boundary(source: &str, start: usize) -> bool {
-    start == 0 || !is_identifier_byte(source.as_bytes()[start - 1])
-}
-
 fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$')
 }
@@ -452,7 +504,7 @@ fn extract_group_fields(
         };
         let value = parts[1..].join(":");
         let value_regions = crate::meta_util::LexicalRegions::new(&value);
-        let construction = find_candidates(&value, imports, builder_aliases, &value_regions)
+        let construction = find_candidates(&value, imports, builder_aliases, &value_regions, false)
             .first()
             .map(|candidate| candidate.kind);
         let kind = match construction {
@@ -504,7 +556,7 @@ fn nested_group_fields(
     builder_aliases: &[String],
 ) -> Vec<FieldDecl> {
     let lexical_regions = crate::meta_util::LexicalRegions::new(body);
-    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions);
+    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions, false);
     let Some(group) = candidates
         .iter()
         .find(|candidate| candidate.kind == ConstructionKind::Group)
@@ -523,7 +575,7 @@ fn nested_array_fields(
     builder_aliases: &[String],
 ) -> Vec<FieldDecl> {
     let lexical_regions = crate::meta_util::LexicalRegions::new(body);
-    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions);
+    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions, false);
     let mut fields = Vec::new();
     let mut consumed_until = 0;
     for group in candidates

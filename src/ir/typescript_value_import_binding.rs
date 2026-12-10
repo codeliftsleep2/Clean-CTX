@@ -7,6 +7,7 @@ pub(crate) struct ValueImportBinding {
     pub source_id: String,
     pub source_hash: String,
     pub reference_span: SourceSpan,
+    pub import_span: SourceSpan,
     pub imported_name: String,
     pub local_name: String,
     pub module_specifier: String,
@@ -17,6 +18,7 @@ pub(crate) struct NamespaceValueImportBinding {
     pub source_id: String,
     pub source_hash: String,
     pub reference_span: SourceSpan,
+    pub import_span: SourceSpan,
     pub namespace_name: String,
     pub imported_name: String,
     pub module_specifier: String,
@@ -79,6 +81,7 @@ pub(crate) fn bind_direct_named_object_member_import(
 /// outside this mechanical boundary. An `as` alias is normalized into separate
 /// imported and local names; the local spelling never becomes declaration
 /// identity.
+#[cfg(test)]
 pub(crate) fn bind_direct_named_value_import(
     source_id: &str,
     source: &str,
@@ -167,21 +170,38 @@ pub(crate) fn bind_named_value_import_in_tree(
     }
     let name = reference.utf8_text(source.as_bytes()).ok()?;
     let mut matches = Vec::new();
-    collect_imports(root, name, source.as_bytes(), relative_only, &mut matches);
-    let [(module, imported_name)] = matches.as_slice() else {
+    collect_imports(root, name, source.as_bytes(), &mut matches);
+    let [(module, imported_name, import_span)] = matches.as_slice() else {
         return None;
     };
-    if !allow_alias && imported_name != name {
+    if (!allow_alias && imported_name != name) || (relative_only && !relative_module(module)) {
         return None;
     }
     Some(ValueImportBinding {
         source_id: source_id.to_owned(),
         source_hash: crate::cache::content_hash(source.as_bytes()),
         reference_span,
+        import_span: *import_span,
         imported_name: imported_name.clone(),
         local_name: name.to_owned(),
         module_specifier: module.clone(),
     })
+}
+
+pub(crate) fn bind_value_callee_in_tree(
+    source_id: &str,
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    span: SourceSpan,
+    member: bool,
+) -> Option<(String, String)> {
+    if member {
+        let binding = bind_namespace_value_import_in_tree(source_id, source, span, false, root)?;
+        Some((binding.module_specifier, binding.imported_name))
+    } else {
+        let binding = bind_named_value_import_in_tree(source_id, source, span, false, true, root)?;
+        Some((binding.module_specifier, binding.imported_name))
+    }
 }
 
 /// Bind one exact `Namespace.member` occurrence through one value-space
@@ -214,11 +234,26 @@ fn bind_namespace_value_import_with_scope(
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
     let tree = parser.parse(source, None)?;
-    if tree.root_node().has_error() {
+    bind_namespace_value_import_in_tree(
+        source_id,
+        source,
+        reference_span,
+        relative_only,
+        tree.root_node(),
+    )
+}
+
+pub(crate) fn bind_namespace_value_import_in_tree(
+    source_id: &str,
+    source: &str,
+    reference_span: SourceSpan,
+    relative_only: bool,
+    root: tree_sitter::Node<'_>,
+) -> Option<NamespaceValueImportBinding> {
+    if root.has_error() {
         return None;
     }
-    let reference = tree
-        .root_node()
+    let reference = root
         .named_descendant_for_byte_range(reference_span.start_byte(), reference_span.end_byte())?;
     if reference.kind() != "member_expression"
         || reference.start_byte() != reference_span.start_byte()
@@ -238,7 +273,7 @@ fn bind_namespace_value_import_with_scope(
                 source_id,
                 source,
                 SourceSpan::new(namespace.start_byte(), namespace.end_byte()).ok()?,
-                tree.root_node(),
+                root,
             ),
             Ok(None)
         )
@@ -248,20 +283,18 @@ fn bind_namespace_value_import_with_scope(
     let namespace_name = namespace.utf8_text(source.as_bytes()).ok()?;
     let imported_name = member.utf8_text(source.as_bytes()).ok()?;
     let mut matches = Vec::new();
-    collect_namespace_imports(
-        tree.root_node(),
-        namespace_name,
-        source.as_bytes(),
-        relative_only,
-        &mut matches,
-    );
-    let [module] = matches.as_slice() else {
+    collect_namespace_imports(root, namespace_name, source.as_bytes(), &mut matches);
+    let [(module, import_span)] = matches.as_slice() else {
         return None;
     };
+    if relative_only && !relative_module(module) {
+        return None;
+    }
     Some(NamespaceValueImportBinding {
         source_id: source_id.to_owned(),
         source_hash: crate::cache::content_hash(source.as_bytes()),
         reference_span,
+        import_span: *import_span,
         namespace_name: namespace_name.to_owned(),
         imported_name: imported_name.to_owned(),
         module_specifier: (*module).to_owned(),
@@ -272,8 +305,7 @@ fn collect_namespace_imports(
     node: tree_sitter::Node<'_>,
     namespace_name: &str,
     source: &[u8],
-    relative_only: bool,
-    output: &mut Vec<String>,
+    output: &mut Vec<(String, SourceSpan)>,
 ) {
     if node.kind() == "import_statement" {
         if node
@@ -286,20 +318,19 @@ fn collect_namespace_imports(
             .child_by_field_name("source")
             .and_then(|string| string.named_child(0))
             .and_then(|fragment| fragment.utf8_text(source).ok())
-            .filter(|module| {
-                !relative_only || module.starts_with("./") || module.starts_with("../")
-            })
         else {
             return;
         };
-        if has_namespace_import(node, namespace_name, source) {
-            output.push(module.to_owned());
+        if has_namespace_import(node, namespace_name, source)
+            && let Ok(span) = SourceSpan::new(node.start_byte(), node.end_byte())
+        {
+            output.push((module.to_owned(), span));
         }
         return;
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_namespace_imports(child, namespace_name, source, relative_only, output);
+        collect_namespace_imports(child, namespace_name, source, output);
     }
 }
 
@@ -321,8 +352,7 @@ fn collect_imports(
     node: tree_sitter::Node<'_>,
     name: &str,
     source: &[u8],
-    relative_only: bool,
-    output: &mut Vec<(String, String)>,
+    output: &mut Vec<(String, String, SourceSpan)>,
 ) {
     if node.kind() == "import_statement" {
         if node
@@ -335,9 +365,6 @@ fn collect_imports(
             .child_by_field_name("source")
             .and_then(|string| string.named_child(0))
             .and_then(|fragment| fragment.utf8_text(source).ok())
-            .filter(|module| {
-                !relative_only || module.starts_with("./") || module.starts_with("../")
-            })
         else {
             return;
         };
@@ -346,8 +373,12 @@ fn collect_imports(
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_imports(child, name, source, relative_only, output);
+        collect_imports(child, name, source, output);
     }
+}
+
+fn relative_module(module: &str) -> bool {
+    module.starts_with("./") || module.starts_with("../")
 }
 
 fn collect_specifiers(
@@ -355,11 +386,13 @@ fn collect_specifiers(
     name: &str,
     module: &str,
     source: &[u8],
-    output: &mut Vec<(String, String)>,
+    output: &mut Vec<(String, String, SourceSpan)>,
 ) {
     if node.kind() == "import_specifier" {
-        if let Some(imported) = supported_specifier(node, name, source) {
-            output.push((module.to_owned(), imported));
+        if let Some(imported) = supported_specifier(node, name, source)
+            && let Ok(span) = SourceSpan::new(node.start_byte(), node.end_byte())
+        {
+            output.push((module.to_owned(), imported, span));
         }
         return;
     }

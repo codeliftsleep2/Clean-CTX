@@ -15,6 +15,20 @@ fn shape(body: &str) -> ReactiveFormShape {
     extract_reactive_form_shape(&source(body), Fidelity::High).expect("reactive form shape")
 }
 
+#[test]
+fn explicit_form_constructor_markers_require_exact_value_bindings() {
+    let source = "import * as forms from '@angular/forms'; import { FormControl as Control } from '@angular/forms'; import { FormGroup } from './foreign'; const details = new forms.FormGroup({}); const search = new Control<string>(''); const other = new FormGroup({}); function run(Control: new () => unknown) { const hidden = new Control(); }";
+    let output = extract_reactive_form_shape(source, Fidelity::High)
+        .unwrap()
+        .render(Fidelity::High);
+    assert!(output.contains("Φform:details"), "{output}");
+    assert!(output.contains("search"), "{output}");
+    assert!(
+        !output.contains("other") && !output.contains("hidden"),
+        "{output}"
+    );
+}
+
 fn render(body: &str, fidelity: Fidelity) -> String {
     extract_reactive_form_shape(&source(body), fidelity)
         .expect("reactive form shape")

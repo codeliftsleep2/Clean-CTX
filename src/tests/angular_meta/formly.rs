@@ -52,6 +52,18 @@ fn red_fm3_ordinary_key_type_objects_do_not_activate() {
 }
 
 #[test]
+fn ambiguous_formly_properties_do_not_publish_guessed_metadata() {
+    let source = imported(
+        "[{key:'first', key:'second', type:'input'}, {key:'stable', type:'input', type:'select'}, {key:'spread', ...options}, {key:'computed', [property]: 'value'}]",
+    );
+    let output = render(&source, Fidelity::High);
+    assert!(output.contains("Φffield:stable"), "{output}");
+    for withheld in ["first", "second", "type=", "spread", "computed"] {
+        assert!(!output.contains(withheld), "{output}");
+    }
+}
+
+#[test]
 fn red_fm4_low_counts_top_level_fields_only() {
     let source = imported(
         "[{ key: 'a', type: 'input' }, { key: 'b', type: 'select' }, \
@@ -175,11 +187,15 @@ fn red_fm13_fidelity_gating_is_exact() {
 
 #[test]
 fn red_fm14_configuration_opt_out_is_isolated() {
-    let source = imported("[{ key: 'name', type: 'input' }]")
-        + "\nimport { signal } from '@angular/core'; signalValue = signal(0);";
+    let source = r#"
+import { FormlyFieldConfig } from '@ngx-formly/core';
+import { signal } from '@angular/core';
+const fields: FormlyFieldConfig[] = [{ key: 'name', type: 'input' }];
+const signalValue = signal(0);
+"#;
     let mut config = MetaLayerConfig::default();
     config.formly.enabled = false;
-    let output = run_meta_layer_with_config(&source, &[], Fidelity::High, Some(&config))
+    let output = run_meta_layer_with_config(source, &[], Fidelity::High, Some(&config))
         .expect("signals remain enabled")
         .render();
     assert!(!output.contains("Formly Meta"));

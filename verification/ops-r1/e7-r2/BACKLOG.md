@@ -1182,3 +1182,237 @@ Store ownership, refusal and lifecycle.
 
 - Operator receipt: `target/focused-rust-tests/20261209-175824-8fbdb5ead07948aba17465f5bdc77112/receipt.json`
 - Cross-file receipt: `target/focused-rust-tests/20261209-175921-d1cc264f86d8421fa071560a2101da34/receipt.json`
+
+### NgRx selector factories and explicit one-hop aliases
+
+Selector declaration publication binds direct, aliased and namespace
+factory calls through existing TypeScript value import evidence. Each
+candidate source is parsed once by the declaration collector. Selector
+refinement reuses the existing relative module lookup and admits one
+explicit named re-export, preserving the original declaration name and
+file. The reconciliation reuses each selector re-export lookup for its
+exact module and exported name. The destination read checks a recorded
+selector revision where available. The existing action refinement and
+wildcard and multi-hop boundaries are retained. Angular semantic
+generation 86 refreshes durable projections. All 14 tests in the focused
+declaration, refinement and lifecycle batch passed.
+
+- Declaration publication, 3 passed in 1.36s: `target/focused-rust-tests/20261209-183038-ddb7020e6836447296a894c0e9a70d17/receipt.json`
+- Cross-file refinement and lifecycle, 8 passed in 6.46s: `target/focused-rust-tests/20261209-183215-76254a7dac264a438845f59e2062332d/receipt.json`
+- Explicit one-hop re-exports, 3 passed in 4.22s: `target/focused-rust-tests/20261209-183223-4b4bf9dd19c14d5db944a49038f25f07/receipt.json`
+
+### NgRx action import and re-export identity
+
+Dispatch, effect handling and reducer trigger edges now share exact
+TypeScript value binding for direct named aliases and the same explicit
+one-hop re-export resolution used by selectors. Refinement keeps the
+original action name on the applicable endpoint and the original file.
+The action binder reuses one syntax tree per source; reconciliation
+reuses each exact named re-export lookup within the operation. Existing
+action declaration, object-action and runtime semantics remain separate.
+Angular semantic generation 87 refreshes durable projections. Focused
+shared refinement verification passed all three tests in 3.87s. The first
+action run passed seven tests and failed the former namespace barrel
+refusal assertion. The assertion now checks the original action endpoint
+for the newly supported explicit barrel. The action rerun passed all
+eight tests in 9.42s.
+
+- Shared re-export receipt: `target/focused-rust-tests/20261210-092243-3359027db1ba428999b17f0feed22d49/receipt.json`
+- Initial action receipt: `target/focused-rust-tests/20261210-091748-7c78cd83c4d74faeb422d4ea4067c23d/receipt.json`
+- Passing action receipt: `target/focused-rust-tests/20261210-092911-63209f007c9149eaa9acd7fc02a52cbf/receipt.json`
+
+### NgRx action and selector factory authority
+
+Production Action declarations now use the exact written NgRx value
+import for a direct top-level const initializer. Direct, aliased and
+namespace-qualified createAction calls use the same binder as Selector
+factory calls. Production relationships still use the existing Defines
+carrier and refinement. Legacy class Actions keep their existing
+authority. The Angular context shape retains its presentation behavior.
+The action pass uses its existing syntax tree, scans top-level
+declarations once and proves the factory on each candidate. Angular
+semantic generation 88 refreshes durable projections. All 12 focused tests
+passed across action refinement, selector publication and legacy Action
+publication.
+
+- Action refinement, 8 passed in 8.29s: `target/focused-rust-tests/20261210-094015-f4877a9f57944e6aa181ba78d53e2d81/receipt.json`
+- Selector declarations, 3 passed in 1.11s: `target/focused-rust-tests/20261210-094139-ad02b081dce24924b6f7328ca075cd86/receipt.json`
+- Legacy Action declaration, 1 passed in 1.73s: `target/focused-rust-tests/20261210-094142-5c70b9a38d43428fa6ddfc7fdebe8b47/receipt.json`
+
+### NgRx imported action operator authority
+
+Imported action refinement now requires the written `ofType` or `on`
+call to bind to the corresponding NgRx value export. A competing
+unproved occurrence of the same written operand and relation prevents
+the file-level candidate from borrowing proof. The pass uses its
+existing syntax tree and operation-local bindings. Dispatch receiver,
+local symbolic and object-action policies retain their existing paths.
+Angular semantic generation 89 refreshes durable projections. All 12
+focused action and shared re-export tests passed.
+
+- Action refinement, 9 passed in 9.42s: `target/focused-rust-tests/20261210-094400-c010048c9a184ddc875f3cf7357644b3/receipt.json`
+- Shared re-exports, 3 passed in 3.97s: `target/focused-rust-tests/20261210-094511-dbd415f4bf5946eda902fe485287663d/receipt.json`
+
+### NgRx written effect action outputs
+
+Production `ProducesAction` now uses the existing TypeScript import
+and Action declaration evidence. It walks the existing syntax tree once
+for supported effect initializers and inspects direct pipe operators for
+an exact RxJS `map` and a direct arrow return call. Local declared
+actions and exact direct-relative imports use their existing declaration
+and refinement paths. The Angular context presentation remains on its
+existing path. Arbitrary callback flow, effect options and runtime
+dispatch are outside the supported envelope. Angular semantic generation
+90 refreshes prior projections. All 13 focused action and shared
+re-export tests passed. The output regression verifies the original
+imported action endpoint and refusal for foreign maps, shadowing, and
+unsupported effect options.
+
+- Action refinement, 10 passed in 9.97s: `target/focused-rust-tests/20261210-095756-fe72900f2353455c9ac563d0e7d8e418/receipt.json`
+- Shared re-exports, 3 passed in 3.84s: `target/focused-rust-tests/20261210-095922-929f30ae29374df88b60262efe4314e3/receipt.json`
+
+The same effect output path now admits namespace-qualified factory and
+operator imports, single-return arrow blocks, and supported literal
+effect options. Disabled dispatch, competing keys and conditional
+return blocks do not establish an output. The operation still uses the
+existing source tree and Action refinement. Angular semantic generation
+91 refreshes earlier projections. The extended regression passed in
+2.88s.
+
+- Test receipt: `target/focused-rust-tests/20261210-100302-118453d9943f4d8c95d93f2682315f6d/receipt.json`
+
+### NgRx import, export and effect identity controls
+
+The shared TypeScript value binder checks for competing named or
+namespace imports before applying relative-module eligibility. NgRx
+direct export and one-hop refinement reject competing explicit exports
+and check recorded Action and Selector destination revisions where
+available. Written effect outputs require a source-owned declaration.
+Competing supported effect declarations with the same file-level name
+withhold the output association. The existing per-source walk and
+operation-local re-export reuse remain the ownership boundaries. Angular
+semantic generation 92 refreshes earlier projections. All 30 focused
+binding, action, selector and re-export regressions passed.
+
+- Value import binding, 9 passed: `target/focused-rust-tests/20261210-101157-66a208fe9fd84d9392d2f3ce8f0a13cc/receipt.json`
+- Action and effect refinement, 10 passed: `target/focused-rust-tests/20261210-101303-7a1ab1f929ee4ff7aec16a39b8ef8fad/receipt.json`
+- Selector refinement, 8 passed: `target/focused-rust-tests/20261210-101315-14206080a7b248808c540e3d76a40726/receipt.json`
+- One-hop re-exports, 3 passed: `target/focused-rust-tests/20261210-101322-f913dcf69d214674b57fdc4951ee1085/receipt.json`
+
+### NgRx reducer and effect ownership
+
+Imported action refinement now checks both the operator and its enclosing
+factory on the existing syntax tree. A reducer candidate requires direct
+`on` placement after the state argument of an exact `createReducer`
+call. An effect candidate requires a supported callback of an exact
+`createEffect` initializer. The existing output path shares the same
+native call and value import helpers. Dispatch ownership still comes
+from the existing receiver producer. Angular semantic generation 93
+refreshes durable projections. All 13 focused ownership and shared
+re-export tests passed.
+
+- Action ownership, 10 passed: `target/focused-rust-tests/20261210-103501-5864c20206c0482aac6c60d9c4a42ddb/receipt.json`
+- Shared re-exports, 3 passed: `target/focused-rust-tests/20261210-103529-6ff401c61ce74a0e88284df55602b557/receipt.json`
+
+### RxJS operator and combinator presentation
+
+RxJS pipe operator classification now uses the existing invocation
+argument spans and exact TypeScript value import binding. Aliased and
+namespace imports display the RxJS export name. Unproved calls retain a
+generic pipe marker. Static combinators use the same binding rules and
+ordered written argument spans. The extractor shares one syntax tree
+between these passes and keeps method-local pipe presentation. This
+changes marker production only, advancing Angular marker generation 7.
+Runtime receiver identity and canonical dependency relationships remain
+outside this presentation capability. All 30 focused tests passed.
+
+- RxJS extraction, 28 passed in 0.36s: `target/focused-rust-tests/20261210-110933-2886e03adaa64162acd1ba7a2ea8eec9/receipt.json`
+- RxJS binding and MCP presentation, 2 passed in 1.93s: `target/focused-rust-tests/20261210-111104-d2bfa6815dee47d09822a897eda25a52/receipt.json`
+
+### RxJS observable and subject initializers
+
+Creation calls and Subject constructors now use retained syntax
+boundaries and exact named or namespace value imports. This recognizes
+aliases and subjects without explicit type arguments. Written type
+arguments and initial values keep their full nested syntax. The
+initializer walk reuses the syntax tree used by pipes and combinators.
+The existing typed observable and service-call presentation paths
+retain their previous behavior. Angular marker generation 8 refreshes
+prior presentation output. All 31 focused extraction and MCP tests
+passed, including the new initializer binding regression.
+
+- RxJS extraction, 28 passed in 0.41s: `target/focused-rust-tests/20261210-121406-a1b6dd36667a491fa946c5f1994eb17e/receipt.json`
+- RxJS binding and MCP presentation, 3 passed in 1.87s: `target/focused-rust-tests/20261210-121519-5cba6afbc7e34ee38c174cae7116540b/receipt.json`
+
+### Angular signal and interop presentation
+
+The existing signal markers now use one syntax tree and the same exact
+TypeScript value callee binder as RxJS. Supported core and interop
+exports retain named or namespace aliases, exact declaration names and
+written nested type arguments. Effect markers support declarations,
+direct instance assignments and standalone calls. Foreign, type-only
+and shadowed bindings do not establish a marker. This changes context
+presentation only. Angular marker generation 9 refreshes older output.
+The signal and adjacent RxJS binding regression batch passed all 27
+tests.
+
+- Signal markers, 24 passed: `target/focused-rust-tests/20261210-121901-a7f4b0af6dad47a0b3c23330802ac404/receipt.json`
+- RxJS presentation, 3 passed: `target/focused-rust-tests/20261210-121959-abb2f2664dc54010a48cfaf25451f13a/receipt.json`
+
+### Reactive forms and Formly presentation
+
+Explicit form constructors in parsed TypeScript now use one syntax
+tree and the existing named and namespace import binder. Nested
+fragments, FormBuilder inference and malformed-source presentation
+retain their existing fallback paths. Formly withholds field identity
+for competing keys or unknown computed/spread properties and omits
+independently ambiguous metadata. Angular marker generation 10 refreshes
+prior presentation output. The first forms run stopped at compilation
+because a validator caller still used the prior candidate signature.
+The validator now uses the nested-fragment mode. All 50 reactive forms
+tests passed. Formly passed 19 tests and failed its opt-out fixture,
+which used a typed assignment fragment in place of a TypeScript
+declaration. The fixture now supplies valid Formly and signal
+declarations to exercise configuration isolation. All 20 Formly tests
+passed on rerun.
+
+- Initial receipt: `target/focused-rust-tests/20261210-122532-948c21e303194fbb8de458f111fbcbfa/receipt.json`
+- Reactive forms receipt: `target/focused-rust-tests/20261210-122756-f4a7bbc4080645ea91ffdf9721059376/receipt.json`
+- Initial Formly receipt: `target/focused-rust-tests/20261210-122903-f25c4d1785f0451a866e250ea118aa30/receipt.json`
+- Passing Formly receipt: `target/focused-rust-tests/20261210-123223-4ba0e6a80e834e9a9011b9ed59546bce/receipt.json`
+
+### TestBed configuration and component observations
+
+TestBed presentation and existing symbolic component observations use
+the same syntax and receiver-binding checks. Native named and namespace
+imports are recognized. Unclaimed bare TestBed spelling retains its
+legacy symbolic presentation, and the filename convention remains
+independent. Configuration summaries use direct object properties and
+written identifier entries for providers, imports and declarations.
+Competing keys and uncertain object structure withhold affected
+summaries. No canonical testing relationship is introduced. Angular
+marker generation 11 and semantic generation 94 refresh old results.
+The first two filters matched zero tests. The parent `#[path]`
+declaration places the tests under `angular_meta::tests::testing`.
+The corrected run passed all 32 tests, including the exact TestBed
+configuration and component regression.
+
+- Test receipt: `target/focused-rust-tests/20261210-124617-33425f99bb5c4b90bc6c94b00ae41ee6/receipt.json`
+
+### HttpClient observable presentation
+
+HTTP initializer markers now require a same-class HttpClient receiver
+through a supported constructor parameter property or exact native
+`inject(HttpClient)` field. Markers preserve the written method and
+argument expressions. The extraction reuses the RxJS initializer tree
+and existing type and value binding mechanics. Legacy lexical HTTP
+and service-call guesses no longer supply observable origin labels.
+Existing functional interceptor injection edges remain on their
+admitted path. Interceptor registration and runtime request behavior
+remain separate. Angular marker generation 12 refreshes prior
+presentation output. All 38 focused HTTP, RxJS and type import tests
+passed.
+
+- RxJS extraction, 28 passed: `target/focused-rust-tests/20261210-125551-a3f4b091585342fe94fc53de96e6a19b/receipt.json`
+- HTTP and RxJS presentation, 4 passed: `target/focused-rust-tests/20261210-125657-ec6d4e103bbe4a2ea9f318e320936602/receipt.json`
+- Type import binding, 6 passed: `target/focused-rust-tests/20261210-125701-344a04fff527439d9afa5602c83631a4/receipt.json`

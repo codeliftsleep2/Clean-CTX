@@ -1,6 +1,10 @@
 // RxJS pipe-chain and static-combinator extraction.
 
 use super::{CombinatorDecl, ObservableDecl, PipeChain, PipeOperator, RxJsKind, RxShape};
+use crate::ir::invocation_evidence::{
+    InvocationEvidenceView, InvocationOccurrence, SourceSpan, WrittenCallee,
+};
+use crate::ir::typescript_value_import_binding::bind_value_callee_in_tree;
 use crate::meta_util::LexicalRegions;
 
 /// Structural pipe discovery and ordered argument boundaries. Owner resolution
@@ -9,9 +13,14 @@ pub(super) fn extract_pipe_chains(
     source: &str,
     shape: &mut RxShape,
     lexical_regions: &LexicalRegions,
-    evidence: &crate::ir::invocation_evidence::InvocationEvidenceView<'_>,
+    evidence: &InvocationEvidenceView<'_>,
+    root: Option<tree_sitter::Node<'_>>,
 ) {
-    use crate::ir::invocation_evidence::WrittenCallee;
+    let calls: std::collections::BTreeMap<_, _> = evidence
+        .occurrences()
+        .iter()
+        .map(|call| (call.span(), call))
+        .collect();
     let mut pipes = evidence
         .occurrences()
         .iter()
@@ -36,10 +45,11 @@ pub(super) fn extract_pipe_chains(
             .arguments()
             .iter()
             .filter_map(|argument| {
-                evidence
-                    .slice(argument.span())
-                    .ok()
-                    .and_then(parse_operator)
+                let written = evidence.slice(argument.span()).ok()?;
+                let bound = calls
+                    .get(&argument.span())
+                    .and_then(|call| rx_import(evidence, source, root?, call));
+                parse_operator(written, bound.as_deref())
             })
             .collect::<Vec<_>>();
         if operators.is_empty() {
@@ -137,7 +147,7 @@ fn method_name_before_brace(source: &str, brace: usize) -> Option<String> {
 }
 
 /// Parse a single operator expression (e.g. `switchMap(x => x.getUsers())`).
-fn parse_operator(op_text: &str) -> Option<PipeOperator> {
+fn parse_operator(op_text: &str, bound: Option<&str>) -> Option<PipeOperator> {
     let trimmed = op_text.trim().trim_end_matches(')').trim();
     if trimmed.is_empty() {
         return None;
@@ -153,7 +163,7 @@ fn parse_operator(op_text: &str) -> Option<PipeOperator> {
     }
 
     // Determine the RxJsKind from the operator name
-    let kind = operator_to_kind(name);
+    let kind = bound.map_or(RxJsKind::PipeRx, operator_to_kind);
 
     // Build arg summary (High fidelity only — we store it but
     // the caller decides fidelity)
@@ -175,7 +185,7 @@ fn parse_operator(op_text: &str) -> Option<PipeOperator> {
 
     Some(PipeOperator {
         kind,
-        operator_name: name.to_string(),
+        operator_name: bound.unwrap_or(name).to_string(),
         arg_summary,
     })
 }
@@ -200,70 +210,58 @@ fn operator_to_kind(name: &str) -> RxJsKind {
     }
 }
 
-/// Extract static combinator calls from the source.
-///
-/// Detects top-level calls to:
-/// - `combineLatest([a$, b$])`
-/// - `forkJoin([a$, b$])`
-/// - `merge(a$, b$)`
-/// - `zip(a$, b$)`
-/// - `race(a$, b$)`
+/// Extract supported native combinators with exact written argument boundaries.
 pub(super) fn extract_combinators(
     source: &str,
     shape: &mut RxShape,
-    lexical_regions: &LexicalRegions,
+    evidence: &InvocationEvidenceView<'_>,
+    root: tree_sitter::Node<'_>,
 ) {
-    let combinator_names = ["combineLatest", "forkJoin", "merge", "zip", "race"];
-
-    // Multi-line aware: scan the whole source for `name(` and collect
-    // the full call body (which may span multiple lines) by tracking
-    // bracket depth.
-    for name in &combinator_names {
-        let pattern = format!("{}(", name);
-        let mut search_from = 0;
-        while let Some(idx) = source[search_from..].find(&pattern) {
-            let abs_idx = search_from + idx;
-
-            // Skip matches inside comment lines (`// ...` or `* ...`).
-            let line_start = source[..abs_idx].rfind('\n').map(|i| i + 1).unwrap_or(0);
-            let line = &source[line_start..abs_idx];
-            let line_trim = line.trim_start();
-            if line_trim.starts_with("//") || line_trim.starts_with('*') {
-                search_from = abs_idx + pattern.len();
-                continue;
-            }
-
-            // Round-11 audit: reject matches inside trailing comments, block
-            // comments, or string literals (e.g. a `combineLatest(` inside a
-            // string literal or a trailing `// combineLatest(...)` comment).
-            if lexical_regions.contains(abs_idx) {
-                search_from = abs_idx + pattern.len();
-                continue;
-            }
-
-            // Collect the full call body (up to matching close paren).
-            let after_start = abs_idx + pattern.len();
-            let (body, end_offset) =
-                crate::angular_meta::util::collect_call_body(&source[after_start..]);
-
-            // Extract arguments from the body. Use depth-aware splitting so
-            // commas inside object literals or nested calls (e.g.
-            // `combineLatest([a$, b$], { ... })`) do NOT fragment the args.
-            let args: Vec<String> = crate::angular_meta::util::split_top_level(&body, ',')
-                .into_iter()
-                .map(|s| s.trim().trim_end_matches(')').trim().to_string())
-                .filter(|s| !s.is_empty() && *s != "[" && *s != "]")
-                .collect();
-
-            shape.combinators.push(CombinatorDecl {
-                kind: RxJsKind::Combine,
-                name: name.to_string(),
-                args,
-            });
-
-            // Advance past the whole call (including its close paren) using
-            // the standardized end_offset contract.
-            search_from = after_start + end_offset;
+    let mut covered_until = 0;
+    for call in evidence.occurrences() {
+        if call.span().start_byte() < covered_until {
+            continue;
         }
+        let Some(name) = rx_import(evidence, source, root, call).filter(|name| {
+            matches!(
+                name.as_str(),
+                "combineLatest" | "forkJoin" | "merge" | "zip" | "race"
+            )
+        }) else {
+            continue;
+        };
+        let Some(args) = call
+            .arguments()
+            .iter()
+            .map(|argument| evidence.slice(argument.span()).ok().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        covered_until = call.span().end_byte();
+        shape.combinators.push(CombinatorDecl {
+            kind: RxJsKind::Combine,
+            name,
+            args,
+        });
     }
+}
+
+fn rx_import(
+    evidence: &InvocationEvidenceView<'_>,
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    call: &InvocationOccurrence,
+) -> Option<String> {
+    let (span, member) = match call.callee() {
+        WrittenCallee::Free { terminal } => (*terminal, false),
+        WrittenCallee::Member { receiver, terminal } => (
+            SourceSpan::new(receiver.start_byte(), terminal.end_byte()).ok()?,
+            true,
+        ),
+        WrittenCallee::Unsupported { .. } => return None,
+    };
+    let (module, name) =
+        bind_value_callee_in_tree(evidence.source_id(), source, root, span, member)?;
+    matches!(module.as_str(), "rxjs" | "rxjs/operators").then_some(name)
 }

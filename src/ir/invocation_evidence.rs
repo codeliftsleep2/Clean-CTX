@@ -317,6 +317,10 @@ pub(crate) struct InvocationEvidenceView<'a> {
 }
 
 impl<'a> InvocationEvidenceView<'a> {
+    pub(crate) fn source_id(&self) -> &str {
+        self.evidence.source_id()
+    }
+
     pub(crate) fn occurrences(&self) -> &[InvocationOccurrence] {
         &self.evidence.occurrences
     }

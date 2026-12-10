@@ -73,11 +73,25 @@ pub(crate) fn bind_type_reference_to_named_import(
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
     let tree = parser.parse(source, None)?;
-    if tree.root_node().has_error() {
+    bind_type_reference_to_named_import_in_tree(
+        source_id,
+        source,
+        type_reference_span,
+        tree.root_node(),
+    )
+}
+
+pub(crate) fn bind_type_reference_to_named_import_in_tree(
+    source_id: &str,
+    source: &str,
+    type_reference_span: SourceSpan,
+    root: tree_sitter::Node<'_>,
+) -> Option<TypeImportBinding> {
+    if root.has_error() {
         return None;
     }
 
-    let reference = tree.root_node().named_descendant_for_byte_range(
+    let reference = root.named_descendant_for_byte_range(
         type_reference_span.start_byte(),
         type_reference_span.end_byte(),
     )?;
@@ -95,12 +109,12 @@ pub(crate) fn bind_type_reference_to_named_import(
         return None;
     }
     let name = head.utf8_text(source.as_bytes()).ok()?;
-    if has_type_space_collision(tree.root_node(), name, source.as_bytes()) {
+    if has_type_space_collision(root, name, source.as_bytes()) {
         return None;
     }
 
     let mut imports = Vec::new();
-    collect_matching_imports(tree.root_node(), name, source.as_bytes(), &mut imports);
+    collect_matching_imports(root, name, source.as_bytes(), &mut imports);
     let [(statement, binding, module)] = imports.as_slice() else {
         return None;
     };

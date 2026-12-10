@@ -1,8 +1,7 @@
 //! Angular TestBed + Vitest source-shape extraction.
 //!
-//! This detector is independent of Angular decorators. It deliberately uses
-//! conservative string scanning and the shared meta-layer delimiter helpers;
-//! it does not parse or evaluate TypeScript expressions.
+//! TestBed uses written syntax and import evidence. Suite and spy summaries
+//! use the existing lexical presentation rules.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -11,6 +10,9 @@ use crate::angular_meta::phi::PhiMarker;
 use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::meta_util::LexicalRegions;
+
+#[path = "testing_test_bed.rs"]
+mod test_bed;
 
 /// Marker vocabulary emitted by the Angular testing meta-layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -154,7 +156,7 @@ pub(crate) fn extract_testing_shape_with_regions(
     let tests = collect_literal_calls(source, "it", lexical_regions);
     let describe_count = describes.len();
     let test_count = tests.len();
-    let test_bed = extract_test_bed_summaries(source, lexical_regions);
+    let test_bed = test_bed::summaries(source);
     let spies = extract_vitest_spies(source, lexical_regions);
     let shape = TestingShape {
         describe_count,
@@ -172,19 +174,7 @@ pub fn extract_testing_semantic_edges(source: &str, path: &Path) -> Vec<Semantic
     if !is_testing_source(source, path) {
         return Vec::new();
     }
-    let lexical_regions = LexicalRegions::new(source);
-    extract_testing_semantic_edges_with_regions(source, path, &lexical_regions)
-}
-
-pub(crate) fn extract_testing_semantic_edges_with_regions(
-    source: &str,
-    path: &Path,
-    lexical_regions: &LexicalRegions,
-) -> Vec<SemanticEdge> {
-    if !is_testing_source(source, path) {
-        return Vec::new();
-    }
-    let explicit = create_component_candidates(source, lexical_regions);
+    let explicit = test_bed::components(source);
     let filename = component_from_spec_path(path);
 
     let targets: Vec<String> = if explicit.is_empty() {
@@ -332,78 +322,6 @@ fn describe_hierarchy(calls: Vec<LiteralCall>) -> Vec<String> {
     result
 }
 
-fn extract_test_bed_summaries(source: &str, lexical_regions: &LexicalRegions) -> Vec<String> {
-    let needle = "TestBed.configureTestingModule(";
-    call_positions(source, needle, lexical_regions)
-        .into_iter()
-        .filter_map(|start| {
-            let open = start + needle.len() - 1;
-            let close = find_matching(source, open, '(', ')')?;
-            let object_start = source[open + 1..close].find('{')? + open + 1;
-            let object_end = find_matching(source, object_start, '{', '}')?;
-            let object = &source[object_start + 1..object_end];
-            let providers = extract_array_property(object, "providers");
-            let imports = extract_array_property(object, "imports");
-            let mut parts = Vec::new();
-            if !providers.is_empty() {
-                parts.push(format!("providers=[{}]", providers.join(",")));
-            }
-            if !imports.is_empty() {
-                parts.push(format!("imports=[{}]", imports.join(",")));
-            }
-            (!parts.is_empty()).then(|| parts.join(" "))
-        })
-        .collect()
-}
-
-fn extract_array_property(object: &str, property: &str) -> Vec<String> {
-    let mut offset = 0;
-    while let Some(relative) = object[offset..].find(property) {
-        let start = offset + relative;
-        let after = start + property.len();
-        let tail = object[after..].trim_start();
-        if !tail.starts_with(':') {
-            offset = after;
-            continue;
-        }
-        let colon = object[after..].find(':').unwrap_or(0) + after;
-        let Some(open_relative) = object[colon + 1..].find('[') else {
-            return Vec::new();
-        };
-        let open = colon + 1 + open_relative;
-        let Some(close) = find_matching(object, open, '[', ']') else {
-            return Vec::new();
-        };
-        return stable_array_values(&object[open + 1..close]);
-    }
-    Vec::new()
-}
-
-fn stable_array_values(array: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    for entry in crate::angular_meta::util::split_top_level(array, ',') {
-        let entry = entry.trim();
-        let candidate = if entry.starts_with('{') {
-            extract_provider_token(entry)
-        } else {
-            identifier_like(entry).then(|| entry.to_string())
-        };
-        if let Some(candidate) = candidate
-            && !values.contains(&candidate)
-        {
-            values.push(candidate);
-        }
-    }
-    values
-}
-
-fn extract_provider_token(entry: &str) -> Option<String> {
-    let provide = entry.find("provide")? + "provide".len();
-    let colon = entry[provide..].find(':')? + provide;
-    let token = entry[colon + 1..].split([',', '}']).next()?.trim();
-    identifier_like(token).then(|| token.to_string())
-}
-
 fn extract_vitest_spies(source: &str, lexical_regions: &LexicalRegions) -> Vec<String> {
     let mut spies = BTreeSet::new();
     for start in call_positions(source, "vi.fn(", lexical_regions) {
@@ -463,25 +381,6 @@ fn assignment_target_before(source: &str, end: usize) -> Option<&str> {
         .filter(|name| identifier_like(name))
 }
 
-fn create_component_candidates(source: &str, lexical_regions: &LexicalRegions) -> BTreeSet<String> {
-    let mut candidates = BTreeSet::new();
-    for start in call_positions(source, "TestBed.createComponent(", lexical_regions) {
-        if source[..start].ends_with('$') {
-            continue;
-        }
-        let argument = start + "TestBed.createComponent(".len();
-        let tail = source[argument..].trim_start();
-        let end = tail
-            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'))
-            .unwrap_or(tail.len());
-        let candidate = &tail[..end];
-        if type_name(candidate) && tail[end..].trim_start().starts_with([',', ')']) {
-            candidates.insert(candidate.to_string());
-        }
-    }
-    candidates
-}
-
 fn component_from_spec_path(path: &Path) -> Option<String> {
     let filename = path.file_name()?.to_str()?;
     let stem = filename.strip_suffix(".component.spec.ts")?;
@@ -511,14 +410,6 @@ fn identifier_like(value: &str) -> bool {
 
 fn identifier_path(value: &str) -> bool {
     !value.is_empty() && value.split('.').all(identifier_like)
-}
-
-fn type_name(value: &str) -> bool {
-    identifier_like(value)
-        && value
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_ascii_uppercase())
 }
 
 fn find_matching(source: &str, open: usize, opening: char, closing: char) -> Option<usize> {

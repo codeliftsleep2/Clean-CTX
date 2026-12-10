@@ -492,6 +492,7 @@ pub(super) fn evaluate_owned(
             &context.path.to_string_lossy(),
             context.source,
             semantic_edges,
+            context.ngrx_class_actions.unwrap_or(&[]),
         );
         if let Some(shape) = ngrx_shape.as_ref() {
             semantic_edges.extend(crate::angular_meta::ngrx::direct_imports::candidates(
@@ -530,10 +531,9 @@ pub(super) fn evaluate_owned(
         .unwrap_or(true)
     {
         semantic_edges.extend(
-            crate::angular_meta::testing::extract_testing_semantic_edges_with_regions(
+            crate::angular_meta::testing::extract_testing_semantic_edges(
                 context.source,
                 context.path,
-                context.lexical_regions,
             ),
         );
     }

@@ -1,23 +1,52 @@
 //! Candidate refinement for exact direct-relative imported Action references.
 
 use crate::ir::invocation_evidence::SourceSpan;
-use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
-use std::collections::BTreeSet;
+use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+use std::collections::BTreeMap;
+use std::collections::{BTreeSet, HashMap};
+
+#[cfg(feature = "angular")]
+#[path = "effect_action_outputs.rs"]
+mod effect_outputs;
 
 #[derive(Default)]
 struct ActionBindings {
     resolved: Vec<(SemanticRelation, String, String, String)>,
     imported_names: BTreeSet<String>,
     namespaces: BTreeSet<String>,
+    declarations: Vec<String>,
+    outputs: Vec<SemanticEdge>,
+    unresolved: HashMap<SemanticRelation, BTreeSet<String>>,
 }
 
 #[cfg(feature = "angular")]
 pub(crate) fn refine_candidates(
     source_id: &str,
     source: &str,
-    edges: Vec<SemanticEdge>,
+    mut edges: Vec<SemanticEdge>,
+    class_actions: &[super::legacy::ClassActionEvidence],
 ) -> Vec<SemanticEdge> {
     let bindings = action_bindings(source_id, source);
+    edges.retain(|edge| {
+        edge.relation != SemanticRelation::ProducesAction
+            && (edge.relation != SemanticRelation::Defines
+                || edge.subject.domain != "ngrx"
+                || edge.subject.entity_type != "Action"
+                || class_actions
+                    .iter()
+                    .any(|decl| decl.name == edge.subject.name))
+    });
+    edges.extend(bindings.outputs);
+    edges.extend(bindings.declarations.iter().map(|name| {
+        let action = EntityRef::new("ngrx", "Action", name);
+        SemanticEdge {
+            relation: SemanticRelation::Defines,
+            subject: action.clone(),
+            object: action,
+            layer: "ngrx",
+            call_evidence: None,
+        }
+    }));
     edges
         .into_iter()
         .filter_map(|mut edge| {
@@ -26,6 +55,13 @@ pub(crate) fn refine_candidates(
                 SemanticRelation::TriggersReducer => &mut edge.subject,
                 _ => return Some(edge),
             };
+            if bindings
+                .unresolved
+                .get(&edge.relation)
+                .is_some_and(|names| names.contains(&action.name))
+            {
+                return None;
+            }
             if let Some((_, _, imported_name, module)) =
                 bindings
                     .resolved
@@ -68,6 +104,9 @@ fn action_bindings(source_id: &str, source: &str) -> ActionBindings {
     let mut occurrences = Vec::new();
     collect_action_occurrences(tree.root_node(), source.as_bytes(), &mut occurrences);
     let mut result = ActionBindings::default();
+    let root = tree.root_node();
+    result.declarations = action_declarations(source_id, source, root);
+    result.outputs = effect_outputs::project(source_id, source, root, &result.declarations);
     collect_imported_names(
         tree.root_node(),
         source.as_bytes(),
@@ -75,20 +114,32 @@ fn action_bindings(source_id: &str, source: &str) -> ActionBindings {
         &mut result.namespaces,
     );
     for (relation, node) in occurrences {
+        let Ok(written_name) = node.utf8_text(source.as_bytes()) else {
+            continue;
+        };
+        let imported = result.imported_names.contains(written_name)
+            || written_name
+                .split_once('.')
+                .is_some_and(|(namespace, _)| result.namespaces.contains(namespace.trim()));
+        if !imported {
+            continue;
+        }
+        if !proved_action_operator(source_id, source, root, node, relation) {
+            result
+                .unresolved
+                .entry(relation)
+                .or_default()
+                .insert(written_name.to_owned());
+            continue;
+        }
         let Ok(span) = SourceSpan::new(node.start_byte(), node.end_byte()) else {
             continue;
         };
         if let Some(binding) =
-            crate::ir::typescript_value_import_binding::bind_direct_named_value_import(
-                source_id, source, span,
+            crate::ir::typescript_value_import_binding::bind_named_value_import_in_tree(
+                source_id, source, span, true, true, root,
             )
         {
-            if binding.source_id != source_id
-                || binding.source_hash != crate::cache::content_hash(source.as_bytes())
-                || binding.reference_span != span
-            {
-                continue;
-            }
             let item = (
                 relation,
                 binding.local_name,
@@ -101,18 +152,17 @@ fn action_bindings(source_id: &str, source: &str) -> ActionBindings {
             continue;
         }
         let Some(binding) =
-            crate::ir::typescript_value_import_binding::bind_direct_namespace_value_import(
-                source_id, source, span,
+            crate::ir::typescript_value_import_binding::bind_namespace_value_import_in_tree(
+                source_id, source, span, true, root,
             )
         else {
+            result
+                .unresolved
+                .entry(relation)
+                .or_default()
+                .insert(written_name.to_owned());
             continue;
         };
-        if binding.source_id != source_id
-            || binding.source_hash != crate::cache::content_hash(source.as_bytes())
-            || binding.reference_span != span
-        {
-            continue;
-        }
         let item = (
             relation,
             format!("{}.{}", binding.namespace_name, binding.imported_name),
@@ -124,6 +174,142 @@ fn action_bindings(source_id: &str, source: &str) -> ActionBindings {
         }
     }
     result
+}
+
+#[cfg(feature = "angular")]
+fn proved_action_operator(
+    source_id: &str,
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    argument: tree_sitter::Node<'_>,
+    relation: SemanticRelation,
+) -> bool {
+    let (module, name) = match relation {
+        SemanticRelation::HandlesAction => ("@ngrx/effects", "ofType"),
+        SemanticRelation::TriggersReducer => ("@ngrx/store", "on"),
+        // The existing dispatch producer owns Store receiver eligibility.
+        _ => return true,
+    };
+    let Some(operator_call) = argument.parent().and_then(|args| args.parent()) else {
+        return false;
+    };
+    let Some((operator, _)) = effect_outputs::call(operator_call) else {
+        return false;
+    };
+    if !effect_outputs::is_import(source_id, source, root, operator, &[module], name) {
+        return false;
+    }
+    let owner = if relation == SemanticRelation::TriggersReducer {
+        first_argument_owner(operator_call, false)
+    } else {
+        effect_factory_owner(operator_call)
+    };
+    let factory = if relation == SemanticRelation::TriggersReducer {
+        "createReducer"
+    } else {
+        "createEffect"
+    };
+    owner
+        .and_then(effect_outputs::call)
+        .is_some_and(|(callee, _)| {
+            effect_outputs::is_import(source_id, source, root, callee, &[module], factory)
+        })
+}
+
+#[cfg(feature = "angular")]
+fn first_argument_owner(node: tree_sitter::Node<'_>, first: bool) -> Option<tree_sitter::Node<'_>> {
+    let arguments = node
+        .parent()
+        .filter(|parent| parent.kind() == "arguments")?;
+    let first_argument = arguments
+        .named_children(&mut arguments.walk())
+        .find(|child| child.kind() != "comment")?;
+    let owner = arguments
+        .parent()
+        .filter(|owner| owner.kind() == "call_expression")?;
+    (owner.child_by_field_name("arguments") == Some(arguments) && first == (first_argument == node))
+        .then_some(owner)
+}
+
+#[cfg(feature = "angular")]
+fn effect_factory_owner(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    let mut current = node.parent();
+    while let Some(ancestor) = current {
+        match ancestor.kind() {
+            "arrow_function" => {
+                if let Some(owner) = first_argument_owner(ancestor, true)
+                    && owner.parent().is_some_and(|declaration| {
+                        matches!(
+                            declaration.kind(),
+                            "variable_declarator" | "public_field_definition"
+                        ) && declaration.child_by_field_name("value") == Some(owner)
+                    })
+                {
+                    return Some(owner);
+                }
+            }
+            "function_expression"
+            | "function_declaration"
+            | "method_definition"
+            | "generator_function"
+            | "generator_function_declaration" => return None,
+            _ => {}
+        }
+        current = ancestor.parent();
+    }
+    None
+}
+
+#[cfg(feature = "angular")]
+fn action_declarations(source_id: &str, source: &str, root: tree_sitter::Node<'_>) -> Vec<String> {
+    let mut declarations = BTreeMap::new();
+    for statement in root.named_children(&mut root.walk()) {
+        let declaration = if statement.kind() == "export_statement" {
+            statement.child_by_field_name("declaration")
+        } else {
+            Some(statement)
+        };
+        let Some(declaration) = declaration.filter(|node| node.kind() == "lexical_declaration")
+        else {
+            continue;
+        };
+        let is_const = declaration
+            .children(&mut declaration.walk())
+            .any(|child| child.kind() == "const");
+        for variable in declaration.named_children(&mut declaration.walk()) {
+            let Some(name) = variable
+                .child_by_field_name("name")
+                .filter(|node| node.kind() == "identifier")
+                .and_then(|node| node.utf8_text(source.as_bytes()).ok())
+            else {
+                continue;
+            };
+            let proved = is_const
+                && variable
+                    .child_by_field_name("value")
+                    .filter(|node| node.kind() == "call_expression")
+                    .and_then(|call| call.child_by_field_name("function"))
+                    .and_then(|callee| {
+                        super::selector_declarations::factory_import_span(
+                            source_id,
+                            source,
+                            root,
+                            callee,
+                            &["createAction"],
+                        )
+                    })
+                    .is_some();
+            declarations
+                .entry(name)
+                .and_modify(|unique| *unique = false)
+                .or_insert(proved);
+        }
+    }
+    declarations
+        .into_iter()
+        .filter(|(_, proved)| *proved)
+        .map(|(name, _)| name.to_owned())
+        .collect()
 }
 
 #[cfg(feature = "angular")]

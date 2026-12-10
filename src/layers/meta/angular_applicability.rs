@@ -30,7 +30,7 @@ fn applies(context: &super::MetaLayerContext<'_>) -> Option<bool> {
         .map(|config| config.formly.enabled)
         .unwrap_or(true);
     let applicable = is_angular
-        || crate::angular_meta::rx::has_rxjs_imports(context.source)
+        || crate::angular_meta::rx::has_rx_context_imports(context.source)
         || crate::angular_meta::ngrx::has_ngrx_imports(context.source)
         || crate::angular_meta::ngrx::discriminants::has_switch_action_type_handlers(
             context.source,

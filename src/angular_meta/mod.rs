@@ -332,7 +332,7 @@ pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence(
     // Detect Signals independently — modern Angular components use
     // signal()/computed()/effect() without decorators.
     let signal_shape = if signals_enabled {
-        signals::extract_signal_shape_with_regions(source_code, fidelity, lexical_regions)
+        signals::extract_signal_shape(source_code, fidelity)
     } else {
         None
     };

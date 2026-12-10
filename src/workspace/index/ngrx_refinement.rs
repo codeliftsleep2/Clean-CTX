@@ -3,7 +3,7 @@ use super::edges::{EdgeKey, StoredEdge};
 mod export_evidence;
 use super::{WorkspaceIndex, entity_key};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
-use export_evidence::{exports_const, exports_function};
+use export_evidence::{exports_const, exports_function, named_reexport};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -132,6 +132,7 @@ impl WorkspaceIndex {
             }
         }
 
+        let mut named_reexports = BTreeMap::new();
         for (asserting_file, mut edge) in candidates {
             if edge.layer == crate::angular_meta::ngrx::object_actions::DISPATCH_LAYER {
                 let Some(target) =
@@ -264,21 +265,27 @@ impl WorkspaceIndex {
             let Some(import_target) = resolve_typescript_module(&asserting_file, module) else {
                 continue;
             };
-            let target = if self.has_exact_exported_declaration(imported_entity, &import_target) {
-                import_target
+            let (target, original_name) = if self
+                .has_exact_exported_declaration(imported_entity, &import_target)
+            {
+                (import_target, imported_entity.name.clone())
             } else {
-                let Some(next_module) =
-                    one_hop_named_reexport(&import_target, &imported_entity.name)
-                else {
+                let reexport = named_reexports
+                    .entry((import_target.clone(), imported_entity.name.clone()))
+                    .or_insert_with(|| named_reexport(&import_target, &imported_entity.name))
+                    .clone();
+                let Some((next_module, original_name)) = reexport else {
                     continue;
                 };
                 let Some(target) = resolve_typescript_module(&import_target, &next_module) else {
                     continue;
                 };
-                if !self.has_exact_exported_declaration(imported_entity, &target) {
+                let mut original = imported_entity.clone();
+                original.name.clone_from(&original_name);
+                if !self.has_exact_exported_declaration(&original, &target) {
                     continue;
                 }
-                target
+                (target, original_name)
             };
             if target == asserting_file {
                 continue;
@@ -286,11 +293,13 @@ impl WorkspaceIndex {
             edge.subject.file = Some(asserting_file.clone());
             if imported_entity_is_subject {
                 edge.subject.file = Some(target);
+                edge.subject.name = original_name;
                 edge.object
                     .file
                     .get_or_insert_with(|| asserting_file.clone());
             } else {
                 edge.object.file = Some(target);
+                edge.object.name = original_name;
             }
             edge.layer = "ngrx";
             self.insert_refined_edge(&asserting_file, edge);
@@ -378,7 +387,13 @@ impl WorkspaceIndex {
             .filter(|declaration| declaration.file.as_deref() == Some(target))
             .count()
             == 1
-            && exports_const(target, &entity.name)
+            && exports_const(
+                target,
+                &entity.name,
+                (matches!(entity.entity_type, "Selector" | "Action"))
+                    .then(|| self.semantic_projection_source_hash(target))
+                    .flatten(),
+            )
     }
 
     fn insert_refined_edge(&mut self, asserting_file: &str, edge: SemanticEdge) {
@@ -439,113 +454,6 @@ fn resolve_candidate_target(asserting_file: &str, module: Option<&str>) -> Optio
     } else {
         resolve_typescript_module(asserting_file, module)
     }
-}
-
-fn one_hop_named_reexport(path: &str, name: &str) -> Option<String> {
-    #[cfg(test)]
-    crate::work_observations_af_perf_002::update(|s| s.ngrx_reexport_reads += 1);
-    let source = std::fs::read_to_string(path).ok()?;
-    let language = crate::compression::language::safe_typescript_language()?;
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).ok()?;
-    #[cfg(test)]
-    crate::work_observations_af_perf_002::update(|s| s.ngrx_reexport_parses += 1);
-    let tree = parser.parse(&source, None)?;
-    if tree.root_node().has_error() {
-        return None;
-    }
-    let root = tree.root_node();
-    let source_bytes = source.as_bytes();
-    if exported_local_occurrences(root, name, source_bytes) != 1 {
-        return None;
-    }
-    let mut modules = Vec::new();
-    collect_named_import_modules(root, name, source_bytes, &mut modules);
-    let [module] = modules.as_slice() else {
-        return None;
-    };
-    Some(module.clone())
-}
-
-fn exported_local_occurrences(node: tree_sitter::Node<'_>, name: &str, source: &[u8]) -> usize {
-    if node.kind() == "export_statement" {
-        if node.child_by_field_name("source").is_some() {
-            return 0;
-        }
-        return count_unaliased_specifiers(node, name, source);
-    }
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor)
-        .map(|child| exported_local_occurrences(child, name, source))
-        .sum()
-}
-
-fn count_unaliased_specifiers(node: tree_sitter::Node<'_>, name: &str, source: &[u8]) -> usize {
-    if node.kind() == "export_specifier" {
-        return usize::from(
-            node.child_by_field_name("alias").is_none()
-                && node
-                    .child_by_field_name("name")
-                    .and_then(|identifier| identifier.utf8_text(source).ok())
-                    == Some(name),
-        );
-    }
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor)
-        .map(|child| count_unaliased_specifiers(child, name, source))
-        .sum()
-}
-
-fn collect_named_import_modules(
-    node: tree_sitter::Node<'_>,
-    name: &str,
-    source: &[u8],
-    modules: &mut Vec<String>,
-) {
-    if node.kind() == "import_statement" {
-        if node
-            .children(&mut node.walk())
-            .any(|child| child.kind() == "type")
-        {
-            return;
-        }
-        let Some(module) = node
-            .child_by_field_name("source")
-            .and_then(|string| string.named_child(0))
-            .and_then(|fragment| fragment.utf8_text(source).ok())
-            .filter(|module| module.starts_with("./") || module.starts_with("../"))
-        else {
-            return;
-        };
-        if count_unaliased_import_specifiers(node, name, source) == 1 {
-            modules.push(module.to_owned());
-        }
-        return;
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        collect_named_import_modules(child, name, source, modules);
-    }
-}
-
-fn count_unaliased_import_specifiers(
-    node: tree_sitter::Node<'_>,
-    name: &str,
-    source: &[u8],
-) -> usize {
-    if node.kind() == "import_specifier" {
-        return usize::from(
-            node.child_by_field_name("alias").is_none()
-                && node
-                    .child_by_field_name("name")
-                    .and_then(|identifier| identifier.utf8_text(source).ok())
-                    == Some(name),
-        );
-    }
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor)
-        .map(|child| count_unaliased_import_specifiers(child, name, source))
-        .sum()
 }
 
 fn resolve_typescript_module(asserting_file: &str, module: &str) -> Option<String> {

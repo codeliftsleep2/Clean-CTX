@@ -38,9 +38,9 @@ use std::path::Path;
 /// Increment marker and semantic generations independently when identical
 /// Angular inputs change that producer's durable markers or semantic edges.
 #[cfg(feature = "angular")]
-pub(crate) const ANGULAR_MARKER_PRODUCER_GENERATION: u32 = 6;
+pub(crate) const ANGULAR_MARKER_PRODUCER_GENERATION: u32 = 12;
 #[cfg(feature = "angular")]
-pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 85;
+pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 94;
 
 /// Structured output of a single meta-layer pass.
 ///
@@ -280,7 +280,7 @@ impl MetaLayer for AngularMetaLayer {
             .map(|m| m.formly.enabled)
             .unwrap_or(true);
         crate::angular_meta::detect::is_angular_file(source)
-            || crate::angular_meta::rx::has_rxjs_imports(source)
+            || crate::angular_meta::rx::has_rx_context_imports(source)
             || crate::angular_meta::ngrx::has_ngrx_imports(source)
             || crate::angular_meta::signals::has_signal_imports(source)
             || reactive_forms_enabled

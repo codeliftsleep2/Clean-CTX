@@ -17,7 +17,7 @@ pub(super) fn validators_from_value(
         return collect_validator_list(items.into_iter().skip(1));
     }
     let lexical_regions = crate::meta_util::LexicalRegions::new(trimmed);
-    let candidates = find_candidates(trimmed, imports, builder_aliases, &lexical_regions);
+    let candidates = find_candidates(trimmed, imports, builder_aliases, &lexical_regions, false);
     let Some(control) = candidates
         .iter()
         .find(|candidate| candidate.kind == ConstructionKind::Control)

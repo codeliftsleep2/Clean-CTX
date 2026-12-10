@@ -154,6 +154,31 @@ fn selector_edges_for_barrel(
 }
 
 #[test]
+fn selector_factory_and_barrel_aliases_preserve_original_identity() {
+    let _serial = crate::protocol::handler_response_serial();
+    for (barrel, declaration) in [
+        (
+            "import { original as local } from './selectors'; export { local as selectThing };",
+            "import { createSelector as make } from '@ngrx/store'; export const original = make((s: unknown) => s, (s: unknown) => s);",
+        ),
+        (
+            "export { original as selectThing } from './selectors';",
+            "import * as ngrx from '@ngrx/store'; export const original = ngrx.createFeatureSelector<unknown>('thing');",
+        ),
+    ] {
+        let edges = selector_edges_for_barrel(barrel, declaration, None);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0]["object"]["name"], "original");
+        assert!(
+            edges[0]["object"]["file"]
+                .as_str()
+                .unwrap()
+                .ends_with("selectors.ts")
+        );
+    }
+}
+
+#[test]
 fn unsupported_reexport_shapes_and_destinations_fail_closed() {
     let _serial = crate::protocol::handler_response_serial();
     let selector = "import { createSelector } from '@ngrx/store';\n\
@@ -161,8 +186,8 @@ fn unsupported_reexport_shapes_and_destinations_fail_closed() {
                     export const selectThing = createSelector(state, value => value);";
     for (case, barrel, destination, inner) in [
         (
-            "import-alias",
-            "import { selectThing as chosen } from './selectors'; export { chosen as selectThing };",
+            "type-only-import-alias",
+            "import type { selectThing as chosen } from './selectors'; export { chosen as selectThing };",
             selector,
             None,
         ),
@@ -173,6 +198,24 @@ fn unsupported_reexport_shapes_and_destinations_fail_closed() {
             None,
         ),
         ("wildcard", "export * from './selectors';", selector, None),
+        (
+            "direct-and-competing-reexport",
+            "import {createSelector} from '@ngrx/store'; export const selectThing = createSelector((s: unknown) => s, (s: unknown) => s); export {selectThing} from './selectors';",
+            selector,
+            None,
+        ),
+        (
+            "type-only-export",
+            "export type { selectThing } from './selectors';",
+            selector,
+            None,
+        ),
+        (
+            "ambiguous-export",
+            "export { selectThing } from './selectors'; export { selectThing } from './inner';",
+            selector,
+            Some(selector),
+        ),
         (
             "ordinary-destination",
             "import { selectThing } from './selectors'; export { selectThing };",

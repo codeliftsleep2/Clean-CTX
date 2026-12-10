@@ -142,7 +142,7 @@ fn enclosing_class(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<
     }
 }
 
-fn parameter_properties(
+pub(crate) fn parameter_properties(
     class: tree_sitter::Node<'_>,
     name: &str,
     source: &[u8],

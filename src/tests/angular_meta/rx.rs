@@ -53,6 +53,7 @@ import { Observable } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 
 export class UserService {
+  constructor(private http: HttpClient) {}
   users$ = this.http.get<User[]>('/api/users');
 }
 "#;
@@ -83,6 +84,7 @@ import { Observable } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 
 export class UserService {
+  constructor(private http: HttpClient) {}
   users$: Observable<User[]> = this.http.get<User[]>('/api/users');
 }
 "#;

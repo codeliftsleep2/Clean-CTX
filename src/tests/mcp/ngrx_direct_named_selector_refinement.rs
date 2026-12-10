@@ -319,8 +319,8 @@ fn unsupported_selector_imports_and_destinations_fail_closed() {
             CONSUMER.to_owned(),
         ),
         (
-            "feature-alias",
-            "import { createFeatureSelector as feature } from '@ngrx/store';\n\
+            "type-only-feature-alias",
+            "import type { createFeatureSelector as feature } from '@ngrx/store';\n\
              export const selectThing = feature<unknown>('thing');",
             CONSUMER.to_owned(),
         ),
@@ -405,7 +405,7 @@ fn unsupported_selector_imports_and_destinations_fail_closed() {
     let barrel = root.path().join("index.ts");
     let consumer = root.path().join("consumer.ts");
     std::fs::write(&selector, SELECTOR).expect("selector");
-    std::fs::write(&barrel, "export { selectThing } from './selectors';").expect("barrel");
+    std::fs::write(&barrel, "export * from './selectors';").expect("barrel");
     std::fs::write(&consumer, CONSUMER.replace("'./selectors'", "'./index'")).expect("consumer");
     let mut config = crate::tests::test_config();
     config
@@ -424,7 +424,7 @@ fn unsupported_selector_imports_and_destinations_fail_closed() {
             "ProbeComponent",
         )
         .is_empty(),
-        "barrels remain outside Slice 3",
+        "wildcard barrels remain unsupported",
     );
 }
 
@@ -434,16 +434,25 @@ fn selector_authority_retargets_revokes_restores_and_deletes() {
     let root = tempfile::tempdir().expect("workspace");
     let selector = root.path().join("selectors.ts");
     let alternate = root.path().join("alternate.ts");
+    let barrel = root.path().join("barrel.ts");
     let consumer = root.path().join("consumer.ts");
     std::fs::write(&selector, SELECTOR).expect("selector");
     std::fs::write(&alternate, SELECTOR).expect("alternate");
-    std::fs::write(&consumer, CONSUMER).expect("consumer");
+    std::fs::write(
+        &barrel,
+        "export { selectThing as published } from './selectors';",
+    )
+    .expect("barrel");
+    let consumer_source = CONSUMER
+        .replace("'./selectors'", "'./barrel'")
+        .replace("selectThing", "published");
+    std::fs::write(&consumer, consumer_source).expect("consumer");
     let mut config = crate::tests::test_config();
     config
         .additional_roots
         .push(root.path().to_string_lossy().into_owned());
     let state = crate::mcp::McpState::new(config);
-    for path in [&consumer, &selector, &alternate] {
+    for path in [&consumer, &selector, &alternate, &barrel] {
         publish(&state, root.path(), path);
     }
     let query = || {
@@ -461,11 +470,11 @@ fn selector_authority_retargets_revokes_restores_and_deletes() {
     );
 
     std::fs::write(
-        &consumer,
-        CONSUMER.replace("'./selectors'", "'./alternate'"),
+        &barrel,
+        "export { selectThing as published } from './alternate';",
     )
     .expect("retarget");
-    publish(&state, root.path(), &consumer);
+    publish(&state, root.path(), &barrel);
     assert_eq!(
         query()[0]["object"]["file"],
         json!(alternate.to_string_lossy())

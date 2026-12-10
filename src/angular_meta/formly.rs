@@ -250,7 +250,12 @@ fn parse_field_object(object: &str) -> Option<FormlyField> {
     }
 
     let mut field = FormlyField::default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ambiguous = std::collections::BTreeSet::new();
     for property in split_top_level(&object[1..close], ',') {
+        if property.trim_start().starts_with("...") || property.trim_start().starts_with('[') {
+            return None;
+        }
         let parts = split_top_level(&property, ':');
         if parts.len() < 2 {
             continue;
@@ -258,6 +263,10 @@ fn parse_field_object(object: &str) -> Option<FormlyField> {
         let Some(name) = static_property_name(&parts[0]) else {
             continue;
         };
+        if !seen.insert(name.clone()) {
+            ambiguous.insert(name);
+            continue;
+        }
         let value = parts[1..].join(":");
         match name.as_str() {
             "key" => field.key = static_literal(&value),
@@ -270,6 +279,22 @@ fn parse_field_object(object: &str) -> Option<FormlyField> {
             _ => {}
         }
     }
+    if ambiguous.contains("key") {
+        return None;
+    }
+    if ambiguous.contains("type") {
+        field.field_type = None;
+    }
+    if ambiguous.contains("fieldGroup") {
+        field.children.clear();
+    }
+    field.expressions.retain(|target| {
+        if target == "hideExpression" {
+            !ambiguous.contains("hideExpression")
+        } else {
+            !ambiguous.contains("expressionProperties")
+        }
+    });
 
     // A dynamic or absent key has no stable identity. Omitting that entry
     // keeps Low's count aligned with the population Medium can expose.

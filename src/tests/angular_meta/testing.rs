@@ -181,6 +181,36 @@ await TestBed.configureTestingModule({
 }
 
 #[test]
+fn testbed_configuration_and_component_evidence_use_exact_call_boundaries() {
+    let source = r#"
+import { TestBed as bed } from '@angular/core/testing';
+import * as testing from '@angular/core/testing';
+bed.configureTestingModule({
+  metadata: { providers: [Nested] },
+  providers: [Actual, { provide: Token, useValue: 1 }, { otherProvide: Wrong }],
+  imports: [First], imports: [Second],
+  declarations: [ProbeComponent],
+});
+testing.TestBed.createComponent(ProbeComponent);
+function shadow(bed: any) { bed.createComponent(WrongComponent); }
+"#;
+    let shape = extract_testing_shape(source, Fidelity::High).unwrap();
+    let output = shape.render(Fidelity::High);
+    assert!(
+        output.contains("providers=[Actual,Token] declarations=[ProbeComponent]"),
+        "{output}"
+    );
+    for withheld in ["Nested", "Wrong", "imports="] {
+        assert!(!output.contains(withheld), "{output}");
+    }
+    let edges = extract_testing_semantic_edges(source, Path::new("custom.spec.ts"));
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].object.name, "ProbeComponent");
+    let foreign = "import {TestBed} from './foreign'; TestBed.createComponent(WrongComponent);";
+    assert!(extract_testing_semantic_edges(foreign, Path::new("custom.spec.ts")).is_empty());
+}
+
+#[test]
 fn red_a7_a8_a9_high_extracts_vitest_spies_and_mocks() {
     let source = r#"
 const callback = vi.fn().mockReturnValue(value);

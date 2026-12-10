@@ -1,6 +1,9 @@
 use crate::mcp::tools::dispatch_tools_call;
 use serde_json::{Value, json};
 
+#[path = "ngrx_action_operator_authority.rs"]
+mod operator_authority;
+
 const ACTION: &str = r#"
 import { createAction } from '@ngrx/store';
 export const saveThing = createAction('[Thing] Save');
@@ -78,12 +81,37 @@ fn edges(
 #[test]
 fn all_three_relations_use_the_exact_action_declaration_file() {
     let _serial = crate::protocol::handler_response_serial();
-    for consumer_first in [false, true] {
+    let aliased = CONSUMER
+        .replace("saveThing", "save")
+        .replace("{ save }", "{ saveThing as save }");
+    let reexported = aliased
+        .replace("'./actions'", "'./barrel'")
+        .replace("{ saveThing as save }", "{ published as save }");
+    for (consumer_first, source, declaration) in [
+        (false, CONSUMER, ACTION),
+        (true, CONSUMER, ACTION),
+        (
+            true,
+            &aliased,
+            "import {createAction as make} from '@ngrx/store'; export const saveThing = make('[Thing] Save');",
+        ),
+        (
+            true,
+            &reexported,
+            "import * as ngrx from '@ngrx/store'; export const saveThing = ngrx.createAction('[Thing] Save');",
+        ),
+    ] {
         let root = tempfile::tempdir().expect("workspace");
         let action = root.path().join("actions.ts");
         let consumer = root.path().join("consumer.ts");
-        std::fs::write(&action, ACTION).expect("action");
-        std::fs::write(&consumer, CONSUMER).expect("consumer");
+        std::fs::write(&action, declaration).expect("action");
+        std::fs::write(&consumer, source).expect("consumer");
+        let barrel = root.path().join("barrel.ts");
+        std::fs::write(
+            &barrel,
+            "import { saveThing as local } from './actions'; export { local as published };",
+        )
+        .expect("barrel");
         let state = state(root.path());
         let order = if consumer_first {
             [&consumer, &action]
@@ -93,6 +121,7 @@ fn all_three_relations_use_the_exact_action_declaration_file() {
         for path in order {
             publish(&state, root.path(), path);
         }
+        publish(&state, root.path(), &barrel);
         let expected = action.to_string_lossy();
         let dispatches = edges(
             &state,
@@ -119,11 +148,14 @@ fn all_three_relations_use_the_exact_action_declaration_file() {
             Some(&action),
         );
         assert!(dispatches.iter().any(|edge| {
-            edge["relation"] == "Dispatches" && edge["object"]["file"] == json!(expected.as_ref())
+            edge["relation"] == "Dispatches"
+                && edge["object"]["file"] == json!(expected.as_ref())
+                && edge["object"]["name"] == "saveThing"
         }));
         assert!(handles.iter().any(|edge| {
             edge["relation"] == "HandlesAction"
                 && edge["object"]["file"] == json!(expected.as_ref())
+                && edge["object"]["name"] == "saveThing"
         }));
         assert!(
             triggers
@@ -148,10 +180,20 @@ fn ordinary_destination_and_unsupported_imports_never_gain_action_authority() {
             CONSUMER.replace("{ saveThing }", "{ missing as saveThing }"),
         ),
         (
-            "alias",
+            "foreign-factory",
+            "import {Store} from '@ngrx/store'; function createAction(value: string) { return value; } export const saveThing = createAction('[Thing] Save');",
+            CONSUMER.to_owned(),
+        ),
+        (
+            "type-only-factory",
+            "import type {createAction} from '@ngrx/store'; export const saveThing = createAction('[Thing] Save');",
+            CONSUMER.to_owned(),
+        ),
+        (
+            "type-only-alias",
             ACTION,
             CONSUMER
-                .replace("{ saveThing }", "{ saveThing as save }")
+                .replace("import { saveThing }", "import type { saveThing as save }")
                 .replace("saveThing())", "save())")
                 .replace("saveThing, state", "save, state")
                 .replace("ofType(saveThing)", "ofType(save)"),
@@ -377,19 +419,28 @@ fn namespace_member_resolution_is_exact_and_unsupported_authority_fails_closed()
             publish(&state, root.path(), &root.path().join("real-actions.ts"));
         }
         publish(&state, root.path(), &consumer_path);
-        assert!(
-            edges(
-                &state,
-                root.path(),
-                "angular",
-                "Component",
-                "ProbeComponent",
-                Some(&consumer_path),
-            )
-            .iter()
-            .all(|edge| edge["relation"] != "Dispatches"),
-            "{case}"
+        let component_edges = edges(
+            &state,
+            root.path(),
+            "angular",
+            "Component",
+            "ProbeComponent",
+            Some(&consumer_path),
         );
+        let dispatches: Vec<_> = component_edges
+            .iter()
+            .filter(|edge| edge["relation"] == "Dispatches")
+            .collect();
+        if case == "barrel" {
+            assert_eq!(dispatches.len(), 1, "{dispatches:?}");
+            assert_eq!(dispatches[0]["object"]["name"], "saveThing");
+            assert_eq!(
+                dispatches[0]["object"]["file"],
+                json!(root.path().join("real-actions.ts").to_string_lossy())
+            );
+        } else {
+            assert!(dispatches.is_empty(), "{case}: {dispatches:?}");
+        }
     }
 
     let root = tempfile::tempdir().expect("workspace");

@@ -391,9 +391,19 @@ pub fn has_rxjs_imports(source: &str) -> bool {
         || source.contains("from \"rxjs/operators\"")
         || source.contains("from 'rxjs/internal'")
         || source.contains("from \"rxjs/internal\"")
+        || source.contains("from 'rxjs/ajax'")
+        || source.contains("from \"rxjs/ajax\"")
+}
+
+pub(crate) fn has_rx_context_imports(source: &str) -> bool {
+    has_rxjs_imports(source)
+        || source.contains("from '@angular/common/http'")
+        || source.contains("from \"@angular/common/http\"")
 }
 
 mod extract;
+mod http;
+mod initializers;
 mod pipes;
 
 pub use extract::extract_rx_shape;

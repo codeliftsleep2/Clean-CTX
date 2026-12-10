@@ -24,6 +24,50 @@ fn detects_computed_imports() {
 }
 
 #[test]
+fn exact_signal_imports_cover_core_and_interop_as_a_group() {
+    let source = r#"
+import {signal as state, effect as watch, linkedSignal as linked} from '@angular/core';
+import * as core from '@angular/core';
+import * as interop from '@angular/core/rxjs-interop';
+import {computed} from './foreign';
+import type {toObservable} from '@angular/core/rxjs-interop';
+const value = state<Map<string, number>>(new Map());
+const derived = core.computed(() => value());
+const linkedValue = linked(() => derived());
+const fromStream = interop.toSignal(stream);
+const stream = interop.toObservable(value);
+const lookalike = computed(() => 0);
+const typeOnly = toObservable(value);
+function shadow(state: (n: number) => number) { const hidden = state(0); }
+class Example {
+  constructor() { this.watcher = watch(() => value()); core.effect(() => value()); }
+}
+"#;
+    let shape = extract_signal_shape(source, Fidelity::High).unwrap();
+    let facts: Vec<_> = shape
+        .signals
+        .iter()
+        .map(|signal| (signal.name.as_str(), signal.kind))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("value", SignalKind::Signal),
+            ("derived", SignalKind::Computed),
+            ("linkedValue", SignalKind::LinkedSignal),
+            ("fromStream", SignalKind::ToSignal),
+            ("stream", SignalKind::ToObservable),
+            ("watcher", SignalKind::SignalEffect),
+            ("?", SignalKind::SignalEffect),
+        ]
+    );
+    assert_eq!(
+        shape.signals[0].type_param.as_deref(),
+        Some("Map<string, number>")
+    );
+}
+
+#[test]
 fn rejects_non_signal_imports() {
     let src = "import { Component } from '@angular/core';";
     assert!(!has_signal_imports(src));

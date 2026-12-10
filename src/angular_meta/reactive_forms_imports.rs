@@ -11,15 +11,6 @@ pub(super) struct ImportedForms {
     pub(super) arrays: Vec<String>,
 }
 
-impl ImportedForms {
-    pub(super) fn is_empty(&self) -> bool {
-        self.builders.is_empty()
-            && self.groups.is_empty()
-            && self.controls.is_empty()
-            && self.arrays.is_empty()
-    }
-}
-
 pub(super) fn extract_forms_imports(
     source: &str,
     lexical_regions: &crate::meta_util::LexicalRegions,
@@ -76,18 +67,6 @@ fn push_unique(values: &mut Vec<String>, value: &str) {
     if is_identifier(value) && !values.iter().any(|existing| existing == value) {
         values.push(value.to_string());
     }
-}
-
-pub(super) fn has_construction_hint(source: &str, imports: &ImportedForms) -> bool {
-    source.contains(".group(")
-        || source.contains(".control(")
-        || source.contains(".array(")
-        || imports
-            .groups
-            .iter()
-            .chain(&imports.controls)
-            .chain(&imports.arrays)
-            .any(|name| source.contains(&format!("new {name}")))
 }
 
 pub(super) fn extract_builder_aliases(

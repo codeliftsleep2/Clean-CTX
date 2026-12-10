@@ -15,7 +15,7 @@
 
 use crate::angular_meta::phi::PhiMarker;
 use crate::compression::Fidelity;
-use crate::meta_util::LexicalRegions;
+use crate::ir::invocation_evidence::SourceSpan;
 
 // ---------------------------------------------------------------------------
 // SignalKind — single source of truth for Signals marker vocabulary
@@ -170,250 +170,113 @@ impl SignalShape {
 /// Returns true if the file imports from `@angular/core` and uses
 /// signal-related functions.
 pub fn has_signal_imports(source: &str) -> bool {
-    // Must import from @angular/core (signals are exported from there)
     source.contains("@angular/core")
-        // And must use at least one signal function OR import a signal
-        // function by name (e.g. `import { signal } from '@angular/core'`).
-        && (source.contains("signal(")
-            || source.contains("computed(")
-            || source.contains("effect(")
-            || source.contains("toSignal(")
-            || source.contains("toObservable(")
-            || source.contains("linkedSignal(")
-            || source.contains("import { signal")
-            || source.contains("import { computed")
-            || source.contains("import { effect")
-            || source.contains("import { toSignal")
-            || source.contains("import { toObservable")
-            || source.contains("import { linkedSignal"))
+        && [
+            "signal",
+            "computed",
+            "effect",
+            "linkedSignal",
+            "toSignal",
+            "toObservable",
+        ]
+        .iter()
+        .any(|name| source.contains(name))
 }
 
-// ---------------------------------------------------------------------------
-// Extraction
-// ---------------------------------------------------------------------------
-
-/// Extract the Signals shape from a source file.
+/// Extract written signal initialization and effect registration markers.
 pub fn extract_signal_shape(source: &str, _fidelity: Fidelity) -> Option<SignalShape> {
-    let lexical_regions = LexicalRegions::new(source);
-    extract_signal_shape_with_regions(source, _fidelity, &lexical_regions)
-}
-
-pub(crate) fn extract_signal_shape_with_regions(
-    source: &str,
-    _fidelity: Fidelity,
-    lexical_regions: &LexicalRegions,
-) -> Option<SignalShape> {
     if !has_signal_imports(source) {
         return None;
     }
-    let mut shape = SignalShape::default();
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::compression::language::safe_typescript_language()?)
+        .ok()?;
+    let tree = parser.parse(source, None)?;
+    let root = tree.root_node();
+    let mut signals = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let children: Vec<_> = node.named_children(&mut node.walk()).collect();
+        pending.extend(children.into_iter().rev());
+        if let Some(declaration) = signal_declaration(source, root, node) {
+            signals.push(declaration);
+        }
+    }
+    (!signals.is_empty()).then_some(SignalShape { signals })
+}
 
-    // Extract `signal()` declarations. Note: the pattern must match
-    // `= signal(` AND `= signal<T>(` (type-parameterized).
-    extract_signal_decls(
-        source,
-        &mut shape,
-        "= signal",
-        SignalKind::Signal,
-        lexical_regions,
-    );
-    // Extract `computed()` declarations
-    extract_signal_decls(
-        source,
-        &mut shape,
-        "= computed",
-        SignalKind::Computed,
-        lexical_regions,
-    );
-    // Extract `effect()` registrations. IMPORTANT: must NOT match
-    // `createEffect(` (NgRx) — the pattern `effect(` would otherwise
-    // match inside `createEffect(`, producing garbage `Φsig-effect:`
-    // markers in every NgRx effects file. We scan for `effect(` but
-    // skip occurrences immediately preceded by `create`.
-    extract_effect_decls(source, &mut shape, lexical_regions);
-    // Extract `toSignal()` declarations
-    extract_signal_decls(
-        source,
-        &mut shape,
-        "= toSignal",
-        SignalKind::ToSignal,
-        lexical_regions,
-    );
-    // Extract `toObservable()` declarations
-    extract_signal_decls(
-        source,
-        &mut shape,
-        "= toObservable",
-        SignalKind::ToObservable,
-        lexical_regions,
-    );
-    // Extract `linkedSignal()` declarations
-    extract_signal_decls(
-        source,
-        &mut shape,
-        "= linkedSignal",
-        SignalKind::LinkedSignal,
-        lexical_regions,
-    );
-
-    if shape.is_empty() {
+fn signal_declaration(
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    call: tree_sitter::Node<'_>,
+) -> Option<SignalDecl> {
+    if call.kind() != "call_expression"
+        || call
+            .children(&mut call.walk())
+            .any(|child| matches!(child.kind(), "optional_chain" | "?."))
+    {
         return None;
     }
-    Some(shape)
-}
-
-/// Extract the declaration name from the text preceding a signal call.
-///
-/// Delegates to the shared [`extract_decl_name`](crate::angular_meta::util::extract_decl_name)
-/// primitive (Round-8 structural audit — single source of truth for
-/// assignment-name extraction across all meta-layers). Handles:
-/// - `name = signal(` → `name`
-/// - `this.logEffect = effect(` → `logEffect` (member-expression LHS)
-/// - bare `effect()` in a constructor body → `None` (renders `?`)
-fn extract_decl_name(before: &str) -> Option<String> {
-    crate::angular_meta::util::extract_decl_name(before)
-}
-
-/// Extract signal declarations matching a pattern.
-fn extract_signal_decls(
-    source: &str,
-    shape: &mut SignalShape,
-    pattern: &str,
-    kind: SignalKind,
-    lexical_regions: &LexicalRegions,
-) {
-    let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find(pattern) {
-        let abs_idx = search_from + idx;
-
-        // Skip matches inside comment lines (`// ...` or `* ...`).
-        let line_start = source[..abs_idx].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let line = &source[line_start..abs_idx];
-        let line_trim = line.trim_start();
-        if line_trim.starts_with("//") || line_trim.starts_with('*') {
-            search_from = abs_idx + pattern.len();
-            continue;
-        }
-
-        // Round-11 audit: reject matches inside trailing comments, block
-        // comments, or string literals.
-        if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + pattern.len();
-            continue;
-        }
-
-        // The matched pattern starts with `=`, so include that known
-        // assignment separator. This lets the shared helper distinguish a
-        // typed declaration (`name: Type =`) from a colon-only property.
-        let before = &source[..abs_idx + 1];
-        let name = extract_decl_name(before).unwrap_or_else(|| "?".to_string());
-
-        // Round-9 audit: the pattern is a partial identifier (`= signal`,
-        // `= computed`, etc.). Reject matches where the next character is
-        // an identifier char — `= signalName(`, `= computedTotal(`,
-        // `= signalFactory(` — which are longer identifiers, not genuine
-        // signal calls. A genuine call is followed by `(` or `<` (generic
-        // type-parameterized form).
-        let after_start = abs_idx + pattern.len();
-        let after = &source[after_start..];
-        let next = after.chars().next();
-        if let Some(c) = next {
-            if c.is_alphanumeric() || matches!(c, '_' | '$') {
-                search_from = after_start + 1;
-                continue;
+    let owner = call.parent()?;
+    let bytes = source.as_bytes();
+    let name = match owner.kind() {
+        "public_field_definition" | "variable_declarator"
+            if owner.child_by_field_name("value") == Some(call) =>
+        {
+            let name = owner.child_by_field_name("name")?;
+            if !matches!(name.kind(), "identifier" | "property_identifier") {
+                return None;
             }
+            Some(name.utf8_text(bytes).ok()?)
         }
-        let type_param = if after.starts_with('<') {
-            after.find('>').map(|end| {
-                let tp = &after[1..end];
-                tp.trim().to_string()
-            })
-        } else {
-            None
-        };
-
-        shape.signals.push(SignalDecl {
-            name,
-            kind,
-            type_param,
-        });
-
-        // Advance past this declaration
-        search_from = after_start + 1;
-    }
-}
-
-/// Extract `effect()` registrations while guarding against the NgRx
-/// `createEffect(` collision.
-///
-/// The bare `effect(` pattern matches inside `createEffect(`, so we must
-/// reject occurrences where the character before `effect` is an identifier
-/// character (`createEffect`, `useEffect`, `myEffect`), a `.` (method
-/// call), or `$`/`_` (prefixed names). A genuine Angular Signals
-/// `effect()` call is either:
-///   - assigned: `this.logEffect = effect(() => ...)`
-///   - standalone in a constructor: `effect(() => ...)`
-///   - injected in a function body: `effect(() => ...)`
-///
-/// In all of these, the character preceding `effect` is whitespace, `=`,
-/// `(`, `,`, `;`, or the start of the file — never an identifier char.
-fn extract_effect_decls(source: &str, shape: &mut SignalShape, lexical_regions: &LexicalRegions) {
-    let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find("effect(") {
-        let abs_idx = search_from + idx;
-
-        // Skip matches inside comment lines (`// ...` or `* ...`).
-        let line_start = source[..abs_idx].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let line = &source[line_start..abs_idx];
-        let line_trim = line.trim_start();
-        if line_trim.starts_with("//") || line_trim.starts_with('*') {
-            search_from = abs_idx + "effect(".len();
-            continue;
-        }
-
-        // Round-11 audit: reject matches inside trailing comments, block
-        // comments, or string literals.
-        if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + "effect(".len();
-            continue;
-        }
-
-        // Skip when preceded by an identifier char, `.`, or `$`/`_` —
-        // this rejects `createEffect(`, `useEffect(`, `myEffect(`,
-        // `obj.effect(`, `_effect(`.
-        let prev = source[..abs_idx].chars().last();
-        if let Some(c) = prev {
-            if c.is_alphanumeric() || matches!(c, '_' | '$' | '.') {
-                search_from = abs_idx + "effect(".len();
-                continue;
+        "assignment_expression" if owner.child_by_field_name("right") == Some(call) => {
+            let lhs = owner.child_by_field_name("left")?;
+            let member = lhs.child_by_field_name("property")?;
+            if lhs.kind() != "member_expression"
+                || lhs.child_by_field_name("object")?.kind() != "this"
+            {
+                return None;
             }
+            Some(member.utf8_text(bytes).ok()?)
         }
-
-        // Extract the variable name (if this is `name = effect(`).
-        let before = &source[..abs_idx];
-        let name = extract_decl_name(before).unwrap_or_else(|| "?".to_string());
-
-        // Extract type param from `<T>` in the call (rare for effect).
-        let after_start = abs_idx + "effect(".len();
-        let after = &source[after_start..];
-        let type_param = if after.starts_with('<') {
-            after.find('>').map(|end| {
-                let tp = &after[1..end];
-                tp.trim().to_string()
-            })
-        } else {
-            None
-        };
-
-        shape.signals.push(SignalDecl {
-            name,
-            kind: SignalKind::SignalEffect,
-            type_param,
-        });
-
-        // Advance past this effect registration.
-        search_from = after_start + 1;
+        "expression_statement" => None,
+        _ => return None,
+    };
+    let callee = call.child_by_field_name("function")?;
+    let span = SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?;
+    let (module, export) = crate::ir::typescript_value_import_binding::bind_value_callee_in_tree(
+        "angular-signal-presentation",
+        source,
+        root,
+        span,
+        callee.kind() == "member_expression",
+    )?;
+    let kind = match (module.as_str(), export.as_str()) {
+        ("@angular/core", "signal") => SignalKind::Signal,
+        ("@angular/core", "computed") => SignalKind::Computed,
+        ("@angular/core", "effect") => SignalKind::SignalEffect,
+        ("@angular/core", "linkedSignal") => SignalKind::LinkedSignal,
+        ("@angular/core/rxjs-interop", "toSignal") => SignalKind::ToSignal,
+        ("@angular/core/rxjs-interop", "toObservable") => SignalKind::ToObservable,
+        _ => return None,
+    };
+    if kind != SignalKind::SignalEffect
+        && (name.is_none() || owner.kind() == "assignment_expression")
+    {
+        return None;
     }
+    let type_param = call
+        .named_children(&mut call.walk())
+        .find(|child| child.kind() == "type_arguments")
+        .and_then(|child| child.utf8_text(bytes).ok())
+        .and_then(|text| text.strip_prefix('<')?.strip_suffix('>'))
+        .map(|text| text.trim().to_owned());
+    Some(SignalDecl {
+        name: name.unwrap_or("?").to_owned(),
+        kind,
+        type_param,
+    })
 }
 
 // ---------------------------------------------------------------------------

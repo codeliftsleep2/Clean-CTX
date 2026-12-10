@@ -82,6 +82,25 @@ fn exact_direct_named_value_import_binds_without_framework_classification() {
 }
 
 #[test]
+fn relative_import_proof_refuses_competing_package_bindings() {
+    let named =
+        "import { action } from './actions'; import { other as action } from 'pkg'; use(action);";
+    assert!(
+        bind_direct_named_value_import("/fixture.ts", named, occurrence(named, "action")).is_none()
+    );
+    let namespace =
+        "import * as actions from './actions'; import * as actions from 'pkg'; use(actions.save);";
+    assert!(
+        bind_direct_namespace_value_import(
+            "/fixture.ts",
+            namespace,
+            occurrence(namespace, "actions.save")
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn shadow_namespace_type_only_and_nonrelative_forms_fail_closed() {
     for source in [
         "import { saveThing } from './actions'; function f(saveThing: any) { useValue(saveThing); }",
