@@ -107,14 +107,13 @@ impl TypeScriptAuthority {
         field: SourceSpan,
         initializer: SourceSpan,
     ) -> Option<&MemberDeclaration> {
-        let mut matches = self.member_declarations.iter().filter(|evidence| {
+        let matches = self.member_declarations.iter().filter(|evidence| {
             evidence.member.start == field.start_byte()
                 && evidence.member.end == field.end_byte()
                 && evidence.initializer == (initializer.start_byte(), initializer.end_byte())
         });
-        let evidence = matches.next()?;
-        if matches.next().is_some()
-            || !evidence.unique
+        let evidence = crate::semantic_intelligence::select_unique(matches).ok()?;
+        if !evidence.unique
             || evidence.owner.source != self.source
             || evidence.member.source != self.source
             || evidence.owner.source_hash != self.source_hash

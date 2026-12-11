@@ -1,0 +1,4 @@
+{"revision":1,"scope":"csharp","rules":[
+  {"id":"enterprise.startup","selector":"Enterprise.StartupAttribute","capability":"exact_attached_metadata","classification":"enterprise:Startup"},
+  {"id":"enterprise.callable","selector":"Enterprise.StartupAttribute::.ctor","capability":"exact_callable","classification":"enterprise:StartupCallable"}
+]}

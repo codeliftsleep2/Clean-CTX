@@ -227,12 +227,11 @@ pub(super) fn query_arguments(
 ) -> Option<(Value, QueryOptions)> {
     let arguments = call.child_by_field_name("arguments")?;
     let mut cursor = arguments.walk();
-    let mut args = arguments
+    let args = arguments
         .named_children(&mut cursor)
         .filter(|node| node.kind() != "comment");
-    let arg = args.next()?;
-    let options = args.next();
-    if arg.kind() == "spread_element" || args.next().is_some() {
+    let (arg, options) = crate::semantic_intelligence::required_and_optional(args).ok()?;
+    if arg.kind() == "spread_element" {
         return None;
     }
     let unresolved_locator = |reason| {
@@ -241,10 +240,8 @@ pub(super) fn query_arguments(
         evidence
     };
     let locator = match arg.kind() {
-        "string" => arg
-            .utf8_text(source.as_bytes())
-            .ok()
-            .and_then(decode)
+        "string" => span(arg)
+            .and_then(|span| crate::semantic_intelligence::typescript::written_string(source, span))
             .map_or_else(
                 || unresolved_locator("locator_string_unresolved"),
                 |name| {
@@ -291,19 +288,6 @@ impl QueryOptions {
     }
 }
 
-#[derive(Default)]
-struct WrittenOption<'tree> {
-    value: Option<Node<'tree>>,
-    repeated: bool,
-}
-
-impl<'tree> WrittenOption<'tree> {
-    fn record(&mut self, property: Node<'tree>) {
-        self.repeated |= self.value.is_some();
-        self.value = property.child_by_field_name("value");
-    }
-}
-
 fn query_options(
     authority: &TypeScriptAuthority,
     source: &str,
@@ -319,9 +303,9 @@ fn query_options(
     if options.kind() != "object" {
         return unsupported();
     }
-    let mut read = WrittenOption::default();
-    let mut descendants = WrittenOption::default();
-    let mut static_option = WrittenOption::default();
+    let mut read = crate::semantic_intelligence::WrittenProperty::default();
+    let mut descendants = crate::semantic_intelligence::WrittenProperty::default();
+    let mut static_option = crate::semantic_intelligence::WrittenProperty::default();
     let mut cursor = options.walk();
     for property in options
         .named_children(&mut cursor)
@@ -352,28 +336,28 @@ fn query_options(
                 }
             });
         match name.as_deref() {
-            Some("read") => read.record(property),
-            Some("descendants") if content => descendants.record(property),
-            Some("static") if legacy_singular => static_option.record(property),
+            Some("read") => read.record(property.child_by_field_name("value")),
+            Some("descendants") if content => descendants.record(property.child_by_field_name("value")),
+            Some("static") if legacy_singular => static_option.record(property.child_by_field_name("value")),
             Some(_) => {}
             None => return unsupported(),
         }
     }
-    let read_token = read.value.map(|node| {
-        if read.repeated {
+    let read_token = read.qualify().map(|result| {
+        let Ok(node) = result else {
             return unresolved(options, "duplicate_read");
-        }
+        };
         let Some(mut declaration) = declaration_reference(authority, node) else {
             return unresolved(node, "read_binding_unresolved");
         };
         declaration["state"] = json!("established");
         declaration
     });
-    let boolean = |field: WrittenOption<'_>, duplicate, nonliteral| {
-        field.value.map(|node| {
-            if field.repeated {
+    let boolean = |field: crate::semantic_intelligence::WrittenProperty<Node<'_>>, duplicate, nonliteral| {
+        field.qualify().map(|result| {
+            let Ok(node) = result else {
                 return unresolved(options, duplicate);
-            }
+            };
             let value = match node.kind() {
                 "true" => true,
                 "false" => false,
@@ -409,7 +393,9 @@ fn declaration_reference(authority: &TypeScriptAuthority, node: Node<'_>) -> Opt
     {
         return None;
     }
-    let id = authority.value_reference_at(span(node)?)?;
+    let id = crate::semantic_intelligence::established(
+        crate::semantic_intelligence::typescript::value_reference(authority, span(node)?),
+    ).ok()?;
     Some(json!({
         "kind": "declaration", "name": id.name, "file": id.source, "source_hash": id.source_hash,
         "declaration_span": {"start_byte": id.start, "end_byte": id.end},

@@ -1,0 +1,3 @@
+{"revision":1,"scope":"typescript","rules":[
+  {"id":"angular.component","selector":"@angular/core#Component","capability":"exact_attached_metadata","classification":"angular:Component"}
+]}

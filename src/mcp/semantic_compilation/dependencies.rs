@@ -164,6 +164,29 @@ pub(crate) fn footprints(
     result
 }
 
+/// An observed C# publication binds candidate ownership and revision to
+/// the compilation generation and exact consumed dependency footprint.
+struct CurrentPublication<'a> {
+    artifact: &'a SemanticCompilationArtifact,
+    dependencies: Vec<SemanticDependency>,
+}
+
+impl<'a> CurrentPublication<'a> {
+    fn admit(
+        state: &McpState,
+        stamp: PublicationStamp,
+        artifact: &'a SemanticCompilationArtifact,
+        dependencies: Vec<SemanticDependency>,
+    ) -> Result<Self, String> {
+        if !stamp.is_current(&state.workspace_index_read())
+            || !dependencies.iter().all(SemanticDependency::is_current)
+        {
+            return Err("C# dependency publication changed during semantic projection; retry".into());
+        }
+        Ok(Self { artifact, dependencies })
+    }
+}
+
 /// Rendering fidelity remains owned by the supplied candidate. Dependency
 /// authority comes from the already acquired canonical retained generation.
 pub(crate) fn current_parts(
@@ -210,15 +233,11 @@ pub(crate) fn current_parts(
         artifact.project_csharp_generation_semantics(&merge_declarations(&artifacts), &classes)?;
     let mut dependencies = artifact.semantic_dependencies_owned();
     dependencies.extend(footprint(state, artifact.canonical_owner(), &artifacts));
-    if !stamp.is_current(&state.workspace_index_read())
-        || !dependencies.iter().all(SemanticDependency::is_current)
-    {
-        return Err("C# dependency publication changed during semantic projection; retry".into());
-    }
+    let publication = CurrentPublication::admit(state, stamp, &artifact, dependencies)?;
     Ok((
-        artifact.project_csharp_generation_ir(&classes),
+        publication.artifact.project_csharp_generation_ir(&classes),
         edges,
-        dependencies,
-        artifact.source_hash().to_string(),
+        publication.dependencies,
+        publication.artifact.source_hash().to_string(),
     ))
 }

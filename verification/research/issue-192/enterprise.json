@@ -1,0 +1,19 @@
+{
+  "engine": 1,
+  "id": "enterprise-fixture",
+  "revision": 1,
+  "package": "@example/enterprise",
+  "version": "19.0.0",
+  "authority": "research:issue-192/synthetic-enterprise",
+  "rules": [
+    {
+      "id": "configure.adapter",
+      "export": "configure",
+      "form": "call",
+      "operation": {
+        "operator": "object_reference",
+        "property": "adapter"
+      }
+    }
+  ]
+}

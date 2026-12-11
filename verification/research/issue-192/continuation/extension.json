@@ -1,0 +1,10 @@
+{
+  "descriptors": [
+    {"id":"research:angular-service-attachment","revision":1,"subject":{"domain":"angular","kind":"type_declaration"},"object":{"domain":"angular","kind":"metadata_target"},"evidence":"current_owned_attachment","lifecycle":"replace_by_source_revision"},
+    {"id":"research:enterprise-job-attachment","revision":1,"subject":{"domain":"enterprise","kind":"type_declaration"},"object":{"domain":"enterprise","kind":"metadata_target"},"evidence":"current_owned_attachment","lifecycle":"replace_by_source_revision"}
+  ],
+  "rules": [
+    {"id":"classify.service","scope":"typescript","selector":"@angular/core#Injectable","role":"Service","descriptor":"research:angular-service-attachment","descriptor_revision":1},
+    {"id":"classify.job","scope":"csharp","selector":"Enterprise.JobAttribute","role":"Job","descriptor":"research:enterprise-job-attachment","descriptor_revision":1}
+  ]
+}

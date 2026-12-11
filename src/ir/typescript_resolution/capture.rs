@@ -49,12 +49,48 @@ pub(crate) struct TypeScriptAuthority {
     pub compiler_options: std::collections::BTreeMap<String, super::CompilerOption>,
     pub witnesses: Vec<Witness>,
     pub capture_current: bool,
+    #[serde(skip)]
+    demand_scope: Option<CapturedDemandScope>,
     pub disposition: Option<String>,
     /// Supplied bytes authorize only this source when no project roots were passed.
     pub source_only: bool,
 }
 
+/// In-memory acquisition policy receipt. Restored snapshots must go through
+/// the existing compatibility path and cannot assert demand coverage here.
+#[derive(Clone, Debug)]
+struct CapturedDemandScope {
+    generation: u32,
+    fields: Vec<String>,
+    apis: Vec<(String, String)>,
+}
+
 impl TypeScriptAuthority {
+    pub(crate) fn has_acquisition_scope(&self) -> bool {
+        self.demand_scope.is_some()
+    }
+
+    /// Coverage of acquisition policy, independent of the proof result for
+    /// any occurrence or claim inside that scope.
+    pub(crate) fn covers_acquisition(
+        &self,
+        generation: u32,
+        fields: &[&str],
+        apis: &[(&str, &str)],
+    ) -> bool {
+        self.demand_scope.as_ref().is_some_and(|scope| {
+            scope.generation == generation
+                && fields.iter().all(|field| {
+                    scope.fields.binary_search_by(|stored| stored.as_str().cmp(field)).is_ok()
+                })
+                && apis.iter().all(|api| {
+                    scope.apis.binary_search_by(|(package, export)| {
+                        (package.as_str(), export.as_str()).cmp(api)
+                    }).is_ok()
+                })
+        })
+    }
+
     /// Select a unique resolved value occurrence, without assigning a consumer role.
     /// Type occurrences and competing entries cannot supply this evidence.
     pub(crate) fn value_reference_at(
@@ -122,6 +158,8 @@ impl TypeScriptAuthority {
         operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
     ) -> Self {
         let (fields, call_apis) = demands;
+        let fields = normalized_demands(fields);
+        let call_apis = normalized_demands(call_apis);
         let mut result = Self {
             source: file.to_path_buf(),
             source_route: file.to_path_buf(),
@@ -152,6 +190,7 @@ impl TypeScriptAuthority {
             compiler_options: std::collections::BTreeMap::new(),
             witnesses: Vec::new(),
             capture_current: false,
+            demand_scope: None,
             disposition: None,
             source_only: roots.is_empty(),
         };
@@ -178,7 +217,7 @@ impl TypeScriptAuthority {
             resolver.host.witnesses.enable();
         }
         resolver.acquisition_policy =
-            serde_json::to_string(&(fields, call_apis)).unwrap_or_default();
+            serde_json::to_string(&(&fields, &call_apis)).unwrap_or_default();
         let capture = (|| {
             result.source = resolver
                 .host
@@ -254,7 +293,7 @@ impl TypeScriptAuthority {
                     Namespace::Type,
                 ));
             let (sites, packages, mut selected) =
-                super::invocation_sites::capture(&mut resolver, file, source, call_apis);
+                super::invocation_sites::capture(&mut resolver, file, source, &call_apis);
             for (start, end, resolution) in sites {
                 if let Some((_, _, known)) = result
                     .reference_sites
@@ -299,7 +338,7 @@ impl TypeScriptAuthority {
                     &mut resolver,
                     file,
                     &result.declarations,
-                    fields,
+                    &fields,
                     &result.constructor_parameters,
                     &selected,
                 );
@@ -333,12 +372,30 @@ impl TypeScriptAuthority {
         result.program_directives = resolver.directive_evidence.clone();
         result.programs = resolver.program_evidence.values().cloned().collect();
         result.capture_current = resolver.host.current() && capture.is_ok();
+        if result.capture_current {
+            result.demand_scope = Some(CapturedDemandScope {
+                generation: crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
+                fields: fields.into_iter().map(str::to_owned).collect(),
+                apis: call_apis.into_iter().map(|(package, export)| {
+                    (package.to_owned(), export.to_owned())
+                }).collect(),
+            });
+        }
         result.witnesses = resolver.host.witnesses.into_vec();
         if let Err(error) = capture {
             result.disposition = Some(error);
         }
         result
     }
+}
+
+/// Both native demand families are membership sets. Keep the normalized
+/// acquisition key and the executed demand set identical.
+fn normalized_demands<T: Copy + Ord>(demands: &[T]) -> Vec<T> {
+    let mut demands = demands.to_vec();
+    demands.sort_unstable();
+    demands.dedup();
+    demands
 }
 
 fn reference_sites(

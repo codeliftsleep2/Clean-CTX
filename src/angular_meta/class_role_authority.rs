@@ -10,15 +10,35 @@ pub(crate) struct ClassRole {
     pub pipe_name: Option<String>,
 }
 
-fn api_role(name: &str) -> Option<ClassKind> {
-    match name {
-        "Component" => Some(ClassKind::Component),
-        "Injectable" => Some(ClassKind::Service),
-        "NgModule" => Some(ClassKind::Module),
-        "Directive" => Some(ClassKind::Directive),
-        "Pipe" => Some(ClassKind::Pipe),
-        _ => None,
-    }
+type RoleIndex = crate::semantic_intelligence::candidates::CandidateIndex<
+    &'static str, (), ClassKind, &'static str, (),
+>;
+
+fn role_index() -> &'static RoleIndex {
+    use crate::semantic_intelligence::{candidates::{CandidateIndex, Rule}, recognition::{Recognition, Term}};
+    use std::{num::NonZeroUsize, sync::OnceLock};
+
+    static ROLES: OnceLock<RoleIndex> = OnceLock::new();
+    ROLES.get_or_init(|| {
+        let rules = [
+            ("Component", ClassKind::Component),
+            ("Injectable", ClassKind::Service),
+            ("NgModule", ClassKind::Module),
+            ("Directive", ClassKind::Directive),
+            ("Pipe", ClassKind::Pipe),
+        ];
+        CandidateIndex::compile(
+            rules.map(|(api, claim)| (api, Rule {
+                slot: (),
+                claim,
+                origin: api,
+                recognition: Recognition::compile(vec![vec![Term { atom: (), negated: false }]], NonZeroUsize::new(2).unwrap())
+                    .expect("built-in role has one native applicability operand"),
+            })),
+            NonZeroUsize::MIN,
+        )
+        .expect("built-in Angular role table has one rule per API")
+    })
 }
 
 pub(crate) fn public_api(
@@ -27,13 +47,11 @@ pub(crate) fn public_api(
     package_name: &str,
     export_name: &str,
 ) -> bool {
-    endpoint.name == export_name && authority.package_exports.iter().any(|package| {
-        package.declaration == *endpoint && package.name == package_name
-            && package.version.as_ref().is_some_and(|version| !version.is_empty())
-            && package.public_export == Resolution::Resolved(endpoint.clone())
-            && authority.witnesses.iter().any(|witness| matches!(witness,
-                Witness::Content {path, hash} if path == &package.manifest && hash == &package.manifest_hash))
-    })
+    use crate::semantic_intelligence::{select_exact, typescript};
+
+    endpoint.name == export_name
+        && select_exact(typescript::package_export(authority, endpoint, package_name), endpoint)
+            .is_ok()
 }
 
 pub(crate) fn decorator_role(
@@ -43,9 +61,12 @@ pub(crate) fn decorator_role(
     let Resolution::Resolved(endpoint) = callee else {
         return None;
     };
-    public_api(authority, endpoint, "@angular/core", &endpoint.name)
-        .then(|| api_role(&endpoint.name))
-        .flatten()
+    let (role, _) = role_index().resolve_unique(endpoint.name.as_str(), &(), |_| {
+        crate::semantic_intelligence::typescript::package_applicability(
+            authority, endpoint, "@angular/core", None,
+        )
+    }).ok()?.into_parts();
+    Some(*role)
 }
 
 /// A subpath claim requires consumed entry proof in addition to ownership.
@@ -142,7 +163,7 @@ pub(crate) fn has_decorated_class(source: &str) -> bool {
 pub(crate) fn has_class_role(authority: &TypeScriptAuthority) -> bool {
     authority.package_exports.iter().any(|package| {
         package.name == "@angular/core"
-            && api_role(&package.declaration.name).is_some()
+            && role_index().contains_key(package.declaration.name.as_str())
             && package
                 .version
                 .as_ref()
@@ -158,12 +179,13 @@ pub(crate) fn class_role(
     start: usize,
     authority: &TypeScriptAuthority,
 ) -> Option<ClassRole> {
-    if authority.source_hash != crate::cache::content_hash(source.as_bytes())
-        || !authority.capture_current
-        || authority.disposition.is_some()
-        || !authority.witnesses.iter().all(Witness::current)
-        || source.get(start..start.checked_add(raw_class.len())?) != Some(raw_class)
-    {
+    let operation = crate::semantic_intelligence::typescript::Operation::open(
+        authority,
+        source,
+        crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
+    ).ok()?;
+    let authority = operation.authority();
+    if source.get(start..start.checked_add(raw_class.len())?) != Some(raw_class) {
         return None;
     }
     use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;

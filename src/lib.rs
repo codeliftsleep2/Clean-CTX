@@ -28,6 +28,8 @@ pub mod intelligence;
 pub mod mcp;
 pub mod protocol;
 pub mod queries;
+#[cfg(any(feature = "typescript", all(feature = "csharp", feature = "dotnet")))]
+mod semantic_intelligence;
 
 // New (authoritative) module paths — public so they can be re-exported.
 pub mod angular_meta;

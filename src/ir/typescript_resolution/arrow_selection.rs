@@ -201,15 +201,16 @@ impl TypeScriptAuthority {
                 return None;
             }
         }
-        if !matches!(self.demanded_at(&p.source,&p.source_hash,p.parameters.0,p.parameters.1),Some(DemandedValue::Literal{kind,text}) if kind=="zero-parameters"&&text=="()")
-        {
-            return None;
-        }
-        if !matches!(self.demanded_at(&p.source,&p.source_hash,p.then_property.0,p.then_property.1),Some(DemandedValue::Literal{kind,text}) if kind=="property_identifier"&&text=="then")
-        {
-            return None;
-        }
-        if !matches!(self.demanded_at(&p.source,&p.source_hash,p.literal.0,p.literal.1),Some(DemandedValue::Literal{kind,text}) if kind=="string"&&super::string_value::decode(text).as_deref()==Some(p.specifier.as_str()))
+        let [parameters, then_property, literal, parameter] = self.select_demanded_set(
+            &p.source,
+            &p.source_hash,
+            [p.parameters, p.then_property, p.literal, p.parameter],
+        ).ok()?;
+        if !matches!(&parameters.value, DemandedValue::Literal { kind, text } if kind == "zero-parameters" && text == "()")
+            || !matches!(&then_property.value, DemandedValue::Literal { kind, text } if kind == "property_identifier" && text == "then")
+            || !matches!(&literal.value, DemandedValue::Literal { kind, text }
+                if kind == "string" && super::string_value::decode(text).as_deref() == Some(p.specifier.as_str()))
+            || !matches!(&parameter.value, DemandedValue::Literal { kind, .. } if kind == "selector-parameter")
         {
             return None;
         }
@@ -219,10 +220,6 @@ impl TypeScriptAuthority {
             return None;
         }
         if !(p.specifier.starts_with("./") || p.specifier.starts_with("../")) {
-            return None;
-        }
-        if !matches!(self.demanded_at(&p.source,&p.source_hash,p.parameter.0,p.parameter.1),Some(DemandedValue::Literal{kind,..}) if kind=="selector-parameter")
-        {
             return None;
         }
         if !matches!(self.demanded_at(&p.source,&p.source_hash,p.import_keyword.0,p.import_keyword.1),Some(DemandedValue::Literal{kind,text}) if kind=="import"&&text=="import")

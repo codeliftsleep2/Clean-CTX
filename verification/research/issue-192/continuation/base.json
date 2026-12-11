@@ -1,0 +1,10 @@
+{
+  "descriptors": [
+    {"id":"research:angular-component-attachment","revision":1,"subject":{"domain":"angular","kind":"type_declaration"},"object":{"domain":"angular","kind":"metadata_target"},"evidence":"current_owned_attachment","lifecycle":"replace_by_source_revision"},
+    {"id":"research:enterprise-startup-attachment","revision":1,"subject":{"domain":"enterprise","kind":"type_declaration"},"object":{"domain":"enterprise","kind":"metadata_target"},"evidence":"current_owned_attachment","lifecycle":"replace_by_source_revision"}
+  ],
+  "rules": [
+    {"id":"classify.component","scope":"typescript","selector":"@angular/core#Component","role":"Component","descriptor":"research:angular-component-attachment","descriptor_revision":1},
+    {"id":"classify.startup","scope":"csharp","selector":"Enterprise.StartupAttribute","role":"Startup","descriptor":"research:enterprise-startup-attachment","descriptor_revision":1}
+  ]
+}

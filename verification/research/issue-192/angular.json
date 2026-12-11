@@ -1,0 +1,228 @@
+{
+  "engine": 1,
+  "id": "angular-fixture",
+  "revision": 1,
+  "package": "@angular/core",
+  "version": "19.0.0",
+  "authority": "research:issue-192/baseline",
+  "rules": [
+    {
+      "id": "Component",
+      "export": "Component",
+      "form": "decorator",
+      "operation": {
+        "operator": "role",
+        "role": "Component"
+      }
+    },
+    {
+      "id": "Directive",
+      "export": "Directive",
+      "form": "decorator",
+      "operation": {
+        "operator": "role",
+        "role": "Directive"
+      }
+    },
+    {
+      "id": "Injectable",
+      "export": "Injectable",
+      "form": "decorator",
+      "operation": {
+        "operator": "role",
+        "role": "Service"
+      }
+    },
+    {
+      "id": "NgModule",
+      "export": "NgModule",
+      "form": "decorator",
+      "operation": {
+        "operator": "role",
+        "role": "Module"
+      }
+    },
+    {
+      "id": "Pipe",
+      "export": "Pipe",
+      "form": "decorator",
+      "operation": {
+        "operator": "role",
+        "role": "Pipe"
+      }
+    },
+    {
+      "id": "input.call",
+      "export": "input",
+      "form": "call",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "bindings",
+        "relations": [
+          "HasInput"
+        ],
+        "options": 1,
+        "alias": "alias"
+      }
+    },
+    {
+      "id": "input.required",
+      "export": "input",
+      "form": "required",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "bindings",
+        "relations": [
+          "HasInput"
+        ],
+        "options": 0,
+        "alias": "alias"
+      }
+    },
+    {
+      "id": "output.call",
+      "export": "output",
+      "form": "call",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "bindings",
+        "relations": [
+          "HasOutput"
+        ],
+        "options": 0,
+        "alias": "alias"
+      }
+    },
+    {
+      "id": "model.call",
+      "export": "model",
+      "form": "call",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "bindings",
+        "relations": [
+          "HasInput",
+          "HasOutput"
+        ],
+        "options": 1,
+        "alias": "alias",
+        "output_suffix": "Change"
+      }
+    },
+    {
+      "id": "model.required",
+      "export": "model",
+      "form": "required",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "bindings",
+        "relations": [
+          "HasInput",
+          "HasOutput"
+        ],
+        "options": 0,
+        "alias": "alias",
+        "output_suffix": "Change"
+      }
+    },
+    {
+      "id": "viewChild.call",
+      "export": "viewChild",
+      "form": "call",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "query",
+        "relation": "HasViewQuery",
+        "properties": [
+          {
+            "key": "read",
+            "extract": "reference"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viewChild.required",
+      "export": "viewChild",
+      "form": "required",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "query",
+        "relation": "HasViewQuery",
+        "properties": [
+          {
+            "key": "read",
+            "extract": "reference"
+          }
+        ]
+      }
+    },
+    {
+      "id": "contentChild.call",
+      "export": "contentChild",
+      "form": "call",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "query",
+        "relation": "HasContentQuery",
+        "properties": [
+          {
+            "key": "read",
+            "extract": "reference"
+          },
+          {
+            "key": "descendants",
+            "extract": "boolean"
+          }
+        ]
+      }
+    },
+    {
+      "id": "contentChild.required",
+      "export": "contentChild",
+      "form": "required",
+      "owners": [
+        "Component",
+        "Directive"
+      ],
+      "operation": {
+        "operator": "query",
+        "relation": "HasContentQuery",
+        "properties": [
+          {
+            "key": "read",
+            "extract": "reference"
+          },
+          {
+            "key": "descendants",
+            "extract": "boolean"
+          }
+        ]
+      }
+    }
+  ]
+}

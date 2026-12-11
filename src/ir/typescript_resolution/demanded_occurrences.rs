@@ -40,23 +40,81 @@ impl TypeScriptAuthority {
         start: usize,
         end: usize,
     ) -> Option<&DemandedValue> {
-        if start >= end
-            || !((source == self.source.as_path() && hash == self.source_hash)
-                || self.witnesses.iter().any(|witness| {
-                    matches!(witness, Witness::Content { path, hash: actual }
-                    if path.as_path() == source && actual == hash)
-                }))
-        {
-            return None;
+        self.select_demanded_occurrence(source, hash, start, end)
+            .ok()
+            .map(|occurrence| &occurrence.value)
+    }
+
+    /// Coverage for one exact occurrence inside this snapshot. An absent
+    /// receipt cannot certify absence of a construct or completeness of capture.
+    pub(crate) fn select_demanded_occurrence(
+        &self,
+        source: &Path,
+        hash: &str,
+        start: usize,
+        end: usize,
+    ) -> Result<&DemandedOccurrence, crate::semantic_intelligence::Refusal> {
+        use crate::semantic_intelligence::{Refusal, select_unique};
+
+        if start >= end {
+            return Err(Refusal::MissingProof);
         }
-        let mut sites = self.demanded_occurrences.iter().filter(|site| {
+        self.check_demanded_scope(source, hash)?;
+        select_unique(self.demanded_occurrences.iter().filter(|site| {
             site.source == source
                 && site.source_hash == hash
                 && site.start == start
                 && site.end == end
-        });
-        let site = sites.next()?;
-        sites.next().is_none().then_some(&site.value)
+        }))
+    }
+
+    /// Cover every supplied written occurrence in one native snapshot scan.
+    /// Repeated demands share one result; repeated native records at a demanded
+    /// span remain ambiguous under the existing exact occurrence contract.
+    pub(crate) fn select_demanded_set<const N: usize>(
+        &self,
+        source: &Path,
+        hash: &str,
+        spans: [(usize, usize); N],
+    ) -> Result<[&DemandedOccurrence; N], crate::semantic_intelligence::Refusal> {
+        use crate::semantic_intelligence::Refusal;
+
+        self.check_demanded_scope(source, hash)?;
+        let mut results = [None; N];
+        for site in &self.demanded_occurrences {
+            if site.source != source || site.source_hash != hash {
+                continue;
+            }
+            for (index, &span) in spans.iter().enumerate() {
+                if span.0 < span.1 && span == (site.start, site.end)
+                    && results[index].replace(site).is_some()
+                {
+                    return Err(Refusal::CompetingProof);
+                }
+            }
+        }
+        if results.iter().any(Option::is_none) {
+            return Err(Refusal::MissingProof);
+        }
+        Ok(results.map(|site| site.expect("all demanded occurrences checked")))
+    }
+
+    fn check_demanded_scope(
+        &self,
+        source: &Path,
+        hash: &str,
+    ) -> Result<(), crate::semantic_intelligence::Refusal> {
+        use crate::semantic_intelligence::Refusal;
+
+        if !((source == self.source.as_path() && hash == self.source_hash)
+            || self.witnesses.iter().any(|witness| {
+                matches!(witness, Witness::Content { path, hash: actual }
+                    if path.as_path() == source && actual == hash)
+            }))
+        {
+            return Err(Refusal::DifferentIdentity);
+        }
+        Ok(())
     }
 
     pub(crate) fn admits_demanded_structure(

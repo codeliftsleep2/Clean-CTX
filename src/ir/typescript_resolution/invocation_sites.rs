@@ -78,8 +78,8 @@ pub(super) fn capture(
             &[(callee.start_byte(), callee.end_byte(), resolution.clone())],
         );
         if !proof.iter().any(|package| {
-            apis.iter()
-                .any(|(name, export)| package.name == *name && package.declaration.name == *export)
+            apis.binary_search(&(package.name.as_str(), package.declaration.name.as_str()))
+                .is_ok()
                 && if field_decorator {
                     is_angular_field_decorator(&package.name, &package.declaration.name)
                 } else {

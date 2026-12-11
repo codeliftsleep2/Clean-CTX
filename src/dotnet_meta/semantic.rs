@@ -190,14 +190,9 @@ fn resolved_attribute_is(
     attribute: &crate::ir::csharp_resolution::CSharpResolvedAttribute,
     expected: &str,
 ) -> bool {
-    matches!(
-        &attribute.resolution,
-        crate::ir::csharp_resolution::CSharpResolution::Resolved { identity, .. }
-            if identity.qualified_name == expected
-                && identity.generic_arity == 0
-                && identity.origin
-                    == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
-    )
+    use crate::semantic_intelligence::{csharp, select_exact};
+
+    select_exact(csharp::external_attribute(attribute), expected).is_ok()
 }
 
 #[cfg(feature = "csharp")]
