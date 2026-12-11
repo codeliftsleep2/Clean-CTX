@@ -14,7 +14,34 @@ pub(crate) struct Rule<Slot, Claim, Origin, Atom = Origin> {
 }
 
 pub(crate) struct CandidateIndex<Key, Slot, Claim, Origin, Atom = Origin> {
-    rules: BTreeMap<Key, Vec<Rule<Slot, Claim, Origin, Atom>>>,
+    rules: BoundedBuckets<Key, Rule<Slot, Claim, Origin, Atom>>,
+}
+
+/// An operation-local dispatch index with an explicit limit per exact key.
+pub(crate) struct BoundedBuckets<Key, Value>(BTreeMap<Key, Vec<Value>>);
+
+impl<Key: Ord, Value> BoundedBuckets<Key, Value> {
+    pub(crate) fn compile(
+        values: impl IntoIterator<Item = (Key, Value)>,
+        per_key: NonZeroUsize,
+    ) -> Result<Self, Refusal> {
+        let mut buckets = BTreeMap::<_, Vec<_>>::new();
+        for (key, value) in values {
+            let bucket = buckets.entry(key).or_default();
+            if bucket.len() == per_key.get() {
+                return Err(Refusal::CandidateLimit);
+            }
+            bucket.push(value);
+        }
+        Ok(Self(buckets))
+    }
+
+    pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&[Value]>
+    where
+        Key: Borrow<Q>,
+    {
+        self.0.get(key).map(Vec::as_slice)
+    }
 }
 
 pub(crate) struct EstablishedClaim<'a, Slot, Claim, Origin, Atom> {
@@ -27,15 +54,9 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
         rules: impl IntoIterator<Item = (Key, Rule<Slot, Claim, Origin, Atom>)>,
         candidates_per_key: NonZeroUsize,
     ) -> Result<Self, Refusal> {
-        let mut index = BTreeMap::<_, Vec<_>>::new();
-        for (key, rule) in rules {
-            let candidates = index.entry(key).or_default();
-            if candidates.len() == candidates_per_key.get() {
-                return Err(Refusal::CandidateLimit);
-            }
-            candidates.push(rule);
-        }
-        Ok(Self { rules: index })
+        Ok(Self {
+            rules: BoundedBuckets::compile(rules, candidates_per_key)?,
+        })
     }
 
     #[cfg(feature = "angular")]
@@ -43,7 +64,7 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
     where
         Key: Borrow<Q>,
     {
-        self.rules.contains_key(key)
+        self.rules.get(key).is_some()
     }
 
     pub(crate) fn contains_slot<Q: Ord + ?Sized, S: Eq + ?Sized>(&self, key: &Q, slot: &S) -> bool

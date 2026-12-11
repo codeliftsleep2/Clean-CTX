@@ -11,6 +11,10 @@
 
 #[cfg(feature = "csharp")]
 use crate::compression::Fidelity;
+
+#[cfg(feature = "csharp")]
+#[path = "semantic/aspnet_http.rs"]
+pub(crate) mod aspnet_http;
 #[cfg(feature = "csharp")]
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 

@@ -3,7 +3,69 @@ use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_this_property_binding::parameter_properties;
 use crate::ir::typescript_type_import_binding::bind_type_reference_in_tree;
 use crate::ir::typescript_value_import_binding::bind_value_callee_in_tree;
+#[cfg(feature = "angular")]
+use crate::{
+    ir::typescript_resolution::{
+        Resolution, TypeScriptAuthority, constructor_parameters::ConstructorParameter,
+    },
+    layers::meta::canonical_endpoint::{CanonicalDeclaration, InvocationOccurrence},
+    semantic_intelligence::{
+        reconcile_equivalent,
+        typescript::{Operation, written_string},
+    },
+};
+#[cfg(feature = "angular")]
+use std::collections::HashMap;
 use tree_sitter::Node;
+
+#[cfg(feature = "angular")]
+#[derive(Debug)]
+pub(crate) struct RequestFact {
+    pub(crate) invocation: InvocationOccurrence,
+    pub(crate) client_type: CanonicalDeclaration,
+    pub(crate) framework_version: String,
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) path_span: SourceSpan,
+}
+
+#[cfg(feature = "angular")]
+pub(super) struct HttpOperation<'a> {
+    authority: &'a TypeScriptAuthority,
+    parameters: HashMap<(usize, usize), Option<&'a ConstructorParameter>>,
+    clients: HashMap<(usize, usize), Option<(CanonicalDeclaration, String)>>,
+}
+
+#[cfg(feature = "angular")]
+impl<'a> HttpOperation<'a> {
+    pub(super) fn open(authority: &'a TypeScriptAuthority, source: &str) -> Option<Self> {
+        let authority = Operation::open(
+            authority,
+            source,
+            crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
+            None,
+        )
+        .ok()?
+        .authority();
+        let mut parameters = HashMap::new();
+        for parameter in &authority.constructor_parameters {
+            if parameter.owner.source == authority.source
+                && parameter.owner.source_hash == authority.source_hash
+                && let Some(annotation) = parameter.annotation
+            {
+                parameters
+                    .entry(annotation)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(parameter));
+            }
+        }
+        Some(Self {
+            authority,
+            parameters,
+            clients: HashMap::new(),
+        })
+    }
+}
 
 pub(super) fn origin(
     file: &str,
@@ -11,8 +73,11 @@ pub(super) fn origin(
     root: Node<'_>,
     field: Node<'_>,
     call: Node<'_>,
+    #[cfg(feature = "angular")] native: Option<&mut HttpOperation<'_>>,
+    #[cfg(feature = "angular")] observe: &mut impl FnMut(RequestFact),
 ) -> Option<String> {
     if field.kind() != "public_field_definition"
+        || optional(call)
         || field
             .children(&mut field.walk())
             .any(|child| child.kind() == "static")
@@ -63,7 +128,9 @@ pub(super) fn origin(
     if !proved {
         return None;
     }
-    let args = call.child_by_field_name("arguments")?;
+    let args = call
+        .child_by_field_name("arguments")
+        .filter(|node| node.kind() == "arguments")?;
     let arguments = args
         .named_children(&mut args.walk())
         .filter(|arg| arg.kind() != "comment")
@@ -74,6 +141,12 @@ pub(super) fn origin(
     {
         return None;
     }
+    #[cfg(feature = "angular")]
+    if let (Some(operation), [(_, Some(annotation))]) = (native, parameters.as_slice())
+        && let Some(fact) = request_fact(operation, source, call, method, &arguments, *annotation)
+    {
+        observe(fact);
+    }
     let url = if method == "request" {
         let method = arguments.first()?.utf8_text(bytes).ok()?;
         let url = arguments.get(1)?.utf8_text(bytes).ok()?;
@@ -82,6 +155,79 @@ pub(super) fn origin(
         arguments.first()?.utf8_text(bytes).ok()?.to_owned()
     };
     Some(format!("http.{method}({url})"))
+}
+
+#[cfg(feature = "angular")]
+fn request_fact(
+    operation: &mut HttpOperation<'_>,
+    source: &str,
+    call: Node<'_>,
+    api: &str,
+    arguments: &[Node<'_>],
+    annotation: SourceSpan,
+) -> Option<RequestFact> {
+    let authority = operation.authority;
+    let literal = |node: &Node<'_>| {
+        (node.kind() == "string" && !node.has_error()).then_some(())?;
+        written_string(
+            source,
+            SourceSpan::new(node.start_byte(), node.end_byte()).ok()?,
+        )
+    };
+    let (method, path_node) = if api == "request" {
+        let [method, path, ..] = arguments else {
+            return None;
+        };
+        (literal(method)?, path)
+    } else {
+        (api.to_ascii_uppercase(), arguments.first()?)
+    };
+    let path = literal(path_node)?;
+    if !matches!(
+        method.as_str(),
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+    ) || !path.starts_with('/')
+        || path.starts_with("//")
+        || path.contains(['?', '#', '\\'])
+    {
+        return None;
+    }
+    let key = (annotation.start_byte(), annotation.end_byte());
+    let (client, version) = operation
+        .clients
+        .entry(key)
+        .or_insert_with(|| {
+            let parameter = operation.parameters.get(&key)?.as_ref()?;
+            let Some(Resolution::Resolved(client)) = &parameter.type_resolution else {
+                return None;
+            };
+            let (version, _, _) = reconcile_equivalent(
+                crate::angular_meta::class_role_authority::public_entry_receipts(
+                    authority,
+                    client,
+                    "@angular/common",
+                    "@angular/common/http",
+                    "HttpClient",
+                    crate::ir::typescript_resolution::Namespace::Type,
+                ),
+            )
+            .ok()?;
+            Some((client.into(), version.into()))
+        })
+        .as_ref()?;
+    Some(RequestFact {
+        invocation: InvocationOccurrence {
+            source: authority.source.clone(),
+            source_hash: authority.source_hash.clone(),
+            start: call.start_byte(),
+            end: call.end_byte(),
+        },
+        client_type: client.clone(),
+        framework_version: version.clone(),
+        method,
+        path,
+        path_span: SourceSpan::new(path_node.start_byte(), path_node.end_byte()).ok()?,
+    })
 }
 
 fn injected_client(file: &str, source: &str, root: Node<'_>, field: Node<'_>) -> bool {
@@ -129,3 +275,7 @@ fn optional(node: Node<'_>) -> bool {
 fn member(node: Node<'_>) -> Option<Node<'_>> {
     (node.kind() == "member_expression" && !optional(node)).then_some(node)
 }
+
+#[cfg(test)]
+#[path = "../../tests/angular_meta/http_initializer.rs"]
+mod tests;

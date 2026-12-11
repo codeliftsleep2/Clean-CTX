@@ -4,6 +4,8 @@ use super::{
     Atom,
     store::{self, Limits, Revision, Snapshot, Trust},
 };
+#[path = "shadow_relationships.rs"]
+mod relationships;
 use crate::{
     angular_meta::class_role_authority::declaration_facet_role,
     ir::typescript_resolution::{
@@ -208,6 +210,7 @@ struct Comparison {
     recapture_admitted: bool,
     role_occurrence_proofs: usize,
     role_rule_origins: usize,
+    relationships: relationships::Difference,
 }
 
 impl Shadow {
@@ -259,6 +262,8 @@ impl Shadow {
         let mut outcome = Comparison::default();
         let mut selected = BTreeMap::new();
         let mut classifications = HashMap::<CanonicalDeclaration, &str>::new();
+        let mut composition_owners = Vec::new();
+        let mut uncertain_roles = HashSet::new();
         for owner in authority
             .declaration_facets
             .iter()
@@ -267,6 +272,7 @@ impl Shadow {
             let expected = declaration_facet_role(authority, owner).map(|role| format!("{role:?}"));
             let mut occurrence_proofs = 0;
             let mut rule_origins = 0;
+            let mut written = None;
             let results = owner.decorators.iter().filter_map(|decorator| {
                 let ExpressionValue::Reference(Resolution::Resolved(endpoint)) =
                     &decorator.callee.value
@@ -320,6 +326,7 @@ impl Shadow {
                         let (claim, origins) = candidate.into_parts();
                         occurrence_proofs += 1;
                         rule_origins += origins.count();
+                        written = Some(decorator);
                         claim.as_str()
                     }),
                 )
@@ -334,14 +341,23 @@ impl Shadow {
                         outcome.different += 1;
                     }
                     classifications.insert((&owner.declaration).into(), candidate);
+                    if occurrence_proofs == 1
+                        && let Some(decorator) = written
+                        && let Some(kind) = relationships::composition_owner(candidate)
+                    {
+                        composition_owners.push((owner, decorator, kind));
+                    }
                 }
                 Ok(None) if expected.is_none() => {}
-                Ok(None) | Err(Refusal::MissingProof | Refusal::UndeterminedApplicability) => {
+                Ok(None) => outcome.unresolved += 1,
+                Err(Refusal::MissingProof | Refusal::UndeterminedApplicability) => {
                     outcome.unresolved += 1;
+                    uncertain_roles.insert((&owner.declaration).into());
                 }
                 Err(Refusal::CompetingProof) => {
                     outcome.competing += 1;
                     outcome.different += usize::from(expected.is_some());
+                    uncertain_roles.insert((&owner.declaration).into());
                 }
                 Err(_) => outcome.different += 1,
             }
@@ -371,6 +387,13 @@ impl Shadow {
                 None => outcome.graph_unresolved += 1,
             }
         }
+        outcome.relationships = relationships::compare(
+            authority,
+            edges,
+            &classifications,
+            &uncertain_roles,
+            composition_owners,
+        );
         Ok(outcome)
     }
 }
@@ -482,6 +505,10 @@ pub(crate) fn compare_compilation(
             recapture_admitted = result.recapture_admitted,
             role_occurrence_proofs = result.role_occurrence_proofs,
             role_rule_origins = result.role_rule_origins,
+            relationship_agreed = result.relationships.agreed,
+            relationship_missing = result.relationships.missing,
+            relationship_extra = result.relationships.extra,
+            relationship_unresolved = result.relationships.unresolved,
             "Semantic catalog shadow comparison",
         ),
         Err(Refusal::OutsideScope) => {}

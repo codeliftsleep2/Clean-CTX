@@ -31,13 +31,21 @@ pub(super) fn direct_methods(
                 .get(&(method.start_byte, method.end_byte))?;
             Some(MethodInput {
                 name: name.clone(),
-                attributes: direct_method_attributes(captures, method),
+                span: CSharpSourceSpan {
+                    start_byte: method.start_byte,
+                    end_byte: method.end_byte,
+                },
+                attributes: direct_method_attributes(captures, method, declarations),
             })
         })
         .collect()
 }
 
-fn direct_method_attributes(captures: &[CapEntry], method: &CapEntry) -> Vec<AttributeInput> {
+fn direct_method_attributes(
+    captures: &[CapEntry],
+    method: &CapEntry,
+    declarations: &CSharpDeclarationInputs,
+) -> Vec<AttributeInput> {
     captures
         .iter()
         .filter(|capture| capture.name == "csharp.method_attribute" && contains(method, capture))
@@ -51,6 +59,10 @@ fn direct_method_attributes(captures: &[CapEntry], method: &CapEntry) -> Vec<Att
                     start_byte: capture.start_byte,
                     end_byte: capture.end_byte,
                 },
+                positional_string: declarations
+                    .attribute_strings
+                    .get(&(capture.start_byte, capture.end_byte))
+                    .copied(),
             })
         })
         .collect()

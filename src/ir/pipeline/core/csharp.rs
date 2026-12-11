@@ -8,9 +8,27 @@ use std::collections::HashMap;
 pub(crate) struct CSharpDeclarationInputs {
     pub methods: HashMap<(usize, usize), (String, String)>,
     pub class_arities: HashMap<(usize, usize), usize>,
+    pub attribute_strings: HashMap<(usize, usize), (usize, usize)>,
 }
 
 impl CSharpDeclarationInputs {
+    pub(super) fn collect_attribute_strings(&mut self, captures: &[CapturedNode]) {
+        let owners: HashMap<_, _> = captures
+            .iter()
+            .filter(|cap| cap.name == "csharp.attribute_string_owner")
+            .map(|cap| (cap.match_index, (cap.start_byte, cap.end_byte)))
+            .collect();
+        self.attribute_strings = captures
+            .iter()
+            .filter(|cap| cap.name == "csharp.attribute_string")
+            .filter_map(|cap| {
+                Some((
+                    *owners.get(&cap.match_index)?,
+                    (cap.start_byte, cap.end_byte),
+                ))
+            })
+            .collect();
+    }
     pub(super) fn collect_class_arities(&mut self, captures: &[CapturedNode]) {
         self.class_arities.clear();
         let owners: HashMap<_, _> = captures

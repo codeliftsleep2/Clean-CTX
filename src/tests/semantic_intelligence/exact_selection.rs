@@ -2,6 +2,110 @@ use super::{Refusal, select_exact, typescript};
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 
 #[test]
+fn semantic_intelligence_grouped_callee_preserves_exact_reference_and_invocation() {
+    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
+
+    let root = tempfile::tempdir().unwrap();
+    crate::tests::angular_authority_fixture::install(root.path());
+    let file = root.path().join("app.ts");
+    let source = r#"
+        import { Component } from '@angular/core';
+        import * as core from '@angular/core';
+        Component({});
+        (( /* preserved span */ Component))({});
+        core.Component({});
+        (core.Component)({});
+        (0, core.Component)({});
+        (core?.Component)({});
+    "#;
+    std::fs::write(&file, source).unwrap();
+    let authority = TypeScriptAuthority::capture_with_demands(
+        &file,
+        source,
+        &[root.path().into()],
+        None,
+        &[],
+        &[("@angular/core", "Component")],
+    );
+    let calls = &authority.invocation_facets;
+    let expected = [
+        ("Component({})", "Component"),
+        ("(( /* preserved span */ Component))({})", "Component"),
+        ("core.Component({})", "core.Component"),
+        ("(core.Component)({})", "core.Component"),
+    ];
+    assert_eq!(calls.len(), expected.len());
+    for (call, (written, target)) in calls.iter().zip(expected) {
+        assert_eq!(&source[call.expression.start..call.expression.end], written);
+        let ExpressionValue::Call(callee, arguments) = &call.expression.value else {
+            panic!("expected a native call facet");
+        };
+        assert_eq!(&source[callee.start..callee.end], target);
+        assert_eq!(arguments.len(), 1);
+        assert!(authority.admits_demanded_structure(
+            &call.source,
+            &call.source_hash,
+            &call.expression
+        ));
+    }
+}
+
+#[test]
+fn semantic_intelligence_tagged_template_does_not_supply_ordinary_call_proof() {
+    let root = tempfile::tempdir().unwrap();
+    crate::tests::angular_authority_fixture::install(root.path());
+    let file = root.path().join("app.ts");
+    let source = "import { Component } from '@angular/core'; Component({}); Component`a ${1}`;";
+    std::fs::write(&file, source).unwrap();
+    let authority = TypeScriptAuthority::capture_with_demands(
+        &file,
+        source,
+        &[root.path().into()],
+        None,
+        &[],
+        &[("@angular/core", "Component")],
+    );
+    let [call] = authority.invocation_facets.as_slice() else {
+        panic!("expected one ordinary invocation");
+    };
+    assert_eq!(
+        &source[call.expression.start..call.expression.end],
+        "Component({})"
+    );
+}
+
+#[test]
+fn semantic_intelligence_optional_calls_do_not_supply_unqualified_native_call_proof() {
+    let root = tempfile::tempdir().unwrap();
+    crate::tests::angular_authority_fixture::install(root.path());
+    let file = root.path().join("app.ts");
+    let source = r#"
+        import { Component } from '@angular/core';
+        import * as core from '@angular/core';
+        Component({});
+        Component?.({});
+        core.Component({});
+        core?.Component({});
+        core.Component?.({});
+    "#;
+    std::fs::write(&file, source).unwrap();
+    let authority = TypeScriptAuthority::capture_with_demands(
+        &file,
+        source,
+        &[root.path().into()],
+        None,
+        &[],
+        &[("@angular/core", "Component")],
+    );
+    let calls: Vec<_> = authority
+        .invocation_facets
+        .iter()
+        .map(|call| &source[call.expression.start..call.expression.end])
+        .collect();
+    assert_eq!(calls, ["Component({})", "core.Component({})"]);
+}
+
+#[test]
 fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
     use crate::semantic_intelligence::recognition::Evidence;
 
@@ -12,6 +116,7 @@ fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
         import { Component } from '@angular/core';
         const options = {standalone: false};
         @Component({standalone: true}) export class Enabled {}
+        @Component({'standalone': true}) export class Quoted {}
         @Component({standalone: false}) export class Disabled {}
         @Component({}) export class Missing {}
         @Component({standalone: true, standalone: true}) export class Repeated {}
@@ -30,6 +135,7 @@ fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
     let operation = typescript::Operation::open(&authority, source, generation, None).unwrap();
     for (name, expected) in [
         ("Enabled", Evidence::Proved),
+        ("Quoted", Evidence::Proved),
         ("Disabled", Evidence::Disproved),
         ("Missing", Evidence::Unknown),
         ("Repeated", Evidence::Unknown),

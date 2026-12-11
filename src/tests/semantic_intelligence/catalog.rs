@@ -316,3 +316,141 @@ fn semantic_catalog_native_versions_coexist_in_one_workspace() {
         assert_eq!(origins.count(), 1);
     }
 }
+
+#[cfg(feature = "angular")]
+#[test]
+fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_versions() {
+    use crate::ir::typescript_resolution::TypeScriptAuthority;
+    use crate::semantic_intelligence::typescript::{Operation, package_applicability};
+
+    let make_package = |revision, entries: &[(&str, &str, &str)]| {
+        let roles: Vec<_> = entries
+            .iter()
+            .map(|&(api, claim, _)| (api, claim))
+            .collect();
+        let mut package = builtin_roles("angular", "@angular/core", "angular:class-role", &roles);
+        package.revision = revision;
+        for (rule, &(_, _, version)) in package.rules.iter_mut().zip(entries) {
+            rule.id = format!("{}-{version}", rule.export);
+            rule.recognition[0].push(Condition {
+                atom: Atom::ExactVersion(version.into()),
+                negated: false,
+            });
+        }
+        let pin = Revision {
+            namespace: package.namespace.clone(),
+            revision,
+        };
+        (pin, serde_json::to_vec(&package).unwrap())
+    };
+    let (old, old_bytes) = make_package(
+        1,
+        &[
+            ("Component", "Component", "19.0.0"),
+            ("Component", "Component", "20.0.0"),
+        ],
+    );
+    let (new, new_bytes) = make_package(
+        2,
+        &[
+            ("Component", "Component", "19.0.0"),
+            ("Directive", "Directive", "20.0.0"),
+        ],
+    );
+    let trust = Trust {
+        approved: BTreeMap::from([
+            (old.clone(), Sha256::digest(&old_bytes).into()),
+            (new.clone(), Sha256::digest(&new_bytes).into()),
+        ]),
+        revoked: BTreeSet::new(),
+        delegated_packages: BTreeMap::new(),
+    };
+    let limits = Limits {
+        packages: limit(1),
+        package_bytes: limit(16_384),
+        candidates: limit(2),
+        expression: limit(2),
+    };
+    let workspace = tempfile::tempdir().unwrap();
+    let source = "import {Component, Directive} from '@angular/core'; @Component({}) export class Panel {} @Directive({}) export class Behavior {}";
+    let capture = |version: &str| {
+        let project = workspace.path().join(version);
+        crate::tests::angular_authority_fixture::install(&project);
+        let package = project.join("node_modules/@angular/core");
+        std::fs::write(
+            package.join("package.json"),
+            format!(r#"{{"name":"@angular/core","version":"{version}","types":"index.d.ts"}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("index.d.ts"),
+            "export declare function Component(metadata: unknown): any; export declare function Directive(metadata: unknown): any;",
+        ).unwrap();
+        let file = project.join("app.ts");
+        std::fs::write(&file, source).unwrap();
+        TypeScriptAuthority::capture(&file, source, &[workspace.path().into()])
+    };
+    let legacy = capture("19.0.0");
+    let current = capture("20.0.0");
+    let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+    let classify = |plan: &Plan<String>, authority: &TypeScriptAuthority, api: &str| {
+        let operation = Operation::open(authority, source, generation, None).unwrap();
+        let endpoint = authority
+            .package_exports
+            .iter()
+            .find(|proof| proof.declaration.name == api)
+            .map(|proof| &proof.declaration)
+            .unwrap();
+        let mut evidence = package_applicability(operation.authority(), endpoint, "@angular/core");
+        plan.classify(
+            "@angular/core",
+            api,
+            "angular:class-role",
+            |atom| match atom {
+                Atom::PackageExport => evidence(None),
+                Atom::ExactVersion(version) => evidence(Some(version)),
+                Atom::WrittenBoolean { .. } => Evidence::Unknown,
+            },
+        )
+        .ok()
+        .map(|resolved| resolved.into_parts().0.clone())
+    };
+    let mut db = Connection::open_in_memory().unwrap();
+    initialize(&mut db).unwrap();
+    install(&mut db, &old_bytes, &trust, limits).unwrap();
+    let first = activate(&mut db, None, &[old], &trust, limits, decode_claim).unwrap();
+    assert_eq!(
+        classify(&first.plan, &legacy, "Component").as_deref(),
+        Some("Component")
+    );
+    assert_eq!(classify(&first.plan, &current, "Directive"), None);
+    assert_eq!(
+        classify(&first.plan, &current, "Component").as_deref(),
+        Some("Component")
+    );
+    install(&mut db, &new_bytes, &trust, limits).unwrap();
+    let second = activate(
+        &mut db,
+        Some(first.epoch),
+        &[new],
+        &trust,
+        limits,
+        decode_claim,
+    )
+    .unwrap();
+    assert_eq!(
+        classify(&second.plan, &legacy, "Component").as_deref(),
+        Some("Component")
+    );
+    assert_eq!(classify(&second.plan, &legacy, "Directive"), None);
+    assert_eq!(classify(&second.plan, &current, "Component"), None);
+    assert_eq!(
+        classify(&second.plan, &current, "Directive").as_deref(),
+        Some("Directive")
+    );
+    assert_eq!(classify(&first.plan, &current, "Directive"), None);
+    assert_eq!(
+        classify(&first.plan, &current, "Component").as_deref(),
+        Some("Component")
+    );
+}

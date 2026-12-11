@@ -92,6 +92,10 @@ impl IRPass for CoreIRPass {
         if query_string == crate::queries::CS_QUERY {
             apply_csharp_declaration_names(&mut captures);
             state.csharp_declarations.collect_class_arities(&captures);
+            state
+                .csharp_declarations
+                .collect_attribute_strings(&captures);
+            captures.retain(|capture| !capture.name.starts_with("csharp.attribute_string"));
         }
         if query_string == crate::queries::TS_QUERY {
             typescript::apply_declaration_names(&mut captures);

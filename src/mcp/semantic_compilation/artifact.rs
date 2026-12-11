@@ -285,6 +285,19 @@ impl SemanticCompilationArtifact {
     }
 
     #[cfg(feature = "csharp")]
+    pub(crate) fn csharp_http_endpoint_facts(
+        &self,
+        classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    ) -> Vec<crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'_>> {
+        crate::dotnet_meta::semantic::aspnet_http::project(
+            classes,
+            self.canonical_owner(),
+            self.source_hash(),
+            self.source_snapshot.as_str(),
+        )
+    }
+
+    #[cfg(feature = "csharp")]
     pub(crate) fn project_exact_csharp_calls(
         &self,
         authority: &[crate::ir::csharp_exact_calls::Declaration],

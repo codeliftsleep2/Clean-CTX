@@ -1,7 +1,9 @@
 //! Angular interpretation of demanded native declaration/composition facets.
 use super::ModuleProjection;
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
-use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
+use crate::ir::typescript_resolution::declaration_facets::{
+    DeclarationFacet, DecoratorFacet, ExpressionFacet, ExpressionValue,
+};
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use std::collections::BTreeSet;
@@ -12,12 +14,11 @@ pub(super) fn project(
     start: usize,
     end: usize,
 ) -> ModuleProjection {
-    let mut result = ModuleProjection::default();
     if !authority.capture_current
         || authority.disposition.is_some()
         || !authority.witnesses.iter().all(|witness| witness.current())
     {
-        return result;
+        return ModuleProjection::default();
     }
     let owners: Vec<_> = authority
         .declaration_facets
@@ -33,24 +34,45 @@ pub(super) fn project(
         })
         .collect();
     let [owner] = owners.as_slice() else {
-        return result;
+        return ModuleProjection::default();
     };
-    let owner_kind = roles::declaration_role(authority, &owner.declaration);
-    let component = owner_kind == Some(ClassKind::Component);
-    if component && super::standalone::eligible(authority, &owner.declaration) != Some(true) {
-        return result;
-    }
+    let Some(owner_kind) = roles::declaration_role(authority, &owner.declaration) else {
+        return ModuleProjection::default();
+    };
     let decorators: Vec<_> = owner
         .decorators
         .iter()
         .filter(|decorator| {
             matches!(&decorator.callee.value, ExpressionValue::Reference(resolution)
-            if roles::decorator_role(authority, resolution) == owner_kind)
+            if roles::decorator_role(authority, resolution) == Some(owner_kind))
         })
         .collect();
     let [decorator] = decorators.as_slice() else {
-        return result;
+        return ModuleProjection::default();
     };
+    project_selected(authority, owner, decorator, owner_kind, |id| {
+        roles::declaration_role(authority, id)
+    })
+}
+
+/// Project composition from an admitted operation and a selected written
+/// decorator. Both callers retain the same native composition algorithm.
+pub(crate) fn project_selected(
+    authority: &TypeScriptAuthority,
+    owner: &DeclarationFacet,
+    decorator: &DecoratorFacet,
+    owner_kind: ClassKind,
+    target_role: impl Fn(&DeclarationId) -> Option<ClassKind>,
+) -> ModuleProjection {
+    let mut result = ModuleProjection::default();
+    let component = match owner_kind {
+        ClassKind::Component => true,
+        ClassKind::Module => false,
+        _ => return result,
+    };
+    if component && super::standalone::eligible(authority, &owner.declaration) != Some(true) {
+        return result;
+    }
     let [argument] = decorator.arguments.as_slice() else {
         return result;
     };
@@ -78,7 +100,7 @@ pub(super) fn project(
             &mut result.unresolved_spreads,
         );
         for id in leaves {
-            let kind = roles::declaration_role(authority, &id).or_else(|| {
+            let kind = target_role(&id).or_else(|| {
                 roles::public_api(authority, &id, "@angular/router", "RouterModule")
                     .then_some(ClassKind::Module)
             });

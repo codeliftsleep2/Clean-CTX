@@ -86,9 +86,11 @@ fn af002_a4_lookup_frozen_equivalence() {
         written: "Framework.Mark".into(),
         raw: "[Framework.Mark]".into(),
         span: first.part.span,
+        positional_string: None,
     });
     first.methods.push(MethodInput {
         name: "Run".into(),
+        span: first.part.span,
         attributes: first.attributes.clone(),
     });
     let mut second = first.clone();

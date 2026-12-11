@@ -240,6 +240,20 @@ pub(crate) fn current_parts(
     dependencies.extend(footprint(state, artifact.canonical_owner(), &artifacts));
     let compiled = artifact.project_csharp_generation_ir(&classes);
     let publication = CurrentPublication::admit(state, stamp, &artifact, dependencies)?;
+    if tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE) {
+        for fact in publication.artifact.csharp_http_endpoint_facts(&classes) {
+            tracing::trace!(
+                target: "clean_ctx::semantic_http",
+                method = %fact.method,
+                attribute_identity = fact.attribute_identity,
+                action_start = fact.action.start,
+                attribute_start = fact.attribute.start_byte,
+                literal_start = fact.literal.0,
+                template_bytes = fact.template.len(),
+                "Source-owned ASP.NET HTTP endpoint evidence"
+            );
+        }
+    }
     Ok((
         compiled,
         edges,

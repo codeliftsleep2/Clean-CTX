@@ -3,7 +3,14 @@ use super::{ObservableDecl, RxShape, SubjectDecl, SubjectKind};
 use crate::ir::invocation_evidence::SourceSpan;
 use tree_sitter::Node;
 
-pub(super) fn extract(file: &str, source: &str, root: Node<'_>, shape: &mut RxShape) {
+pub(super) fn extract(
+    file: &str,
+    source: &str,
+    root: Node<'_>,
+    shape: &mut RxShape,
+    #[cfg(feature = "angular")] mut native: Option<&mut super::http::HttpOperation<'_>>,
+    #[cfg(feature = "angular")] mut observe: impl FnMut(super::http::RequestFact),
+) {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         let children: Vec<_> = node.named_children(&mut node.walk()).collect();
@@ -28,7 +35,17 @@ pub(super) fn extract(file: &str, source: &str, root: Node<'_>, shape: &mut RxSh
         };
         let constructor = initializer.kind() == "new_expression";
         if !constructor
-            && let Some(origin) = super::http::origin(file, source, root, node, initializer)
+            && let Some(origin) = super::http::origin(
+                file,
+                source,
+                root,
+                node,
+                initializer,
+                #[cfg(feature = "angular")]
+                native.as_deref_mut(),
+                #[cfg(feature = "angular")]
+                &mut observe,
+            )
         {
             add_observable(shape, name, annotated, origin, None);
             continue;

@@ -22,6 +22,16 @@ Govern stable namespaced domain, entity kind and relationship IDs with immutable
 
 Extensible publication needs a consolidated approval for canonical endpoint and relationship identity, persisted provenance, version compatibility and generic MCP representation of recognized and unknown descriptors. Retain a single semantic graph. Publish through existing artifact, projection, checkpoint and workspace index ownership. Pin the original catalog for an in-flight operation. Split native capture compatibility from semantic projection compatibility. Reproject and retire owned facts transactionally while retaining unrelated compatible facts. Restore verifies source, witnesses, producer, profile and descriptor compatibility before publication.
 
+### Cross-framework semantic domains
+
+Framework packages declare source-owned normalized facts against an independently versioned semantic domain. They depend on the domain contract and native evidence capabilities. The domain compiler resolves typed roles and compatibility before activation. Composition consumes admitted facts and configuration evidence through the existing artifact and graph owners. An HTTP profile can contribute consumer or endpoint facts without depending on a second framework's profile.
+
+For the initial HTTP contract, carry exact origin and native witnesses, source and project ownership, framework and knowledge revision, domain revision, and method and route evidence. Service and project binding narrows candidate selection. Method and route compatibility can establish a potential match. An established relationship also requires authoritative destination-operation evidence for the exact endpoint. Distinguish competing compatible endpoints, missing or stale binding, and runtime routing or request construction. Preserve provenance on both ordered endpoints and on the binding.
+
+Candidate selection starts in the authorized project and service partition and uses domain-compatible operation keys. Record derived dependencies on both source facts, the configuration binding, applicable profile and domain revisions, and the consulted candidate partition. An insertion can change uniqueness and must invalidate relationships that depended on that partition. Use existing publication and replacement ownership to retire impacted relationships, retain unrelated facts, and check compatibility on restore. Cross-root relationships require authorization for each source and the binding in the same operation.
+
+The first fitness fixture uses HTTP method and normalized fixed-length path segments with a bounded candidate bucket. It represents complex runtime route segments as qualified and leaves framework route precedence, decoding, constraints, controller/action composition and configuration acquisition to their proper owners. Governed domain schemas, graph publication and persisted compatibility require the existing protected admission process.
+
 ## Permanent fitness requirement for independent knowledge releases
 
 > A framework release that changes only semantic knowledge must not require a Clean-CTX engine release.

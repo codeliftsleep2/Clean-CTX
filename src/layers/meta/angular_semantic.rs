@@ -431,27 +431,40 @@ pub(super) fn evaluate_owned(
             )
         })
         .flatten();
-    let block = crate::angular_meta::run_meta_layer_with_config_path_regions_and_evidence(
-        context.source,
-        context.class_captures,
-        context.fidelity,
-        meta_config,
-        context.path,
-        context.lexical_regions,
-        crate::angular_meta::PrecomputedAngularEvidence {
-            rx: context.invocation_evidence.map(|view| {
-                crate::angular_meta::rx::extract_rx_shape_with_evidence(
+    let block =
+        crate::angular_meta::run_meta_layer_with_config_path_regions_and_evidence(
+            context.source,
+            context.class_captures,
+            context.fidelity,
+            meta_config,
+            context.path,
+            context.lexical_regions,
+            crate::angular_meta::PrecomputedAngularEvidence {
+                rx: context.invocation_evidence.map(|view| {
+                    crate::angular_meta::rx::extract_rx_shape_with_evidence(
                     context.source,
                     context.lexical_regions,
                     view,
+                    tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE)
+                        .then_some(context.typescript_authority).flatten(),
+                    |fact| tracing::trace!(
+                        target: "clean_ctx::semantic_http",
+                        method = %fact.method,
+                        invocation_start = fact.invocation.start,
+                        client_type = %fact.client_type.name,
+                        framework_version = %fact.framework_version,
+                        path_start = fact.path_span.start_byte(),
+                        path_bytes = fact.path.len(),
+                        "Source-owned Angular HTTP consumer evidence"
+                    ),
                 )
-            }),
-            ngrx: Some(ngrx_shape.clone()),
-            routing: Some(routing_shape.clone()),
-            is_angular: precomputed_angular,
-            initializers: context.angular_initializers,
-        },
-    );
+                }),
+                ngrx: Some(ngrx_shape.clone()),
+                routing: Some(routing_shape.clone()),
+                is_angular: precomputed_angular,
+                initializers: context.angular_initializers,
+            },
+        );
     let output = block
         .filter(|block| !block.is_empty())
         .map(|block| super::MetaLayerOutput {

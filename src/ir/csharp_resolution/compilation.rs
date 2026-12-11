@@ -39,6 +39,7 @@ pub(crate) struct CSharpResolvedAttribute {
     pub raw: String,
     pub file: String,
     pub span: CSharpSourceSpan,
+    pub positional_string: Option<(usize, usize)>,
     pub resolution: CSharpResolution<CSharpTypeIdentity>,
 }
 
@@ -46,6 +47,7 @@ pub(crate) struct CSharpResolvedAttribute {
 pub(crate) struct CSharpResolvedMethod {
     pub name: String,
     pub file: String,
+    pub span: CSharpSourceSpan,
     pub attributes: Vec<CSharpResolvedAttribute>,
 }
 
@@ -77,11 +79,13 @@ pub(super) struct AttributeInput {
     written: String,
     raw: String,
     span: CSharpSourceSpan,
+    positional_string: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MethodInput {
     name: String,
+    span: CSharpSourceSpan,
     attributes: Vec<AttributeInput>,
 }
 
@@ -238,6 +242,7 @@ fn resolved_methods(
             methods.push(CSharpResolvedMethod {
                 name: method.name.clone(),
                 file: part.file.clone(),
+                span: method.span,
                 attributes: method
                     .attributes
                     .iter()
@@ -260,6 +265,7 @@ fn resolve_attribute(
         raw: attribute.raw.clone(),
         file: input.part.file.clone(),
         span: attribute.span,
+        positional_string: attribute.positional_string,
         resolution: with_attribute_evidence(
             resolve_attribute_type_reference(
                 &attribute.written,
@@ -421,6 +427,7 @@ fn direct_class_attributes(captures: &[CapEntry], owner: &CapEntry) -> Vec<Attri
                 written: written.to_string(),
                 raw: capture.raw_text.trim().to_string(),
                 span: span(capture),
+                positional_string: None,
             })
         })
         .collect()

@@ -1,5 +1,7 @@
 //! Only consumer-demanded native call sites enter the existing retained payload.
+use super::super::invocation_sites::{ordinary_arguments, ordinary_callee};
 use super::{Demand, ExpressionFacet, ExpressionValue, Resolution};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -22,6 +24,8 @@ impl Demand<'_> {
         let Some(tree) = self.resolver.source_tree(&file) else {
             return;
         };
+        let selected: HashSet<_> = selected.iter().copied().collect();
+        let mut optional_links = HashMap::new();
         let mut nodes = vec![tree.root_node()];
         while let Some(node) = nodes.pop() {
             let mut cursor = node.walk();
@@ -29,15 +33,25 @@ impl Demand<'_> {
             if node.kind() != "call_expression" || node.has_error() {
                 continue;
             }
-            let Some(callee) = node.child_by_field_name("function") else {
+            let Some(callee) = ordinary_callee(node) else {
                 continue;
             };
             if !selected.contains(&(callee.start_byte(), callee.end_byte())) {
                 continue;
             }
+            let Some(arguments) = ordinary_arguments(node) else {
+                continue;
+            };
+            // A lexical reference can resolve even when the call short circuits.
+            // The retained call facet has no field for that execution guard.
+            if optional_chain(node, &mut optional_links)
+                || optional_chain(callee, &mut optional_links)
+            {
+                continue;
+            }
             self.invocation_sites
                 .insert((file.clone(), callee.start_byte(), callee.end_byte()));
-            if let Some(arguments) = node.child_by_field_name("arguments") {
+            {
                 let mut cursor = arguments.walk();
                 for argument in arguments
                     .named_children(&mut cursor)
@@ -54,7 +68,7 @@ impl Demand<'_> {
             if matches!(&expression.value, ExpressionValue::Call(callee, _)
                 if matches!(&callee.value, ExpressionValue::Reference(Resolution::Resolved(api))
                     if api.name == "provideRouter"))
-                && !direct_router_call(node, callee)
+                && !direct_router_argument(arguments, &mut optional_links)
             {
                 continue;
             }
@@ -72,18 +86,52 @@ impl Demand<'_> {
     }
 }
 
-fn direct_router_call(call: tree_sitter::Node<'_>, callee: tree_sitter::Node<'_>) -> bool {
-    let optional = |node: tree_sitter::Node<'_>| {
-        node.children(&mut node.walk())
-            .any(|child| matches!(child.kind(), "optional_chain" | "?."))
+fn has_optional_link(node: tree_sitter::Node<'_>) -> bool {
+    node.children(&mut node.walk())
+        .any(|child| matches!(child.kind(), "optional_chain" | "?."))
+}
+
+/// Follow the receiver spine, without inheriting an optional guard from an
+/// argument or across a parenthesized chain boundary. Share suffix results
+/// across selected occurrences in the same captured syntax tree.
+fn optional_chain(mut node: tree_sitter::Node<'_>, known: &mut HashMap<usize, bool>) -> bool {
+    let mut spine = Vec::new();
+    let optional = loop {
+        if let Some(&optional) = known.get(&node.id()) {
+            break optional;
+        }
+        spine.push(node.id());
+        let receiver = match node.kind() {
+            "call_expression" => node.child_by_field_name("function"),
+            "member_expression" | "subscript_expression" => node.child_by_field_name("object"),
+            "non_null_expression" => node.named_child(0),
+            _ => break false,
+        };
+        if has_optional_link(node) {
+            break true;
+        }
+        let Some(receiver) = receiver else {
+            break false;
+        };
+        node = receiver;
     };
-    !optional(call)
-        && !optional(callee)
-        && call.child_by_field_name("arguments").is_some_and(|args| {
-            args.named_children(&mut args.walk())
-                .find(|arg| arg.kind() != "comment")
-                .is_some_and(|arg| {
-                    matches!(arg.kind(), "identifier" | "member_expression") && !optional(arg)
-                })
+    known.extend(spine.into_iter().map(|id| (id, optional)));
+    optional
+}
+
+fn direct_router_argument(
+    arguments: tree_sitter::Node<'_>,
+    optional_links: &mut HashMap<usize, bool>,
+) -> bool {
+    arguments
+        .named_children(&mut arguments.walk())
+        .find(|arg| arg.kind() != "comment")
+        .is_some_and(|arg| {
+            matches!(arg.kind(), "identifier" | "member_expression")
+                && !optional_chain(arg, optional_links)
         })
 }
+
+#[cfg(test)]
+#[path = "../../../tests/semantic_intelligence/typescript_optional_chain.rs"]
+mod tests;

@@ -34,13 +34,25 @@ pub(crate) fn extract_rx_shape_with_regions(
     let view = evidence
         .view("standalone-typescript", source)
         .expect("standalone evidence matches the parsed source");
-    extract_rx_shape_with_evidence(source, lexical_regions, &view)
+    extract_rx_shape_with_evidence(
+        source,
+        lexical_regions,
+        &view,
+        #[cfg(feature = "angular")]
+        None,
+        #[cfg(feature = "angular")]
+        |_| {},
+    )
 }
 
 pub(crate) fn extract_rx_shape_with_evidence(
     source: &str,
     lexical_regions: &LexicalRegions,
     evidence: &crate::ir::invocation_evidence::InvocationEvidenceView<'_>,
+    #[cfg(feature = "angular")] authority: Option<
+        &crate::ir::typescript_resolution::TypeScriptAuthority,
+    >,
+    #[cfg(feature = "angular")] observe: impl FnMut(super::http::RequestFact),
 ) -> Option<RxShape> {
     if !has_rx_context_imports(source) {
         return None;
@@ -53,7 +65,19 @@ pub(crate) fn extract_rx_shape_with_evidence(
     });
 
     if let Some(tree) = &tree {
-        super::initializers::extract(evidence.source_id(), source, tree.root_node(), &mut shape);
+        #[cfg(feature = "angular")]
+        let mut native =
+            authority.and_then(|authority| super::http::HttpOperation::open(authority, source));
+        super::initializers::extract(
+            evidence.source_id(),
+            source,
+            tree.root_node(),
+            &mut shape,
+            #[cfg(feature = "angular")]
+            native.as_mut(),
+            #[cfg(feature = "angular")]
+            observe,
+        );
     }
 
     // Extract pipe chains

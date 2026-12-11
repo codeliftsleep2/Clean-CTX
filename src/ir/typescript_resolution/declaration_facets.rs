@@ -518,8 +518,8 @@ impl Demand<'_> {
                 .unwrap_or_else(|| ExpressionValue::Unsupported(node.kind().into())),
             "call_expression" => {
                 match (
-                    node.child_by_field_name("function"),
-                    node.child_by_field_name("arguments"),
+                    super::invocation_sites::ordinary_callee(node),
+                    super::invocation_sites::ordinary_arguments(node),
                 ) {
                     (Some(function), Some(args)) => {
                         let function = self.expression(function, file, source);

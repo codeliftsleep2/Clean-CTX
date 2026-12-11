@@ -291,7 +291,7 @@ import {Component as Foreign} from './foreign';
 @Mark({standalone: false, uncapturedProfileField: false}) export class AnotherPanel {}
 @Directive({}) export class Behavior {}
 @Injectable() export class Service {}
-@NgModule({}) export class Module {}
+@NgModule({declarations: [Panel, AnotherPanel, Behavior], exports: [Panel]}) export class Module {}
 @Pipe({name: 'label'}) export class Label {}
 @Mark({standalone: true, uncapturedProfileField: true}) @Directive({}) export class Contested {}
 @Foreign({}) export class Lookalike {}
@@ -361,8 +361,39 @@ import {Component as Foreign} from './foreign';
     assert_eq!(results.unresolved, 1);
     assert_eq!(results.package_observations, 6);
     assert_eq!(
+        (
+            results.relationships.agreed,
+            results.relationships.missing,
+            results.relationships.extra
+        ),
+        (4, 0, 0)
+    );
+    assert_eq!(
         (results.role_occurrence_proofs, results.role_rule_origins),
         (6, 6)
+    );
+    let mut shifted = artifact.semantic_edges().to_vec();
+    let site = shifted
+        .iter_mut()
+        .filter(|edge| {
+            edge.relation == crate::layers::meta::semantic::SemanticRelation::ExportsFromModule
+        })
+        .find_map(|edge| match &mut edge.subject.canonical {
+            Some(CanonicalEndpoint::Declaration { site, .. }) => site.as_mut(),
+            _ => None,
+        })
+        .unwrap();
+    site.0 += 1;
+    let shifted = shadow
+        .compare(artifact.typescript_authority(), source, &shifted)
+        .unwrap();
+    assert_eq!(
+        (
+            shifted.relationships.agreed,
+            shifted.relationships.missing,
+            shifted.relationships.extra
+        ),
+        (3, 1, 1)
     );
 
     let mut qualified = package;
@@ -412,6 +443,14 @@ import {Component as Foreign} from './foreign';
     assert_eq!(qualified_result.uncovered_boolean_demands, 0);
     assert_eq!(
         (
+            qualified_result.relationships.agreed,
+            qualified_result.relationships.missing,
+            qualified_result.relationships.extra
+        ),
+        (3, 1, 0)
+    );
+    assert_eq!(
+        (
             qualified_result.role_occurrence_proofs,
             qualified_result.role_rule_origins
         ),
@@ -450,6 +489,9 @@ import {Component as Foreign} from './foreign';
     assert_eq!(uncovered.unresolved, 4);
     assert_eq!(uncovered.boolean_observations, 3);
     assert_eq!(uncovered.uncovered_boolean_demands, 3);
+    assert_eq!(uncovered.relationships.agreed, 1);
+    assert_eq!(uncovered.relationships.unresolved, 3);
+    assert_eq!(uncovered.relationships.missing, 0);
     let authority = artifact.typescript_authority();
     let recapture = |fields: &BTreeSet<String>| {
         assert_eq!(

@@ -105,3 +105,11 @@ impl<T> WrittenProperty<T> {
 #[cfg(all(test, feature = "angular"))]
 #[path = "tests/semantic_intelligence/exact_selection.rs"]
 mod tests;
+
+#[cfg(all(test, any(feature = "typescript", feature = "csharp", feature = "java", feature = "rust")))]
+#[path = "tests/semantic_intelligence/native_coverage.rs"]
+mod native_coverage;
+
+#[cfg(all(test, feature = "typescript"))]
+#[path = "tests/semantic_intelligence/http_composition.rs"]
+mod http_composition;

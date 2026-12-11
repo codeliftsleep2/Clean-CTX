@@ -10,6 +10,31 @@ type CapturedInvocationSites = (
     Vec<(usize, usize)>,
 );
 
+/// The grammar also uses call_expression for tagged templates. Their
+/// substitutions do not have ordinary positional argument semantics.
+pub(super) fn ordinary_arguments(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    node.child_by_field_name("arguments")
+        .filter(|arguments| arguments.kind() == "arguments")
+}
+
+/// A grouping expression preserves the reference used as the callee.
+/// Sequence expressions, assertions and other operands keep their own shape.
+pub(super) fn ordinary_callee(call: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    let mut callee = call.child_by_field_name("function")?;
+    while callee.kind() == "parenthesized_expression" {
+        let mut cursor = callee.walk();
+        let mut expressions = callee
+            .named_children(&mut cursor)
+            .filter(|node| node.kind() != "comment");
+        let inner = expressions.next()?;
+        if expressions.next().is_some() {
+            return None;
+        }
+        callee = inner;
+    }
+    Some(callee)
+}
+
 fn is_angular_query_decorator(package: &str, export: &str) -> bool {
     package == "@angular/core"
         && matches!(
@@ -48,7 +73,10 @@ pub(super) fn capture(
         if node.kind() != "call_expression" || node.has_error() {
             continue;
         }
-        let Some(callee) = node.child_by_field_name("function") else {
+        let Some(arguments) = ordinary_arguments(node) else {
+            continue;
+        };
+        let Some(callee) = ordinary_callee(node) else {
             continue;
         };
         let Ok(span) = SourceSpan::new(callee.start_byte(), callee.end_byte()) else {
@@ -101,7 +129,7 @@ pub(super) fn capture(
         if !capture_arguments {
             continue;
         }
-        if let Some(arguments) = node.child_by_field_name("arguments") {
+        {
             let mut cursor = arguments.walk();
             let mut references = Vec::new();
             for argument in arguments.named_children(&mut cursor) {

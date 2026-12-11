@@ -6,7 +6,7 @@ use crate::layers::meta::semantic::{
 use std::path::Path;
 
 #[cfg(feature = "angular")]
-mod canonical;
+pub(crate) mod canonical;
 #[cfg(feature = "angular")]
 mod standalone;
 #[cfg(feature = "angular")]

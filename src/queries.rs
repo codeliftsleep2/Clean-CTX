@@ -170,6 +170,13 @@ pub const CS_SEMANTIC_QUERY: &str = r#"
     (method_declaration
         (attribute_list
             (attribute) @csharp.method_attribute))
+    ; A sole positional regular string literal. Named, compound, escaped,
+    ; encoded and interpolated forms remain outside this exact receipt.
+    (attribute
+        (attribute_argument_list
+            . (attribute_argument
+                . (string_literal . (string_literal_content) @csharp.attribute_string .) .)
+            .)) @csharp.attribute_string_owner
 "#;
 
 pub const CS_CALL_QUERY: &str = r#"

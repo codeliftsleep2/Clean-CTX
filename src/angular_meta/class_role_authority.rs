@@ -92,8 +92,30 @@ pub(crate) fn public_entry_api(
     export_name: &str,
     namespace: crate::ir::typescript_resolution::Namespace,
 ) -> bool {
-    endpoint.name == export_name && authority.package_exports.iter().any(|package|
-        package.declaration == *endpoint && package.name == owner_package
+    public_entry_receipts(
+        authority,
+        endpoint,
+        owner_package,
+        entry,
+        export_name,
+        namespace,
+    )
+    .next()
+    .is_some()
+}
+
+type PublicEntryReceipt<'a> = (&'a str, &'a std::path::Path, &'a str);
+
+pub(crate) fn public_entry_receipts<'a>(
+    authority: &'a TypeScriptAuthority,
+    endpoint: &'a crate::ir::typescript_resolution::DeclarationId,
+    owner_package: &'a str,
+    entry: &'a str,
+    export_name: &'a str,
+    namespace: crate::ir::typescript_resolution::Namespace,
+) -> impl Iterator<Item = PublicEntryReceipt<'a>> + 'a {
+    authority.package_exports.iter().filter(move |package|
+        endpoint.name == export_name && package.declaration == *endpoint && package.name == owner_package
         && package.version.as_ref().is_some_and(|version| !version.is_empty())
         && authority.witnesses.iter().any(|witness| matches!(witness,
             Witness::Content {path,hash} if path == &package.manifest && hash == &package.manifest_hash))
@@ -107,6 +129,11 @@ pub(crate) fn public_entry_api(
             && proof.route.resolution.as_ref().is_ok_and(|target|
                 authority.witnesses.iter().any(|witness| matches!(witness,
                     Witness::Content {path,hash} if path == target && hash == &proof.entry_hash)))))
+        .filter_map(|package| Some((
+            package.version.as_deref()?,
+            package.manifest.as_path(),
+            package.manifest_hash.as_str(),
+        )))
 }
 
 pub(crate) fn declaration_role(
