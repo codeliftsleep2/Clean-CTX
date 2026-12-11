@@ -10,34 +10,34 @@ pub(crate) struct ClassRole {
     pub pipe_name: Option<String>,
 }
 
-type RoleIndex = crate::semantic_intelligence::candidates::CandidateIndex<
-    &'static str, (), ClassKind, &'static str, (),
->;
+const ROLE_SLOT: &str = "angular:class-role";
+const CORE: &str = "@angular/core";
 
-fn role_index() -> &'static RoleIndex {
-    use crate::semantic_intelligence::{candidates::{CandidateIndex, Rule}, recognition::{Recognition, Term}};
+fn role_index() -> &'static crate::semantic_intelligence::catalog::Plan<ClassKind> {
+    use crate::semantic_intelligence::catalog::{Plan, builtin_roles};
     use std::{num::NonZeroUsize, sync::OnceLock};
 
-    static ROLES: OnceLock<RoleIndex> = OnceLock::new();
+    static ROLES: OnceLock<Plan<ClassKind>> = OnceLock::new();
+    const MAPPINGS: [(&str, ClassKind); 5] = [
+        ("Component", ClassKind::Component),
+        ("Injectable", ClassKind::Service),
+        ("NgModule", ClassKind::Module),
+        ("Directive", ClassKind::Directive),
+        ("Pipe", ClassKind::Pipe),
+    ];
     ROLES.get_or_init(|| {
-        let rules = [
-            ("Component", ClassKind::Component),
-            ("Injectable", ClassKind::Service),
-            ("NgModule", ClassKind::Module),
-            ("Directive", ClassKind::Directive),
-            ("Pipe", ClassKind::Pipe),
-        ];
-        CandidateIndex::compile(
-            rules.map(|(api, claim)| (api, Rule {
-                slot: (),
-                claim,
-                origin: api,
-                recognition: Recognition::compile(vec![vec![Term { atom: (), negated: false }]], NonZeroUsize::new(2).unwrap())
-                    .expect("built-in role has one native applicability operand"),
-            })),
-            NonZeroUsize::MIN,
-        )
-        .expect("built-in Angular role table has one rule per API")
+        let package = builtin_roles(
+            "angular",
+            CORE,
+            ROLE_SLOT,
+            &MAPPINGS.map(|(api, _)| (api, api)),
+        );
+        Plan::compile([package], NonZeroUsize::MIN, NonZeroUsize::MIN, |claim| {
+            MAPPINGS
+                .iter()
+                .find_map(|(api, kind)| (*api == claim).then_some(*kind))
+        })
+        .expect("valid built-in Angular roles")
     })
 }
 
@@ -50,8 +50,11 @@ pub(crate) fn public_api(
     use crate::semantic_intelligence::{select_exact, typescript};
 
     endpoint.name == export_name
-        && select_exact(typescript::package_export(authority, endpoint, package_name), endpoint)
-            .is_ok()
+        && select_exact(
+            typescript::package_export(authority, endpoint, package_name),
+            endpoint,
+        )
+        .is_ok()
 }
 
 pub(crate) fn decorator_role(
@@ -61,11 +64,22 @@ pub(crate) fn decorator_role(
     let Resolution::Resolved(endpoint) = callee else {
         return None;
     };
-    let (role, _) = role_index().resolve_unique(endpoint.name.as_str(), &(), |_| {
-        crate::semantic_intelligence::typescript::package_applicability(
-            authority, endpoint, "@angular/core", None,
-        )
-    }).ok()?.into_parts();
+    use crate::semantic_intelligence::catalog::Atom;
+
+    let mut applicable =
+        crate::semantic_intelligence::typescript::package_applicability(authority, endpoint, CORE);
+    let (role, _) = role_index()
+        .classify(CORE, &endpoint.name, ROLE_SLOT, |atom| {
+            applicable(match atom {
+                Atom::PackageExport => None,
+                Atom::ExactVersion(version) => Some(version.as_str()),
+                Atom::WrittenBoolean { .. } => {
+                    return crate::semantic_intelligence::recognition::Evidence::Unknown;
+                }
+            })
+        })
+        .ok()?
+        .into_parts();
     Some(*role)
 }
 
@@ -99,11 +113,19 @@ pub(crate) fn declaration_role(
     authority: &TypeScriptAuthority,
     id: &crate::ir::typescript_resolution::DeclarationId,
 ) -> Option<ClassKind> {
-    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
     let facet = authority
         .declaration_facets
         .iter()
         .find(|facet| facet.declaration == *id)?;
+    declaration_facet_role(authority, facet)
+}
+
+pub(crate) fn declaration_facet_role(
+    authority: &TypeScriptAuthority,
+    facet: &crate::ir::typescript_resolution::declaration_facets::DeclarationFacet,
+) -> Option<ClassKind> {
+    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
+
     let mut roles = facet.decorators.iter().filter_map(|decorator| {
         if let ExpressionValue::Reference(callee) = &decorator.callee.value {
             decorator_role(authority, callee)
@@ -163,7 +185,7 @@ pub(crate) fn has_decorated_class(source: &str) -> bool {
 pub(crate) fn has_class_role(authority: &TypeScriptAuthority) -> bool {
     authority.package_exports.iter().any(|package| {
         package.name == "@angular/core"
-            && role_index().contains_key(package.declaration.name.as_str())
+            && role_index().contains(CORE, package.declaration.name.as_str())
             && package
                 .version
                 .as_ref()
@@ -183,7 +205,9 @@ pub(crate) fn class_role(
         authority,
         source,
         crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
-    ).ok()?;
+        None,
+    )
+    .ok()?;
     let authority = operation.authority();
     if source.get(start..start.checked_add(raw_class.len())?) != Some(raw_class) {
         return None;

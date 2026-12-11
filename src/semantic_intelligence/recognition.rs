@@ -10,6 +10,16 @@ pub(crate) enum Evidence {
     Unknown,
 }
 
+impl Evidence {
+    pub(crate) fn negate(self) -> Self {
+        match self {
+            Self::Proved => Self::Disproved,
+            Self::Disproved => Self::Proved,
+            Self::Unknown => Self::Unknown,
+        }
+    }
+}
+
 pub(crate) struct Term<Atom> {
     pub(crate) atom: Atom,
     pub(crate) negated: bool,
@@ -26,9 +36,11 @@ impl<Atom> Recognition<Atom> {
         alternatives: Vec<Vec<Term<Atom>>>,
         bound: NonZeroUsize,
     ) -> Result<Self, Refusal> {
-        let nodes = alternatives.iter().fold(alternatives.len(), |count, clause| {
-            count.saturating_add(clause.len())
-        });
+        let nodes = alternatives
+            .iter()
+            .fold(alternatives.len(), |count, clause| {
+                count.saturating_add(clause.len())
+            });
         if alternatives.is_empty() || nodes > bound.get() {
             return Err(Refusal::RecognitionLimit);
         }
@@ -40,10 +52,11 @@ impl<Atom> Recognition<Atom> {
         for clause in &self.alternatives {
             let mut outcome = Evidence::Proved;
             for term in clause {
-                let observed = match (evidence(&term.atom), term.negated) {
-                    (Evidence::Proved, true) => Evidence::Disproved,
-                    (Evidence::Disproved, true) => Evidence::Proved,
-                    (observed, _) => observed,
+                let observed = evidence(&term.atom);
+                let observed = if term.negated {
+                    observed.negate()
+                } else {
+                    observed
                 };
                 match observed {
                     Evidence::Disproved => {

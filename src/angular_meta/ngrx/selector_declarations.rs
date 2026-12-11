@@ -40,7 +40,7 @@ pub(crate) fn collect(
             .insert(&capture.name, capture);
     }
     let Some(tree) = (!matches.is_empty())
-        .then(|| crate::compression::language::safe_typescript_language())
+        .then(crate::compression::language::safe_typescript_language)
         .flatten()
         .and_then(|language| {
             let mut parser = tree_sitter::Parser::new();

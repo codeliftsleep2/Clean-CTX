@@ -2,6 +2,8 @@
 #[cfg(feature = "typescript")]
 pub(crate) mod candidates;
 #[cfg(feature = "typescript")]
+pub(crate) mod catalog;
+#[cfg(feature = "typescript")]
 pub(crate) mod recognition;
 mod native;
 pub(crate) use native::{ExactEvidence, Refusal};

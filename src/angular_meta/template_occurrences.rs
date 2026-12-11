@@ -311,9 +311,9 @@ fn capture_tag(
 #[cfg(feature = "angular")]
 fn markup_position(offset: usize, modern: &[ModernRegion], interpolations: &[SourceSpan]) -> bool {
     let interpolation = interpolations.partition_point(|range| range.end_byte <= offset);
-    !interpolations
+    interpolations
         .get(interpolation)
-        .is_some_and(|range| range.start_byte < offset)
+        .is_none_or(|range| range.start_byte >= offset)
         && !modern
             .iter()
             .any(|region| (region.frame.span.start_byte..region.body_start).contains(&offset))

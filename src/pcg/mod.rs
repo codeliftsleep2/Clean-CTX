@@ -15,6 +15,13 @@ pub mod query;
 mod query_rows;
 mod query_witnesses;
 mod security;
+
+/// Apply the established trusted-local path checks to an operator-owned
+/// semantic catalog input, before the reader opens it.
+#[cfg(feature = "angular")]
+pub(crate) fn trusted_catalog_input(path: &std::path::Path, allow_missing: bool) -> bool {
+    path.is_absolute() && security::no_links(path, allow_missing).is_ok()
+}
 mod selectors;
 pub(crate) mod session;
 mod store;

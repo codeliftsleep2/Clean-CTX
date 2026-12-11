@@ -67,10 +67,10 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
                 }
                 continue;
             };
-            if matches!(key.trim(), "validators" | "'validators'" | "\"validators\"") {
-                if selected.replace(value).is_some() {
-                    return;
-                }
+            if matches!(key.trim(), "validators" | "'validators'" | "\"validators\"")
+                && selected.replace(value).is_some()
+            {
+                return;
             }
         }
         if let Some(value) = selected {

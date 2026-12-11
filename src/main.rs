@@ -19,6 +19,9 @@ enum Cli {
         #[command(subcommand)]
         command: clean_ctx::pcg::cli::Command,
     },
+    /// Install and activate an operator-enrolled semantic shadow catalog.
+    #[cfg(feature = "angular")]
+    SemanticShadowCatalog(clean_ctx::SemanticShadowCatalogCommand),
     /// Create default .clean-ctx.json config and .clean-ctx/ directory
     Init,
     /// Check CBM availability and optionally generate config
@@ -52,6 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // in sync.
     match Cli::try_parse() {
         Ok(Cli::Pcg { command }) => clean_ctx::pcg::cli::run(command),
+        #[cfg(feature = "angular")]
+        Ok(Cli::SemanticShadowCatalog(command)) => clean_ctx::run_semantic_shadow_catalog(command),
         Ok(Cli::Init) => cmd_init(),
         Ok(Cli::Setup { force }) => cmd_setup_cbm(force),
         Ok(Cli::ConfigDump) => cmd_config_dump(),

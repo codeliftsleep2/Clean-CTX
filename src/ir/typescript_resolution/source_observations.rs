@@ -226,9 +226,9 @@ fn pairs<'a>(
 }
 fn reference(mut node: tree_sitter::Node<'_>) -> bool {
     while node.kind() == "member_expression" {
-        if !node
+        if node
             .child_by_field_name("property")
-            .is_some_and(|property| property.kind() == "property_identifier")
+            .is_none_or(|property| property.kind() != "property_identifier")
         {
             return false;
         }

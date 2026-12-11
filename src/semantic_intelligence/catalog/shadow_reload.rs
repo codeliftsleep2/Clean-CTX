@@ -1,0 +1,127 @@
+//! Operation-scoped pinning for the opt-in semantic shadow reader.
+use super::{Shadow, enrollment};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+pub(super) struct Reader {
+    scope: crate::workspace::scope::WorkspaceScope,
+    source: Source,
+}
+
+enum Source {
+    Fixed(Arc<Shadow>),
+    Refresh(Reload),
+}
+
+struct Reload {
+    profile: PathBuf,
+    ticket: PathBuf,
+    workspace: PathBuf,
+    database: PathBuf,
+    state: Mutex<State>,
+}
+
+struct State {
+    ticket: u64,
+    epoch: u64,
+    active: Option<Arc<Shadow>>,
+}
+
+impl Reader {
+    pub(super) fn open(profile: &Path, ticket: Option<PathBuf>) -> Option<Self> {
+        let sequence = match &ticket {
+            Some(path) => Some(read_ticket(path)?),
+            None => None,
+        };
+        let initial = Arc::new(enrollment(profile)?);
+        let scope = initial.scope.clone();
+        let source = match (ticket, sequence) {
+            (Some(ticket), Some(sequence)) if read_ticket(&ticket) == Some(sequence) => {
+                Source::Refresh(Reload {
+                    profile: profile.to_path_buf(),
+                    workspace: initial.workspace.clone(),
+                    database: initial.database.clone(),
+                    state: Mutex::new(State {
+                        ticket: sequence,
+                        epoch: initial.active.epoch,
+                        active: Some(initial),
+                    }),
+                    ticket,
+                })
+            }
+            (None, None) => Source::Fixed(initial),
+            _ => return None,
+        };
+        Some(Self { scope, source })
+    }
+
+    pub(super) fn pin(&self, source: &str) -> Option<Arc<Shadow>> {
+        if !self.scope.admits(source) {
+            return None;
+        }
+        let reload = match &self.source {
+            Source::Fixed(active) => return Some(Arc::clone(active)),
+            Source::Refresh(reload) => reload,
+        };
+        let mut state = reload.state.lock().ok()?;
+        let Some(ticket) = read_ticket(&reload.ticket) else {
+            if state.active.take().is_some() {
+                tracing::warn!("Semantic shadow reload ticket unavailable");
+            }
+            return None;
+        };
+        if ticket < state.ticket {
+            if state.active.take().is_some() {
+                tracing::warn!("Semantic shadow reload ticket rolled back");
+            }
+            return None;
+        }
+        if ticket == state.ticket {
+            return state.active.clone();
+        }
+
+        state.ticket = ticket;
+        state.active = None;
+        let Some(candidate) = enrollment(&reload.profile).filter(|candidate| {
+            candidate.workspace == reload.workspace
+                && candidate.database == reload.database
+                && candidate.active.epoch > state.epoch
+                && read_ticket(&reload.ticket) == Some(ticket)
+        }) else {
+            tracing::warn!("Semantic shadow reload refused; catalog disabled for new comparisons");
+            return None;
+        };
+        state.epoch = candidate.active.epoch;
+        let active = Arc::new(candidate);
+        state.active = Some(Arc::clone(&active));
+        Some(active)
+    }
+}
+
+fn read_ticket(path: &Path) -> Option<u64> {
+    if !crate::pcg::trusted_catalog_input(path, false) || !path.is_file() {
+        return None;
+    }
+    let mut bytes = [0; 22];
+    let mut length = 0;
+    let mut file = File::open(path).ok()?;
+    while length < bytes.len() {
+        let read = file.read(&mut bytes[length..]).ok()?;
+        if read == 0 {
+            break;
+        }
+        length += read;
+    }
+    if length == bytes.len() {
+        return None;
+    }
+    let text = std::str::from_utf8(&bytes[..length]).ok()?.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u64>().ok().filter(|ticket| *ticket > 0)
+}

@@ -178,12 +178,17 @@ impl<'a> CurrentPublication<'a> {
         artifact: &'a SemanticCompilationArtifact,
         dependencies: Vec<SemanticDependency>,
     ) -> Result<Self, String> {
-        if !stamp.is_current(&state.workspace_index_read())
-            || !dependencies.iter().all(SemanticDependency::is_current)
+        if !dependencies.iter().all(SemanticDependency::is_current)
+            || !stamp.is_current(&state.workspace_index_read())
         {
-            return Err("C# dependency publication changed during semantic projection; retry".into());
+            return Err(
+                "C# dependency publication changed during semantic projection; retry".into(),
+            );
         }
-        Ok(Self { artifact, dependencies })
+        Ok(Self {
+            artifact,
+            dependencies,
+        })
     }
 }
 
@@ -233,9 +238,10 @@ pub(crate) fn current_parts(
         artifact.project_csharp_generation_semantics(&merge_declarations(&artifacts), &classes)?;
     let mut dependencies = artifact.semantic_dependencies_owned();
     dependencies.extend(footprint(state, artifact.canonical_owner(), &artifacts));
+    let compiled = artifact.project_csharp_generation_ir(&classes);
     let publication = CurrentPublication::admit(state, stamp, &artifact, dependencies)?;
     Ok((
-        publication.artifact.project_csharp_generation_ir(&classes),
+        compiled,
         edges,
         publication.dependencies,
         publication.artifact.source_hash().to_string(),

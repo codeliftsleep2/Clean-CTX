@@ -2,6 +2,8 @@
 
 Agent MaxHeadRoom. The owner approved the four contract directions in principle and directed continued implementation. Existing protected contracts govern external behavior until an additive or replacement contract is admitted.
 
+The [production completion plan](COMPLETION_PLAN.md) is the current execution queue. Sections below preserve the implementation and verification history.
+
 ## Native proof and execution
 
 An adapter alone establishes a receipt for an exact normalized capability, bounded source/project scope, source revisions, native authority revision and consumed witnesses. Availability distinguishes proved, unsupported, incomplete, ambiguous and stale. A missing result carries no negative semantic claim. The compiler requires a typed operand and sufficient proof for every operator and descriptor. Profiles can narrow applicability. Profile data cannot construct authoritative evidence.
@@ -189,6 +191,91 @@ The adapter supports exact package version matching. The built-in Angular table 
 ~~~powershell
 cargo test --all-features --lib semantic_intelligence_package_proof_reconciles_equivalence_and_conflict
 cargo test --all-features --lib issue_162_member_authority_package_spelling_cannot_restore_foreign_owner_or_api
+~~~
+
+### Shared catalog compiler and SQLite activation controls
+
+The production Angular role path now compiles its built-in definitions through the typed catalog compiler. The compiler validates schema and operator versions, namespaced descriptor identity and revision, unique rule IDs, the built-in descriptor's endpoint/cardinality contract, projection claims, and finite recognition. Matching dispatches by package, export and slot before requesting native authority. The declaration classification operator mandates witnessed package proof independently of the profile expression. Exact version conditions reuse one lazily admitted native observation per evaluation. The five existing built-in mappings keep their established package and version policy.
+
+SQLite installation, read-only loading, and activation are implemented in the internal test harness for the shared compiler. It checks independently pinned package digests and revocation, retains immutable package and descriptor revisions, rejects conflicting revision bytes, compares the expected activation epoch, and validates and compiles candidates before moving the active head in a single transaction. An already pinned compiled plan continues to serve its original operation. A fresh load checks current trust. Explicit recovery revalidates a selected installed generation. That revision had no production enrollment or runtime activation path. The current trust input is an exact digest map, with delegated trust and scope policy still to be implemented. These controls do not exercise durable source-owned fact replacement.
+
+The focused batch covers embedded/SQLite compiler agreement, plan pinning, rejected activation races, read-only restore, revocation, explicit recovery, compulsory native proof, and two real TypeScript package versions under one workspace root. It also retains the production Angular foreign-authority regression. The operator reported all five tests passed on the catalog compiler revision. The three catalog controls took 1.84 s. The native package proof control took 0.05 s and the Angular foreign-authority regression took 2.31 s. Formatting and diff checks passed.
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_
+cargo test --all-features --lib semantic_intelligence_package_proof_reconciles_equivalence_and_conflict
+cargo test --all-features --lib issue_162_member_authority_package_spelling_cannot_restore_foreign_owner_or_api
+~~~
+
+The subsequent scope change uses the existing workspace authorization to check the asserting TypeScript source before validating its currentness and witnesses. The multi-version control now exercises rejection under the sibling project scope and acceptance under the owning project scope. Rootless built-in classification retains its existing behavior. This is a scoped native operation boundary, with production catalog enrollment and per-operation plan ownership still open. The prior five passing results predate this change. The operator then ran the scoped revision: the multi-version scope control passed in 0.92 s (one selected, 5,494 filtered out), and all five shared semantic controls passed in 0.12 s (5,490 filtered out).
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_native_versions_coexist_in_one_workspace
+cargo test --all-features --lib semantic_intelligence::tests
+~~~
+
+Continuation queue: wire scope-bearing native operation receipts into shadow catalog evaluation and establish production SQLite ownership with explicit trusted enrollment, then hold a read-only plan generation at the existing semantic artifact boundary for shadow differential. Extend descriptor identity beyond the single declaration-classification shape under the consolidated protected contract. Establish durable fact replacement, rollback and restore, then gate capability-family cutovers on evidenced parity, compatibility and cost. Add same-executable production independent-release and native acquisition work-count tests at those integration points. The accepted source inventory baseline remains 7f8b6c73dffbc86ffa9d90ce26418ab46be0b2e8. This group has retired no capability families.
+
+### Read-only production shadow enrollment
+
+The Angular-enabled production compiler can now open one operator-enrolled SQLite generation read-only. Set CLEAN_CTX_SEMANTIC_SHADOW_PROFILE to the absolute path of an operator-controlled JSON enrollment file before startup. Its schema 1 fields are workspace and database (absolute local paths), expected_epoch, expected_packages (ordered namespace/revision objects), approved (revision objects with 32-byte SHA-256 arrays), revoked (revision objects), and four positive bounds: max_packages, max_package_bytes, max_candidates_per_key and max_expression_nodes. Package authority comes from those independently provisioned pins. SQLite rows cannot grant trust. Startup checks the exact epoch and ordered revisions, current revocations in the enrollment, the schema and every compiled package. Trusted-local path checks reject links and reparse points on the profile, database and SQLite companions.
+
+The compiler holds one immutable plan for the process and pins it for each comparison. It checks both the compilation request's authorized roots and the enrollment workspace. It reuses the retained TypeScript authority and reports aggregate agreement, difference and unresolved counts at debug level. This is an opt-in declaration-role shadow. Its output does not publish facts or affect MCP responses. The default path remains the embedded plan. A changed pin or revocation requires restarting the shadow with the revised enrollment. SQLite writer and activation controls are still test-owned.
+
+The focused shadow test enrolls an actual file-backed catalog, checks native agreement and out-of-scope refusal, and rejects a wrong expected head and revoked package. The operator ran the read-only revision. All four catalog controls passed in 15.09 s (5,492 filtered out) and the Angular foreign-authority regression passed in 2.33 s (5,495 filtered out).
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_
+cargo test --all-features --lib issue_162_member_authority_package_spelling_cannot_restore_foreign_owner_or_api
+~~~
+
+Next dependencies are production operator installation and activation ownership, delegated trust, refresh and revocation policy, multi-valued descriptor support, and a graph-owning differential path with scoped retirement and durable restore. Protected admission and external publication remain pending.
+
+### Operator installation and activation
+
+The Angular-enabled executable now exposes the explicit semantic-shadow-catalog subcommand. It uses the same operator enrollment profile as the read-only shadow. The profile pins the desired epoch and ordered package revisions. Package files are bounded and checked against independently configured digests and revocations before installation. New initialization requires every expected package and uses exclusive file creation. Installations are immutable and inert until active-head publication succeeds. An activation compares the expected predecessor inside the write transaction. The read-only reader can only load its configured exact head. Existing operations retain their original immutable plan.
+
+For a new operator-controlled catalog, the profile must expect epoch 1. For a subsequent activation, set the expected epoch to the current epoch plus one, authorize the desired revisions and supply only packages that need installation. To reactivate already installed revisions, supply no package files. Restart the shadow reader with the new pinned profile. These operations affect the shadow catalog only. They have no access to publication or durable semantic facts.
+
+~~~powershell
+clean-ctx semantic-shadow-catalog --profile C:/path/to/enrollment.json --initialize --package C:/path/to/package.json
+clean-ctx semantic-shadow-catalog --profile C:/path/to/next-enrollment.json --package C:/path/to/next-package.json
+~~~
+
+The focused control now exercises the operator implementation, including refusing an invalid package before creating a database, refusing a repeated initialization, activating a subsequent epoch, and preserving the original reader snapshot. The operator reported four catalog tests passed in 2.86 s (5,492 filtered out). The all-feature binary check completed in 33.32 s with one unused import warning for Condition. The import now lives in the test module. The operator reported a clean rerun after the import correction. No new timing or selected-test counts were supplied.
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_
+cargo check --all-features --bin clean-ctx
+~~~
+
+Delegated trust, production reload and revocation policy, graph-facing comparison, and durable scoped facts remain open. The command is limited to owner-enrolled shadow catalogs and does not change protected publication contracts.
+
+### Workspace-scoped delegated approval
+
+Schema 1 enrollment now accepts an optional delegates list. Each entry identifies an absolute approval_file and exact allowlists named namespaces and native_packages. A delegate file contains schema 1 and an approved list in the same revision/SHA-256 format as direct pins. The operator protects the enrollment and assigns write authority to each local approval file through deployment permissions. This mechanism trusts the delegated local file path and its operating-system permissions. Cryptographic identities, remote delegation and hot reload are outside this implementation. A delegate can update its file within the granted scope, while the operator still pins the active epoch and ordered revisions.
+
+Admission rejects delegated pins outside their namespace and rejects a package if any rule targets a native package outside the delegate's allowlist. A revision must have exactly one approval source even when competing digests agree. Root revocation overrides direct and delegated pins. Installation and the read-only loader use the same admission. Runtime comparisons remain scoped to both the enrolled workspace and authorized compilation roots. Existing running shadow readers retain their original pinned generation until restarted under the new enrollment.
+
+The focused delegation control checks wrong namespace, wrong native package, a duplicate approval source, valid delegated activation and root revocation. Operator-reported all-feature verification passed all five catalog controls, including delegated scope and root revocation, in 3.95 s (5,492 filtered out). The all-feature CLI check completed without warnings in 10.38 s. Strict all-target, all-feature Clippy was reported green after correcting the four supplied lints. No new Clippy timing was supplied.
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_
+cargo check --all-features --bin clean-ctx
+~~~
+
+### Graph-facing shadow comparison
+
+The shadow now compares the role at the semantic artifact boundary, after the compiler has gathered the native snapshot and produced its semantic edges. It coalesces equal decorator claims per owner, refuses competing roles and keeps unknown applicability qualified. The comparison borrows the existing source and retained authority and uses an operation-local lookup per exact decorator endpoint. The specialized oracle consumes the already-selected declaration facet.
+
+A second diagnostic counts agreement and disagreement for Angular role endpoints on the artifact edges. It joins only on a full canonical declaration identity, including source revision and span. Same-name, stale and noncanonical endpoints cannot supply this comparison. This is a role/endpoint diagnostic, with full relationship parity, scoped fact retirement and publication still open. No shadow result is written to the graph or durable store.
+
+The focused tests exercise owner-level reconciliation and exact/stale endpoint controls. The operator reported both graph-facing shadow tests passed in 1.20 s (5,496 filtered out), the Angular foreign-owner/API regression passed in 2.30 s (5,497 filtered out), and the all-feature CLI check completed without warnings in 5.82 s. The prior strict Clippy receipt predates this change.
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_shadow_
+cargo test --all-features --lib issue_162_member_authority_package_spelling_cannot_restore_foreign_owner_or_api
+cargo check --all-features --bin clean-ctx
 ~~~
 
 ## Issue update draft

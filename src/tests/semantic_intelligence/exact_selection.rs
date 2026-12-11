@@ -2,6 +2,67 @@ use super::{Refusal, select_exact, typescript};
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 
 #[test]
+fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
+    use crate::semantic_intelligence::recognition::Evidence;
+
+    let root = tempfile::tempdir().unwrap();
+    crate::tests::angular_authority_fixture::install(root.path());
+    let file = root.path().join("app.ts");
+    let source = r#"
+        import { Component } from '@angular/core';
+        const options = {standalone: false};
+        @Component({standalone: true}) export class Enabled {}
+        @Component({standalone: false}) export class Disabled {}
+        @Component({}) export class Missing {}
+        @Component({standalone: true, standalone: true}) export class Repeated {}
+        @Component({standalone: true, ...options}) export class Dynamic {}
+    "#;
+    std::fs::write(&file, source).unwrap();
+    let authority = TypeScriptAuthority::capture_with_demands(
+        &file,
+        source,
+        &[root.path().into()],
+        None,
+        &["standalone"],
+        &[("@angular/core", "Component")],
+    );
+    let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+    let operation = typescript::Operation::open(&authority, source, generation, None).unwrap();
+    for (name, expected) in [
+        ("Enabled", Evidence::Proved),
+        ("Disabled", Evidence::Disproved),
+        ("Missing", Evidence::Unknown),
+        ("Repeated", Evidence::Unknown),
+        ("Dynamic", Evidence::Unknown),
+    ] {
+        let facet = authority
+            .declaration_facets
+            .iter()
+            .find(|facet| facet.declaration.name == name)
+            .unwrap();
+        assert_eq!(
+            operation.written_boolean(&facet.declaration, &facet.decorators[0], "standalone", true),
+            Ok(expected),
+            "{name}"
+        );
+    }
+    let facet = authority
+        .declaration_facets
+        .iter()
+        .find(|facet| facet.declaration.name == "Enabled")
+        .unwrap();
+    assert_eq!(
+        operation.written_boolean(
+            &facet.declaration,
+            &facet.decorators[0],
+            "unrequested",
+            true
+        ),
+        Err(Refusal::MissingProof),
+    );
+}
+
+#[test]
 fn exact_selection_retains_native_proof_and_refuses_unproved_or_different_identity() {
     let root = tempfile::tempdir().unwrap();
     crate::tests::angular_authority_fixture::install(root.path());
@@ -10,27 +71,42 @@ fn exact_selection_retains_native_proof_and_refuses_unproved_or_different_identi
     std::fs::write(&file, source).unwrap();
     let authority = TypeScriptAuthority::capture(&file, source, &[root.path().into()]);
     let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
-    let operation = typescript::Operation::open(&authority, source, generation).unwrap();
+    let operation = typescript::Operation::open(&authority, source, generation, None).unwrap();
     assert!(std::ptr::eq(operation.authority(), &authority));
     assert_eq!(
-        typescript::Operation::open(&authority, "", generation).err(),
+        typescript::Operation::open(&authority, "", generation, None).err(),
         Some(Refusal::Stale),
     );
     assert_eq!(
-        typescript::Operation::open(&authority, source, generation ^ 1).err(),
+        typescript::Operation::open(&authority, source, generation ^ 1, None).err(),
         Some(Refusal::IncompatibleAuthority),
     );
-    let endpoint = &authority.package_exports.iter()
-        .find(|proof| proof.declaration.name == "Component").unwrap().declaration;
+    let endpoint = &authority
+        .package_exports
+        .iter()
+        .find(|proof| proof.declaration.name == "Component")
+        .unwrap()
+        .declaration;
     let receipt = || typescript::package_export(&authority, endpoint, "@angular/core");
     let witness = select_exact(receipt(), endpoint).unwrap();
-    assert!(authority.witnesses.iter().any(|proof| std::ptr::eq(proof, witness)));
+    assert!(
+        authority
+            .witnesses
+            .iter()
+            .any(|proof| std::ptr::eq(proof, witness))
+    );
 
     let mut different = endpoint.clone();
     different.start += 1;
-    assert_eq!(select_exact(receipt(), &different), Err(Refusal::DifferentIdentity));
     assert_eq!(
-        select_exact(typescript::package_export(&authority, endpoint, "foreign"), endpoint),
+        select_exact(receipt(), &different),
+        Err(Refusal::DifferentIdentity)
+    );
+    assert_eq!(
+        select_exact(
+            typescript::package_export(&authority, endpoint, "foreign"),
+            endpoint
+        ),
         Err(Refusal::MissingProof),
     );
 }
@@ -70,27 +146,44 @@ fn semantic_intelligence_demand_coverage_is_exact_and_refuses_competing_occurren
                 if kind == "decorator")
     }).unwrap().clone();
     let lookup = |authority: &TypeScriptAuthority| {
-        authority.select_demanded_occurrence(
-            &occurrence.source, &occurrence.source_hash, occurrence.start, occurrence.end,
-        ).map(|result| result.value.clone())
+        authority
+            .select_demanded_occurrence(
+                &occurrence.source,
+                &occurrence.source_hash,
+                occurrence.start,
+                occurrence.end,
+            )
+            .map(|result| result.value.clone())
     };
     assert_eq!(lookup(&authority), Ok(occurrence.value.clone()));
     assert_eq!(
-        authority.select_demanded_occurrence(
-            &occurrence.source, "incorrect revision", occurrence.start, occurrence.end,
-        ).err(),
+        authority
+            .select_demanded_occurrence(
+                &occurrence.source,
+                "incorrect revision",
+                occurrence.start,
+                occurrence.end,
+            )
+            .err(),
         Some(Refusal::DifferentIdentity),
     );
     let span = (occurrence.start, occurrence.end);
     let check_set = |authority: &TypeScriptAuthority, spans| {
-        authority.select_demanded_set(&occurrence.source, &occurrence.source_hash, spans)
+        authority
+            .select_demanded_set(&occurrence.source, &occurrence.source_hash, spans)
             .map(|[first, second]| std::ptr::eq(first, second))
     };
     assert_eq!(check_set(&authority, [span, span]), Ok(true));
-    assert_eq!(check_set(&authority, [span, (0, 0)]), Err(Refusal::MissingProof));
+    assert_eq!(
+        check_set(&authority, [span, (0, 0)]),
+        Err(Refusal::MissingProof)
+    );
     authority.demanded_occurrences.push(occurrence.clone());
     assert_eq!(lookup(&authority), Err(Refusal::CompetingProof));
-    assert_eq!(check_set(&authority, [span, span]), Err(Refusal::CompetingProof));
+    assert_eq!(
+        check_set(&authority, [span, span]),
+        Err(Refusal::CompetingProof)
+    );
 }
 
 #[test]
@@ -102,14 +195,27 @@ fn semantic_intelligence_capture_coverage_is_checked_per_projection() {
     std::fs::write(&file, source).unwrap();
     let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
     let authority = TypeScriptAuthority::capture_with_demands(
-        &file, source, &[root.path().into()], None,
-        &["selector", "imports", "selector"], &[("@angular/core", "Component")],
+        &file,
+        source,
+        &[root.path().into()],
+        None,
+        &["selector", "imports", "selector"],
+        &[("@angular/core", "Component")],
     );
-    let operation = typescript::Operation::open(&authority, source, generation).unwrap();
+    let operation = typescript::Operation::open(&authority, source, generation, None).unwrap();
     let projection = [("@angular/core", "Component")];
-    assert_eq!(operation.require_acquisition(&["imports", "selector"], &projection), Ok(()));
-    assert_eq!(operation.require_acquisition(&["imports", "providers"], &projection), Err(Refusal::MissingProof));
-    assert_eq!(operation.require_acquisition(&["selector"], &projection), Ok(()));
+    assert_eq!(
+        operation.require_acquisition(&["imports", "selector"], &projection),
+        Ok(())
+    );
+    assert_eq!(
+        operation.require_acquisition(&["imports", "providers"], &projection),
+        Err(Refusal::MissingProof)
+    );
+    assert_eq!(
+        operation.require_acquisition(&["selector"], &projection),
+        Ok(())
+    );
     assert_eq!(
         operation.require_acquisition(&["selector"], &[("@angular/core", "Directive")]),
         Err(Refusal::MissingProof),
@@ -117,8 +223,11 @@ fn semantic_intelligence_capture_coverage_is_checked_per_projection() {
 
     let restored: TypeScriptAuthority =
         serde_json::from_slice(&serde_json::to_vec(&authority).unwrap()).unwrap();
-    let operation = typescript::Operation::open(&restored, source, generation).unwrap();
-    assert_eq!(operation.require_acquisition(&["selector"], &projection), Err(Refusal::MissingProof));
+    let operation = typescript::Operation::open(&restored, source, generation, None).unwrap();
+    assert_eq!(
+        operation.require_acquisition(&["selector"], &projection),
+        Err(Refusal::MissingProof)
+    );
 }
 
 #[test]
@@ -129,26 +238,52 @@ fn semantic_intelligence_package_proof_reconciles_equivalence_and_conflict() {
     let source = "import {Component} from '@angular/core'; @Component({}) export class Panel {}";
     std::fs::write(&file, source).unwrap();
     let mut authority = TypeScriptAuthority::capture(&file, source, &[root.path().into()]);
-    let proof = authority.package_exports.iter()
-        .find(|proof| proof.declaration.name == "Component").unwrap().clone();
+    let proof = authority
+        .package_exports
+        .iter()
+        .find(|proof| proof.declaration.name == "Component")
+        .unwrap()
+        .clone();
     let identity = proof.declaration.clone();
     use super::recognition::Evidence;
 
-    let observation = typescript::package_observation(&authority, &identity, "@angular/core").unwrap();
-    assert_eq!(observation.applies(&identity, proof.version.as_deref()), Evidence::Proved);
-    assert_eq!(observation.applies(&identity, Some("0.0.0-other")), Evidence::Disproved);
+    let observation =
+        typescript::package_observation(&authority, &identity, "@angular/core").unwrap();
+    assert_eq!(
+        observation.applies(&identity, proof.version.as_deref()),
+        Evidence::Proved
+    );
+    assert_eq!(
+        observation.applies(&identity, Some("0.0.0-other")),
+        Evidence::Disproved
+    );
     let mut another_scope = identity.clone();
     another_scope.source = root.path().join("different-package/index.d.ts");
-    assert_eq!(observation.applies(&another_scope, proof.version.as_deref()), Evidence::Unknown);
     assert_eq!(
-        typescript::package_applicability(&authority, &identity, "foreign", None),
+        observation.applies(&another_scope, proof.version.as_deref()),
+        Evidence::Unknown
+    );
+    assert_eq!(
+        typescript::package_applicability(&authority, &identity, "foreign")(None),
         Evidence::Unknown,
     );
     let mut competing = proof.clone();
     authority.package_exports.push(proof);
-    assert!(select_exact(typescript::package_export(&authority, &identity, "@angular/core"), &identity).is_ok());
+    assert!(
+        select_exact(
+            typescript::package_export(&authority, &identity, "@angular/core"),
+            &identity
+        )
+        .is_ok()
+    );
     competing.version = Some("0.0.0-competing".into());
     authority.package_exports.push(competing);
-    assert_eq!(typescript::package_applicability(&authority, &identity, "@angular/core", None), Evidence::Unknown);
-    assert_eq!(typescript::package_export(&authority, &identity, "@angular/core").err(), Some(Refusal::CompetingProof));
+    assert_eq!(
+        typescript::package_applicability(&authority, &identity, "@angular/core")(None),
+        Evidence::Unknown
+    );
+    assert_eq!(
+        typescript::package_export(&authority, &identity, "@angular/core").err(),
+        Some(Refusal::CompetingProof)
+    );
 }

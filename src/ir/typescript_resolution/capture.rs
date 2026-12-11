@@ -81,12 +81,18 @@ impl TypeScriptAuthority {
         self.demand_scope.as_ref().is_some_and(|scope| {
             scope.generation == generation
                 && fields.iter().all(|field| {
-                    scope.fields.binary_search_by(|stored| stored.as_str().cmp(field)).is_ok()
+                    scope
+                        .fields
+                        .binary_search_by(|stored| stored.as_str().cmp(field))
+                        .is_ok()
                 })
                 && apis.iter().all(|api| {
-                    scope.apis.binary_search_by(|(package, export)| {
-                        (package.as_str(), export.as_str()).cmp(api)
-                    }).is_ok()
+                    scope
+                        .apis
+                        .binary_search_by(|(package, export)| {
+                            (package.as_str(), export.as_str()).cmp(api)
+                        })
+                        .is_ok()
                 })
         })
     }
@@ -147,6 +153,38 @@ impl TypeScriptAuthority {
         call_apis: &[(&str, &str)],
     ) -> Self {
         Self::capture_in_operation(file, source, roots, project, (fields, call_apis), None)
+    }
+
+    /// Extend an in-memory acquisition policy through the same native adapter.
+    #[cfg(feature = "angular")]
+    pub(crate) fn recapture_with_fields(
+        &self,
+        source: &str,
+        roots: &[PathBuf],
+        project: Option<&Path>,
+        additional: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Option<Self> {
+        let scope = self.demand_scope.as_ref()?;
+        let additional: Vec<_> = additional.into_iter().collect();
+        let fields: Vec<_> = scope
+            .fields
+            .iter()
+            .map(String::as_str)
+            .chain(additional.iter().map(AsRef::as_ref))
+            .collect();
+        let apis: Vec<_> = scope
+            .apis
+            .iter()
+            .map(|(package, export)| (package.as_str(), export.as_str()))
+            .collect();
+        Some(Self::capture_with_demands(
+            &self.source_route,
+            source,
+            roots,
+            project,
+            &fields,
+            &apis,
+        ))
     }
 
     pub(crate) fn capture_in_operation(
@@ -376,9 +414,10 @@ impl TypeScriptAuthority {
             result.demand_scope = Some(CapturedDemandScope {
                 generation: crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
                 fields: fields.into_iter().map(str::to_owned).collect(),
-                apis: call_apis.into_iter().map(|(package, export)| {
-                    (package.to_owned(), export.to_owned())
-                }).collect(),
+                apis: call_apis
+                    .into_iter()
+                    .map(|(package, export)| (package.to_owned(), export.to_owned()))
+                    .collect(),
             });
         }
         result.witnesses = resolver.host.witnesses.into_vec();

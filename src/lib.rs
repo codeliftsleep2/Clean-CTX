@@ -30,6 +30,11 @@ pub mod protocol;
 pub mod queries;
 #[cfg(any(feature = "typescript", all(feature = "csharp", feature = "dotnet")))]
 mod semantic_intelligence;
+#[cfg(feature = "angular")]
+#[doc(hidden)]
+pub use semantic_intelligence::catalog::shadow::{
+    Command as SemanticShadowCatalogCommand, run as run_semantic_shadow_catalog,
+};
 
 // New (authoritative) module paths — public so they can be re-exported.
 pub mod angular_meta;

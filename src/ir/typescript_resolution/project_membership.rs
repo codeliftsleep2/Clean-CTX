@@ -7,7 +7,7 @@ use super::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Ownership {
     pub selected_explicitly: bool,
     pub configurations: Vec<PathBuf>,

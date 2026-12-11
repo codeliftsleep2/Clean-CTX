@@ -103,6 +103,16 @@ impl SemanticCompilationArtifact {
         });
         #[cfg(not(feature = "csharp"))]
         let _ = extension;
+        #[cfg(feature = "angular")]
+        if let Some(authority) = &compiler.typescript_authority {
+            crate::semantic_intelligence::catalog::shadow::compare_compilation(
+                authority,
+                source,
+                authorized_roots,
+                typescript_project,
+                &semantic_edges,
+            );
+        }
         let _ = (authorized_roots, typescript_project);
 
         Ok(Self {

@@ -11,11 +11,15 @@ pub(crate) enum Refusal {
     #[cfg(feature = "typescript")]
     UndeterminedApplicability,
     #[cfg(feature = "typescript")]
+    NoApplicableRule,
+    #[cfg(feature = "typescript")]
     Stale,
     #[cfg(feature = "typescript")]
     CompetingProof,
     #[cfg(feature = "typescript")]
     IncompatibleAuthority,
+    #[cfg(feature = "typescript")]
+    OutsideScope,
 }
 
 pub(crate) struct ExactEvidence<'a, Identity: ?Sized, Proof: ?Sized> {
@@ -52,7 +56,18 @@ pub(crate) mod typescript {
             authority: &'a TypeScriptAuthority,
             source: &str,
             expected_generation: u32,
+            scope: Option<&crate::workspace::scope::WorkspaceScope>,
         ) -> Result<Self, Refusal> {
+            // Authorize the asserting source. The native adapter, which
+            // already witnessed consumed dependencies, owns target identity.
+            if let Some(scope) = scope
+                && !authority
+                    .source
+                    .to_str()
+                    .is_some_and(|source| scope.admits(source))
+            {
+                return Err(Refusal::OutsideScope);
+            }
             if expected_generation != crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION {
                 return Err(Refusal::IncompatibleAuthority);
             }
@@ -63,7 +78,10 @@ pub(crate) mod typescript {
             {
                 return Err(Refusal::Stale);
             }
-            let operation = Self { authority, generation: expected_generation };
+            let operation = Self {
+                authority,
+                generation: expected_generation,
+            };
             if authority.has_acquisition_scope() {
                 operation.require_acquisition(&[], &[])?;
             }
@@ -75,9 +93,78 @@ pub(crate) mod typescript {
             fields: &[&str],
             apis: &[(&str, &str)],
         ) -> Result<(), Refusal> {
-            self.authority.covers_acquisition(self.generation, fields, apis)
+            self.authority
+                .covers_acquisition(self.generation, fields, apis)
                 .then_some(())
                 .ok_or(Refusal::MissingProof)
+        }
+
+        /// Read one written boolean from a source-owned decorator argument.
+        /// Missing, duplicate or dynamic properties supply unknown evidence.
+        #[cfg(feature = "angular")]
+        pub(crate) fn written_boolean(
+            &self,
+            owner: &DeclarationId,
+            decorator: &crate::ir::typescript_resolution::declaration_facets::DecoratorFacet,
+            property: &str,
+            expected: bool,
+        ) -> Result<crate::semantic_intelligence::recognition::Evidence, Refusal> {
+            use crate::ir::typescript_resolution::{
+                declaration_facets::ExpressionValue, demanded_occurrences::DemandedValue,
+            };
+            use crate::semantic_intelligence::recognition::Evidence;
+
+            if owner.source != self.authority.source
+                || owner.source_hash != self.authority.source_hash
+            {
+                return Err(Refusal::DifferentIdentity);
+            }
+            self.require_acquisition(&[property], &[])?;
+            let [object] = decorator.arguments.as_slice() else {
+                return Ok(Evidence::Unknown);
+            };
+            let ExpressionValue::Object(fields) = &object.value else {
+                return Ok(Evidence::Unknown);
+            };
+            if decorator.start > object.start
+                || object.end > decorator.end
+                || !self.authority.admits_demanded_structure(
+                    &owner.source,
+                    &owner.source_hash,
+                    object,
+                )
+                || fields.iter().any(|(key, _)| key.is_empty())
+            {
+                return Ok(Evidence::Unknown);
+            }
+            let Ok((_, value)) = crate::semantic_intelligence::select_unique(
+                fields.iter().filter(|(key, _)| key == property),
+            ) else {
+                return Ok(Evidence::Unknown);
+            };
+            let ExpressionValue::Boolean(actual) = &value.value else {
+                return Ok(Evidence::Unknown);
+            };
+            let spelling = if *actual { "true" } else { "false" };
+            Ok(
+                match self.authority.demanded_at(
+                    &owner.source,
+                    &owner.source_hash,
+                    value.start,
+                    value.end,
+                ) {
+                    Some(DemandedValue::Literal { kind, text })
+                        if kind == spelling && text == spelling =>
+                    {
+                        if *actual == expected {
+                            Evidence::Proved
+                        } else {
+                            Evidence::Disproved
+                        }
+                    }
+                    _ => Evidence::Unknown,
+                },
+            )
         }
 
         pub(crate) fn authority(&self) -> &'a TypeScriptAuthority {
@@ -92,12 +179,20 @@ pub(crate) mod typescript {
         authority: &TypeScriptAuthority,
         span: crate::ir::invocation_evidence::SourceSpan,
     ) -> Result<ExactEvidence<'_, DeclarationId, DeclarationId>, Refusal> {
-        let declaration = authority.value_reference_at(span).ok_or(Refusal::MissingProof)?;
-        Ok(ExactEvidence { identity: declaration, proof: declaration })
+        let declaration = authority
+            .value_reference_at(span)
+            .ok_or(Refusal::MissingProof)?;
+        Ok(ExactEvidence {
+            identity: declaration,
+            proof: declaration,
+        })
     }
 
     #[cfg(feature = "angular")]
-    pub(crate) fn written_string(source: &str, span: crate::ir::invocation_evidence::SourceSpan) -> Option<String> {
+    pub(crate) fn written_string(
+        source: &str,
+        span: crate::ir::invocation_evidence::SourceSpan,
+    ) -> Option<String> {
         crate::ir::typescript_resolution::string_value::decode(
             source.get(span.start_byte()..span.end_byte())?,
         )
@@ -142,20 +237,29 @@ pub(crate) mod typescript {
         package_name: &str,
     ) -> Result<PackageObservation<'a>, Refusal> {
         let candidates = authority.package_exports.iter().filter_map(|package| {
-            if package.declaration != *endpoint || package.name != package_name
+            if package.declaration != *endpoint
+                || package.name != package_name
                 || !matches!(&package.public_export, Resolution::Resolved(id) if id == endpoint)
             {
                 return None;
             }
-            let version = package.version.as_deref().filter(|version| !version.is_empty())?;
+            let version = package
+                .version
+                .as_deref()
+                .filter(|version| !version.is_empty())?;
             let witness = authority.witnesses.iter().find(|witness| {
                 matches!(witness, Witness::Content { path, hash }
                     if path == &package.manifest && hash == &package.manifest_hash)
             })?;
             Some((&package.declaration, version, witness))
         });
-        let (endpoint, version, witness) = crate::semantic_intelligence::reconcile_equivalent(candidates)?;
-        Ok(PackageObservation { endpoint, version, witness })
+        let (endpoint, version, witness) =
+            crate::semantic_intelligence::reconcile_equivalent(candidates)?;
+        Ok(PackageObservation {
+            endpoint,
+            version,
+            witness,
+        })
     }
 
     pub(crate) fn package_export<'a>(
@@ -164,18 +268,25 @@ pub(crate) mod typescript {
         package_name: &str,
     ) -> Result<ExactEvidence<'a, DeclarationId, Witness>, Refusal> {
         let observation = package_observation(authority, endpoint, package_name)?;
-        Ok(ExactEvidence { identity: observation.endpoint, proof: observation.witness() })
+        Ok(ExactEvidence {
+            identity: observation.endpoint,
+            proof: observation.witness(),
+        })
     }
 
-    pub(crate) fn package_applicability(
-        authority: &TypeScriptAuthority,
-        endpoint: &DeclarationId,
-        package_name: &str,
-        version: Option<&str>,
-    ) -> crate::semantic_intelligence::recognition::Evidence {
+    /// Delay admission until dispatch selects a relevant key. Share the
+    /// resulting native observation across every version operand in the slot.
+    pub(crate) fn package_applicability<'a>(
+        authority: &'a TypeScriptAuthority,
+        endpoint: &'a DeclarationId,
+        package_name: &'a str,
+    ) -> impl FnMut(Option<&str>) -> crate::semantic_intelligence::recognition::Evidence + 'a {
         use crate::semantic_intelligence::recognition::Evidence;
 
-        match package_observation(authority, endpoint, package_name) {
+        let mut observed = None;
+        move |version| match observed
+            .get_or_insert_with(|| package_observation(authority, endpoint, package_name))
+        {
             Ok(observation) => observation.applies(endpoint, version),
             Err(_) => Evidence::Unknown,
         }
@@ -199,7 +310,10 @@ pub(crate) mod csharp {
                 if identity.generic_arity == 0
                     && identity.origin == CSharpTypeIdentityOrigin::KnownExternal =>
             {
-                Ok(ExactEvidence { identity: &identity.qualified_name, proof: attribute })
+                Ok(ExactEvidence {
+                    identity: &identity.qualified_name,
+                    proof: attribute,
+                })
             }
             _ => Err(Refusal::MissingProof),
         }

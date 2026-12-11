@@ -1,7 +1,10 @@
 //! Immutable dispatch over built-in and future admitted rule definitions.
 use std::{borrow::Borrow, collections::BTreeMap, num::NonZeroUsize};
 
-use super::{Refusal, recognition::{Evidence, Recognition}};
+use super::{
+    Refusal,
+    recognition::{Evidence, Recognition},
+};
 
 pub(crate) struct Rule<Slot, Claim, Origin, Atom = Origin> {
     pub(crate) slot: Slot,
@@ -43,22 +46,36 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
         self.rules.contains_key(key)
     }
 
+    pub(crate) fn contains_slot<Q: Ord + ?Sized, S: Eq + ?Sized>(&self, key: &Q, slot: &S) -> bool
+    where
+        Key: Borrow<Q>,
+        Slot: Borrow<S>,
+    {
+        self.rules.get(key).is_some_and(|candidates| {
+            candidates
+                .iter()
+                .any(|candidate| candidate.slot.borrow() == slot)
+        })
+    }
     /// This is a single-valued projection slot. Other slots reconcile
     /// independently. Unknown applicability cannot establish uniqueness.
-    pub(crate) fn resolve_unique<Q: Ord + ?Sized>(
+    pub(crate) fn resolve_unique<Q: Ord + ?Sized, S: Eq + ?Sized>(
         &self,
         key: &Q,
-        slot: &Slot,
+        slot: &S,
         mut evidence: impl FnMut(&Atom) -> Evidence,
     ) -> Result<EstablishedClaim<'_, Slot, Claim, Origin, Atom>, Refusal>
     where
+        Slot: Borrow<S>,
         Key: Borrow<Q>,
     {
         let candidates = self.rules.get(key).ok_or(Refusal::MissingProof)?;
         let mut primary: Option<&Rule<Slot, Claim, Origin, Atom>> = None;
         let mut equivalent_origins = Vec::new();
         let mut unresolved = false;
-        for candidate in candidates.iter().filter(|rule| rule.slot == *slot) {
+        let mut examined = false;
+        for candidate in candidates.iter().filter(|rule| rule.slot.borrow() == slot) {
+            examined = true;
             match candidate.recognition.evaluate(&mut evidence) {
                 Evidence::Disproved => continue,
                 Evidence::Unknown => {
@@ -79,8 +96,15 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
         if unresolved {
             return Err(Refusal::UndeterminedApplicability);
         }
-        let primary = primary.ok_or(Refusal::MissingProof)?;
-        Ok(EstablishedClaim { primary, equivalent_origins })
+        let primary = primary.ok_or(if examined {
+            Refusal::NoApplicableRule
+        } else {
+            Refusal::MissingProof
+        })?;
+        Ok(EstablishedClaim {
+            primary,
+            equivalent_origins,
+        })
     }
 }
 
