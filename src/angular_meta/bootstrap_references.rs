@@ -123,13 +123,10 @@ pub(super) fn target<'a>(
     args: &[ExpressionFacet],
     position: usize,
 ) -> Option<&'a DeclarationId> {
-    let argument = args.get(position)?;
-    if args[..=position]
-        .iter()
-        .any(|arg| matches!(arg.value, ExpressionValue::Spread(_)))
-    {
-        return None;
-    }
+    let argument =
+        crate::ir::invocation_evidence::exact_positional_argument(args, position, |arg| {
+            matches!(arg.value, ExpressionValue::Spread(_))
+        })?;
     let ExpressionValue::Reference(Resolution::Resolved(expected)) = &argument.value else {
         return None;
     };

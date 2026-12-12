@@ -24,13 +24,14 @@ pub(crate) fn extract_rx_shape_with_regions(
         return None;
     }
 
-    let evidence = match crate::ir::invocation_evidence::collect_typescript_source(source) {
-        Ok(evidence) => evidence,
-        Err(error) => {
-            eprintln!("[clean-ctx] RxJS structural evidence unavailable: {error}");
-            return None;
-        }
-    };
+    let (evidence, tree) =
+        match crate::ir::invocation_evidence::collect_typescript_source_with_tree(source) {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                eprintln!("[clean-ctx] RxJS structural evidence unavailable: {error}");
+                return None;
+            }
+        };
     let view = evidence
         .view("standalone-typescript", source)
         .expect("standalone evidence matches the parsed source");
@@ -38,6 +39,7 @@ pub(crate) fn extract_rx_shape_with_regions(
         source,
         lexical_regions,
         &view,
+        Some(&tree),
         #[cfg(feature = "angular")]
         None,
         #[cfg(feature = "angular")]
@@ -49,6 +51,7 @@ pub(crate) fn extract_rx_shape_with_evidence(
     source: &str,
     lexical_regions: &LexicalRegions,
     evidence: &crate::ir::invocation_evidence::InvocationEvidenceView<'_>,
+    captured_tree: Option<&tree_sitter::Tree>,
     #[cfg(feature = "angular")] authority: Option<
         &crate::ir::typescript_resolution::TypeScriptAuthority,
     >,
@@ -58,13 +61,18 @@ pub(crate) fn extract_rx_shape_with_evidence(
         return None;
     }
     let mut shape = RxShape::default();
-    let tree = crate::compression::language::safe_typescript_language().and_then(|language| {
-        let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&language).ok()?;
-        parser.parse(source, None)
-    });
+    let standalone_tree = if captured_tree.is_none() {
+        crate::compression::language::safe_typescript_language().and_then(|language| {
+            let mut parser = tree_sitter::Parser::new();
+            parser.set_language(&language).ok()?;
+            parser.parse(source, None)
+        })
+    } else {
+        None
+    };
+    let tree = captured_tree.or(standalone_tree.as_ref());
 
-    if let Some(tree) = &tree {
+    if let Some(tree) = tree {
         #[cfg(feature = "angular")]
         let mut native =
             authority.and_then(|authority| super::http::HttpOperation::open(authority, source));
@@ -86,9 +94,9 @@ pub(crate) fn extract_rx_shape_with_evidence(
         &mut shape,
         lexical_regions,
         evidence,
-        tree.as_ref().map(tree_sitter::Tree::root_node),
+        tree.map(tree_sitter::Tree::root_node),
     );
-    if let Some(tree) = &tree {
+    if let Some(tree) = tree {
         super::pipes::extract_combinators(source, &mut shape, evidence, tree.root_node());
     }
 

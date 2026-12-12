@@ -276,6 +276,10 @@ pub(crate) fn handle_apply_edit(id: &Value, params: &Value, state: &McpState) {
     || Ok::<_, ()>(std::fs::read(&resolved_path).is_ok_and(|bytes| bytes == prior_bytes)
         && expected_authority.is_current(&new_hash)),
     || {
+    if !crate::layers::meta::semantic::SemanticDependency::all_current(&semantic_dependencies) {
+        err_response(id, -32603, "Semantic dependency changed before edit commit".into(), None);
+        return Err(());
+    }
     let staged = match stage_exact_bytes(&resolved_path, target_bytes) {
         Ok(staged) => staged,
         Err(error) => {
@@ -394,19 +398,36 @@ pub(crate) fn handle_apply_edit(id: &Value, params: &Value, state: &McpState) {
     if state.persistence_store_lock().is_some() {
         state.remember_persisted_path(&alias, &resolved_path);
     }
-    {
+    let mut affected = {
         let mut idx = state.workspace_index_lock();
         idx.remove_file(&canonical_path);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        {
+            idx.retire_http_file_witness(&resolved_path, Some(&new_hash));
+            if resolved_path != canonical_path {
+                idx.retire_http_file_witness(&canonical_path, Some(&new_hash));
+            }
+        }
+        let mut affected =
+            idx.retract_stale_semantic_file_dependents(&resolved_path, Some(&new_hash));
+        if canonical_path != resolved_path {
+            affected.extend(idx.retract_stale_semantic_file_dependents(
+                &canonical_path,
+                Some(&new_hash),
+            ));
+        }
         idx.add_edges(&canonical_path, semantic_edges);
-    }
+        affected
+    };
     state
         .cache_write()
         .update_and_verify(&resolved_path, &new_hash);
-    Ok(())
+    affected.push(resolved_path.clone());
+    Ok(affected)
     });
     drop(_commit_guard);
-    match committed {
-        Ok(Some(())) => {}
+    let affected = match committed {
+        Ok(Some(affected)) => affected,
         Ok(None) => {
             let current = std::fs::read(&resolved_path).unwrap_or_default();
             return stale_source_response(
@@ -417,7 +438,7 @@ pub(crate) fn handle_apply_edit(id: &Value, params: &Value, state: &McpState) {
             );
         }
         Err(()) => return,
-    }
+    };
     #[cfg(feature = "csharp")]
     if let Err(error) = state.mark_csharp_call_authority_dirty_for_file(&resolved_path) {
         err_response(id, -32603, error, None);
@@ -429,7 +450,7 @@ pub(crate) fn handle_apply_edit(id: &Value, params: &Value, state: &McpState) {
             bridge.mark_project_dirty(std::path::Path::new(&resolved_path));
         }
     }
-    super::hydration::invalidate_discovery_for_edited_path(state, &resolved_path);
+    super::hydration::invalidate_discovery_for_edited_paths(state, &affected);
     let mut ops_report: Vec<Value> = report
         .operations
         .iter()

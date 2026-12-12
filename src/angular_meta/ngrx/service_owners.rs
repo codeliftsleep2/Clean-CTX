@@ -20,23 +20,18 @@ pub(crate) struct AuthoritativeServiceOwner {
 pub(crate) fn authoritative_service_owner(
     invocation: &InvocationOccurrence,
     classes: &[ClassInitializerEvidence],
-    source: &str,
+    root: tree_sitter::Node<'_>,
 ) -> Option<AuthoritativeServiceOwner> {
     let context = invocation.declaration_context()?;
     if context.kind() != DeclarationContextKind::Callable {
         return None;
     }
-    let language = crate::compression::language::safe_typescript_language()?;
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).ok()?;
-    let tree = parser.parse(source, None)?;
-    if tree.root_node().has_error() {
+    if root.has_error() {
         return None;
     }
     let declaration = context.declaration();
-    let method = tree
-        .root_node()
-        .named_descendant_for_byte_range(declaration.start_byte(), declaration.end_byte())?;
+    let method =
+        root.named_descendant_for_byte_range(declaration.start_byte(), declaration.end_byte())?;
     if method.kind() != "method_definition"
         || method.start_byte() != declaration.start_byte()
         || method.end_byte() != declaration.end_byte()
@@ -150,8 +145,9 @@ pub(crate) fn collect(
     invocations: &[InvocationOccurrence],
     classes: &[ClassInitializerEvidence],
     constructors: &[ConstructorDispatch],
+    tree: Option<&tree_sitter::Tree>,
 ) -> Vec<ServiceDispatch> {
-    let Some(file) = file else {
+    let (Some(file), Some(tree)) = (file, tree) else {
         return Vec::new();
     };
     let hash = crate::cache::content_hash(source.as_bytes());
@@ -176,7 +172,7 @@ pub(crate) fn collect(
             let action = endpoint.action_name.as_ref()?;
             let canonical = endpoint.owner_name.as_ref()?;
             let invocation = invocations.iter().find(|c| c.span() == span(call))?;
-            let service = authoritative_service_owner(invocation, classes, source)?;
+            let service = authoritative_service_owner(invocation, classes, tree.root_node())?;
             if service.service.as_str() != canonical.as_str()
                 || service.class_span != span(owner)
                 || service.method_span != span(method)

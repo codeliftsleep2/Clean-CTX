@@ -9,6 +9,117 @@ fn state() -> McpState {
     McpState::new(crate::tests::test_config())
 }
 
+#[cfg(all(feature = "angular", feature = "dotnet"))]
+#[test]
+fn issue_192_reconciled_http_facts_follow_canonical_owner_replacement() {
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture =
+        crate::dotnet_meta::semantic::aspnet_http::tests::compile_orders(workspace.path());
+    let owner = fixture.canonical_owner();
+    let revision = fixture.source_hash();
+    let state = state();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("clean_ctx::semantic_http=trace")
+        .with_writer(std::io::sink)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || publish(&state, std::path::Path::new(owner)));
+    let generation = state.csharp_authority_generation();
+    assert_eq!(
+        state
+            .csharp_call_authority
+            .with_current_generation(generation, || 7),
+        Some(7)
+    );
+    let published = state
+        .workspace_index_read()
+        .resolved_http_endpoints(owner, revision)
+        .unwrap();
+    assert!(
+        published
+            .facts
+            .iter()
+            .any(|fact| fact.action.name == "Read")
+    );
+    let mut index = state.workspace_index_lock();
+    index.replace_semantic_projection(
+        owner,
+        Vec::new(),
+        SemanticFidelity::High,
+        "replacement".into(),
+    );
+    assert!(index.resolved_http_endpoints(owner, revision).is_none());
+    assert!(
+        index
+            .resolved_http_endpoints(owner, "replacement")
+            .is_none()
+    );
+    drop(index);
+    state.mark_csharp_authority_dirty();
+    assert_eq!(
+        state
+            .csharp_call_authority
+            .with_current_generation(generation, || 7),
+        None
+    );
+}
+
+#[test]
+fn issue_192_csharp_partition_observations_are_reused_only_within_one_lookup() {
+    use super::CSharpPartitionLookup;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let project = workspace.path();
+    let sources = project.join("src");
+    std::fs::create_dir(&sources).unwrap();
+    std::fs::write(project.join("App.csproj"), "<Project />").unwrap();
+    let first = sources.join("First.cs");
+    let second = sources.join("Second.cs");
+    let state = state();
+    let mut lookup = CSharpPartitionLookup::default();
+    assert_eq!(
+        lookup.partition(&state, first.to_str().unwrap()),
+        project.to_str().unwrap()
+    );
+    std::fs::write(project.join("Other.csproj"), "<Project />").unwrap();
+    assert_eq!(
+        lookup.partition(&state, second.to_str().unwrap()),
+        project.to_str().unwrap()
+    );
+    assert_eq!(
+        CSharpPartitionLookup::default().partition(&state, second.to_str().unwrap()),
+        sources.to_str().unwrap(),
+    );
+}
+
+#[cfg(feature = "angular")]
+#[test]
+fn issue_192_evaluated_project_coverage_detects_new_csharp_sources() {
+    use crate::mcp::tool_handlers::hydration::csharp_project_membership_is_current;
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("Orders.cs");
+    std::fs::write(&source, "class Orders {}").unwrap();
+    let state = state();
+    let expected = [state.semantic_owner_path(source.to_str().unwrap())].into();
+    assert!(csharp_project_membership_is_current(
+        &state,
+        root.path(),
+        &expected
+    ));
+    std::fs::write(root.path().join("Client.ts"), "export {};\n").unwrap();
+    assert!(csharp_project_membership_is_current(
+        &state,
+        root.path(),
+        &expected
+    ));
+    std::fs::write(root.path().join("NewEndpoint.cs"), "class NewEndpoint {}").unwrap();
+    assert!(!csharp_project_membership_is_current(
+        &state,
+        root.path(),
+        &expected
+    ));
+}
+
 fn publish(state: &McpState, file: &std::path::Path) {
     let file = file.to_string_lossy();
     state.invalidate_source_cache(&file);

@@ -134,10 +134,11 @@ pub(super) fn admit(
         return Err(Error::Untrusted);
     }
     if let Some(allowed) = trust.delegated_packages.get(&revision)
-        && package
-            .rules
-            .iter()
-            .any(|rule| !allowed.contains(&rule.native_package))
+        && (package.http_domain.is_some()
+            || package
+                .rules
+                .iter()
+                .any(|rule| !allowed.contains(&rule.native_package)))
     {
         return Err(Error::Untrusted);
     }

@@ -7,19 +7,27 @@ use crate::compression::capture_pipeline::CapEntry;
 
 mod aliases;
 pub use aliases::{CSharpAliasContext, CSharpAliasDirective, resolve_alias_type_reference};
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) mod attribute_references;
 mod attributes;
 pub use attributes::resolve_attribute_type_reference;
 mod ancestry;
 pub use ancestry::{CSharpInheritanceArc, CSharpInheritanceGraph, resolve_type_ancestry};
 mod compilation;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) mod evaluated_references;
 #[cfg(feature = "dotnet")]
 pub(crate) use compilation::resolve_compilation_class_ancestry;
+#[cfg(all(test, feature = "dotnet"))]
+pub(crate) use compilation::resolve_compilation_units;
+#[cfg(feature = "csharp")]
+pub(crate) use compilation::{
+    AncestryObligations, ancestry_obligations, resolve_units_and_obligations,
+    resolve_units_and_owner_obligations,
+};
 pub(crate) use compilation::{
     CSharpCompilationUnit, CSharpResolvedAttribute, CSharpResolvedClass, collect_compilation_unit,
-    resolve_compilation_units,
 };
-#[cfg(feature = "csharp")]
-pub(crate) use compilation::{ancestry_obligations, ancestry_obligations_for_files};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CSharpSourceSpan {

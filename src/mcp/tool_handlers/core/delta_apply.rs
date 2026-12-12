@@ -215,6 +215,14 @@ pub(crate) fn handle_apply_delta(id: &Value, params: &Value, state: &McpState) {
             let compact = crate::ir::compact_a::render_file_context(&normalized);
 
             if let Some(transition) = &pending_transition {
+                if !transition.semantic.dependencies_current() {
+                    drop(ir_ctx);
+                    send_response(&invalid_session_ir_response(
+                        id,
+                        "pending semantic dependency changed before delta acceptance",
+                    ));
+                    return;
+                }
                 debug_assert_eq!(transition.from, from);
                 debug_assert_eq!(transition.to, new_version);
                 if persistence_enabled {
@@ -280,7 +288,7 @@ pub(crate) fn handle_apply_delta(id: &Value, params: &Value, state: &McpState) {
             *ir_ctx = candidate;
             drop(ir_ctx);
             if let Some(transition) = pending_transition {
-                if let Err(error) = state.publish_compatible_semantic_projection(
+                if let Err(error) = state.publish_committed_semantic_projection(
                     &file,
                     &durable_file,
                     transition.semantic,

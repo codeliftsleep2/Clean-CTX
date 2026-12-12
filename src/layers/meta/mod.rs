@@ -24,7 +24,10 @@ mod angular_semantic;
 pub mod builtin;
 pub(crate) mod canonical_endpoint;
 mod context;
+pub(crate) mod http;
 pub mod semantic;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) mod semantic_partition;
 
 pub use context::MetaLayerOwnedEvaluation;
 pub use context::{MetaLayerContext, MetaLayerEvaluation, StructuredClassBase};

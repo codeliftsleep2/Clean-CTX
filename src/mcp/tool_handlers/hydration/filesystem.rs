@@ -252,11 +252,45 @@ pub(crate) fn source_inventory(state: &McpState, roots: &[PathBuf]) -> Inventory
     inventory
 }
 
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) fn csharp_project_membership_is_current(
+    state: &McpState,
+    root: &Path,
+    evaluated: &std::collections::BTreeSet<String>,
+) -> bool {
+    let (paths, attempted, complete, _) = enumerate_source_paths_with_policy(
+        state,
+        &[root.to_owned()],
+        false,
+        Some(state.config.resource_limits.max_workspace_files),
+    );
+    attempted
+        && complete
+        && paths
+            .iter()
+            .filter(|path| {
+                Path::new(path)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("cs"))
+            })
+            .all(|path| evaluated.contains(&state.semantic_owner_path(path)))
+}
+
 fn enumerate_source_paths(state: &McpState, roots: &[PathBuf]) -> (Vec<String>, bool, bool, usize) {
+    enumerate_source_paths_with_policy(state, roots, true, None)
+}
+
+fn enumerate_source_paths_with_policy(
+    state: &McpState,
+    roots: &[PathBuf],
+    respect_git_exclusions: bool,
+    work_limit: Option<usize>,
+) -> (Vec<String>, bool, bool, usize) {
     let mut source_paths = Vec::new();
     let mut attempted = false;
     let mut completed = true;
     let mut directories_entered = 0;
+    let mut visited = 0;
     for configured_root in roots {
         let root = match configured_root.canonicalize() {
             Ok(root) if root.is_dir() => root,
@@ -273,9 +307,9 @@ fn enumerate_source_paths(state: &McpState, roots: &[PathBuf]) -> (Vec<String>, 
             .hidden(false)
             .parents(true)
             .ignore(false)
-            .git_ignore(true)
+            .git_ignore(respect_git_exclusions)
             .git_global(false)
-            .git_exclude(true)
+            .git_exclude(respect_git_exclusions)
             .require_git(true)
             .follow_links(false)
             .filter_entry(move |entry| {
@@ -283,6 +317,10 @@ fn enumerate_source_paths(state: &McpState, roots: &[PathBuf]) -> (Vec<String>, 
                     && !config.is_excluded(&entry.path().to_string_lossy())
             });
         for entry in builder.build() {
+            visited += 1;
+            if work_limit.is_some_and(|limit| visited > limit) {
+                return (Vec::new(), attempted, false, directories_entered);
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {

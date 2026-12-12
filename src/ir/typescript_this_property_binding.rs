@@ -142,6 +142,51 @@ fn enclosing_class(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<
     }
 }
 
+/// Find a class that supplies the lexical instance receiver for this value.
+/// Only method bodies and field initializers establish the instance context.
+/// Arrow functions inherit it. An ordinary function introduces its own this.
+#[cfg(feature = "angular")]
+pub(crate) fn lexical_instance_class<'tree>(
+    mut value: tree_sitter::Node<'tree>,
+    source: &[u8],
+) -> Option<tree_sitter::Node<'tree>> {
+    while let Some(parent) = value.parent() {
+        let value_field = match parent.kind() {
+            "public_field_definition" => Some("value"),
+            "method_definition" => {
+                if parent.child_by_field_name("name")?.utf8_text(source).ok()? == "constructor" {
+                    return None;
+                }
+                Some("body")
+            }
+            "function_declaration"
+            | "function_expression"
+            | "generator_function"
+            | "generator_function_declaration"
+            | "class_body" => return None,
+            _ => None,
+        };
+        if let Some(value_field) = value_field {
+            if parent.child_by_field_name(value_field) != Some(value)
+                || parent
+                    .children(&mut parent.walk())
+                    .any(|node| node.kind() == "static")
+            {
+                return None;
+            }
+            let body = parent.parent().filter(|body| body.kind() == "class_body")?;
+            return body.parent().filter(|class| {
+                matches!(
+                    class.kind(),
+                    "class_declaration" | "abstract_class_declaration"
+                )
+            });
+        }
+        value = parent;
+    }
+    None
+}
+
 pub(crate) fn parameter_properties(
     class: tree_sitter::Node<'_>,
     name: &str,

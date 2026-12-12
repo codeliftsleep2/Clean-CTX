@@ -12,6 +12,9 @@ use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub(crate) struct UntrustedDurableContext {
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub http_observations:
+        Vec<crate::semantic_intelligence::catalog::shadow::http::DurableHttpObservation>,
     pub authority: crate::mcp::semantic_compilation::retained::RetainedAuthority,
     pub ir: CompiledIR,
     pub semantic_edges: Vec<SemanticEdge>,
@@ -35,6 +38,12 @@ pub(crate) struct CompatibleSemanticProjection {
     pub semantic_dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     pub source_hash: String,
     pub fidelity: Fidelity,
+}
+
+impl CompatibleSemanticProjection {
+    pub(crate) fn dependencies_current(&self) -> bool {
+        crate::layers::meta::semantic::SemanticDependency::all_current(&self.semantic_dependencies)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -291,11 +300,9 @@ fn validate_semantic_with_registration_config(
     {
         return Err(CompatibilityFailure::SemanticDependencyStale);
     }
-    if !loaded
-        .semantic_dependencies
-        .iter()
-        .all(|dependency| dependency.is_current())
-    {
+    if !crate::layers::meta::semantic::SemanticDependency::all_current(
+        &loaded.semantic_dependencies,
+    ) {
         return Err(CompatibilityFailure::SemanticDependencyStale);
     }
     Ok(CompatibleSemanticProjection {

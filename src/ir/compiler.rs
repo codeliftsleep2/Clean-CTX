@@ -89,6 +89,8 @@ pub struct IRCompiler {
     /// This is the boundary where meta-layer semantic facts survive the
     /// production compilation lifecycle (Phase 4 integration).
     pub semantic_edges: Vec<SemanticEdge>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) http_facts: crate::ir::pipeline::http_facts::ArtifactFacts,
     pub(crate) resolver_registration_scope: Option<bool>,
     pub(crate) resolver_registrations:
         Option<crate::layers::meta::resolver_registrations::ResolverRegistrations>,
@@ -116,6 +118,8 @@ impl IRCompiler {
             pattern_recognizers: Vec::new(),
             config: None,
             semantic_edges: Vec::new(),
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_facts: Default::default(),
             resolver_registrations: None,
             resolver_registration_scope: None,
             semantic_dependencies: Vec::new(),
@@ -261,6 +265,10 @@ impl IRCompiler {
         self.resolver_registrations = None;
         self.resolver_registration_scope = None;
         self.semantic_dependencies.clear();
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        {
+            self.http_facts = Default::default();
+        }
         #[cfg(feature = "csharp")]
         {
             self.csharp_syntax_facts = crate::ir::csharp_resolution::CSharpSyntaxFacts::default();
@@ -309,6 +317,10 @@ impl IRCompiler {
         self.resolver_registrations = ctx.resolver_registrations.take();
         self.resolver_registration_scope = ctx.resolver_registration_scope.take();
         self.semantic_dependencies = std::mem::take(&mut ctx.semantic_dependencies);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        {
+            self.http_facts = std::mem::take(&mut ctx.http_facts);
+        }
 
         // Language-agnostic generic facts are projected at the compilation
         // boundary (never inside a language layer), so every producer —

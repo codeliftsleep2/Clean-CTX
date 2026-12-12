@@ -1,6 +1,46 @@
 use crate::mcp::tools::dispatch_tools_call;
 use serde_json::{Value, json};
 
+#[test]
+fn issue_192_compatible_publication_refuses_changed_dependency_and_allows_retry() {
+    use crate::compression::Fidelity;
+    use crate::layers::meta::semantic::SemanticDependency;
+    use crate::mcp::compatibility::validator::CompatibleSemanticProjection;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = state_with_config(&root, |_| {});
+    let owner = root.path().join("owner.cs");
+    let binding = root.path().join("binding.json");
+    std::fs::write(&owner, "class Owner {}").unwrap();
+    std::fs::write(&binding, "{}").unwrap();
+    let binding = binding.to_string_lossy().into_owned();
+    let mut projection = CompatibleSemanticProjection {
+        authority: Default::default(),
+        semantic_edges: Vec::new(),
+        semantic_dependencies: vec![SemanticDependency::current(binding.clone())],
+        source_hash: crate::cache::content_hash(b"class Owner {}"),
+        fidelity: Fidelity::High,
+    };
+    let owner = owner.to_str().unwrap();
+    std::fs::write(&binding, "{\"revision\":2}").unwrap();
+    assert_eq!(
+        state.publish_compatible_semantic_projection("owner", owner, projection.clone()),
+        Err("Semantic dependency changed before compatible publication".into())
+    );
+    assert!(state.semantic_snapshot("owner").is_none());
+    assert!(
+        state
+            .workspace_index_read()
+            .semantic_projection_fidelity(&state.semantic_owner_path(owner))
+            .is_none()
+    );
+    projection.semantic_dependencies = vec![SemanticDependency::current(binding)];
+    state
+        .publish_compatible_semantic_projection("owner", owner, projection)
+        .unwrap();
+    assert!(state.semantic_snapshot("owner").is_some());
+}
+
 fn state_with_config(
     root: &tempfile::TempDir,
     configure: impl FnOnce(&mut crate::config::CleanCtxConfig),

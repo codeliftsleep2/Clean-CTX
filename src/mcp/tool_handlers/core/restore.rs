@@ -50,10 +50,21 @@ pub(super) mod historical_adoption_race_test_support {
 
     #[cfg(feature = "typescript")]
     pub(crate) fn wait_until_paused() {
-        let mut state = STATE.lock().expect("historical adoption pause state");
-        while !state.paused {
-            state = SIGNAL.wait(state).expect("historical adoption pause wait");
+        let state = STATE.lock().expect("historical adoption pause state");
+        let (mut state, _) = SIGNAL
+            .wait_timeout_while(state, std::time::Duration::from_secs(20), |state| {
+                !state.paused
+            })
+            .expect("historical adoption pause wait");
+        let paused = state.paused;
+        if !paused {
+            state.owner = None;
         }
+        drop(state);
+        assert!(
+            paused,
+            "restore did not reach the historical adoption boundary"
+        );
     }
 
     #[cfg(feature = "typescript")]
@@ -107,6 +118,12 @@ pub(crate) fn handle_restore_context(id: &Value, params: &Value, state: &McpStat
             Ok(None) => return send_restore_error(id, "No persisted context for requested file"),
             Err(error) => return send_compatibility_error(id, &error),
         }
+    };
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    let (restored, http_observations) = {
+        let mut restored = restored;
+        let observations = std::mem::take(&mut restored.http_observations);
+        (restored, observations)
     };
 
     let source = match state.read_source(&durable_path) {
@@ -172,14 +189,21 @@ pub(crate) fn handle_restore_context(id: &Value, params: &Value, state: &McpStat
     let published = publication.commit(
         // Compatibility validation above owns historical eligibility. The
         // ticket orders this restore operation, not the age of its snapshot.
-        || Ok::<_, String>(expected_authority.is_current(&expected_source_hash)),
         || {
+            let current =
+                crate::layers::meta::semantic::SemanticDependency::read_hash(&durable_path);
+            Ok::<_, String>(
+                current.as_deref() == Some(expected_source_hash.as_str())
+                    && expected_authority.is_current(&expected_source_hash),
+            )
+        },
+        || {
+            state.publish_compatible_semantic_projection(&alias, &durable_path, semantic)?;
             state
                 .ir_context_lock()
                 .load_ir(session_ir.clone(), Some(canonical.source_hash.clone()));
             state.remember_persisted_path(&alias, &durable_path);
             state.remember_context_fidelity(&alias, canonical.fidelity);
-            state.publish_compatible_semantic_projection(&alias, &durable_path, semantic)?;
             state
                 .llm_text_cache_lock()
                 .insert(alias.clone(), full.clone());
@@ -199,6 +223,41 @@ pub(crate) fn handle_restore_context(id: &Value, params: &Value, state: &McpStat
     #[cfg(feature = "csharp")]
     if let Err(error) = state.mark_csharp_call_authority_dirty_for_file(&durable_path) {
         return send_restore_error(id, &error);
+    }
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    {
+        use crate::semantic_intelligence::catalog::shadow::http;
+        let owner = state.semantic_owner_path(&durable_path);
+        let sources = http::restore_project_sources(
+            state,
+            &owner,
+            &canonical.source_hash,
+            &http_observations,
+        );
+        if let Some(sources) = sources
+            && super::super::hydration::revalidate_module_owners(
+                state,
+                &sources,
+                workspace_root,
+                super::super::hydration::HydrationRequirement::Semantic(
+                    crate::workspace::index::SemanticFidelity::High,
+                ),
+            )
+            .is_ok()
+            && state.prepare_exact_csharp_calls().is_ok()
+        {
+            let result = crate::mcp::tool_helpers::compile_file_ir_candidate(
+                &durable_path,
+                canonical.fidelity,
+                state,
+                workspace_root,
+            );
+            if let Ok(artifact) = result
+                && let Some(http) = http::prepare_artifact(state, &artifact)
+            {
+                http.reprove_and_commit(state, &owner, &http_observations);
+            }
+        }
     }
     let (content_kind, byte_exact) = contract_fields_for_hierarchy(canonical.fidelity, &hierarchy);
 

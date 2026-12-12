@@ -87,6 +87,7 @@ fn af002_a4_lookup_frozen_equivalence() {
         raw: "[Framework.Mark]".into(),
         span: first.part.span,
         positional_string: None,
+        explicit_target: false,
     });
     first.methods.push(MethodInput {
         name: "Run".into(),

@@ -1,0 +1,38 @@
+# HTTP durable relationship provenance
+
+Agent MaxHeadRoom · Issue #192 Phase C candidate
+
+This candidate is prepared for protected admission. The currently admitted HTTP evaluation produces shadow evidence.
+
+## Identity and proof
+
+The invocation source owns the relationship. Its identity consists of the admitted domain and descriptor identities and the ordered canonical invocation and declaration occurrences. Each occurrence carries its independently validated source revision. Routes, symbols written as text, and service names are insufficient substitutes for these occurrence identities.
+
+An established occurrence requires exact native evidence for both endpoints, a current authorized service and evaluated project binding, and independent registration evidence linking the deployed operation and compiled image to that declaration. Method and route compatibility qualify the candidate separately. An ambiguous, incomplete, unsupported, saturated or stale comparison supplies no established relationship.
+
+## Publication and retirement
+
+Persist provenance with the existing source-owned semantic snapshot. Retain descriptor and domain revisions, the contributing catalog rule origins, the binding revision and the native authority witnesses. Keep native capture compatibility independent of knowledge projection compatibility.
+
+Partition identity contains the authorized workspace, exact evaluated project and target, service, domain revision, HTTP method and fixed-arity or unqualified route bucket. Record the revision of each consulted partition, including complete empty partitions. Distinguish incomplete source membership and unobserved registrations from a complete partition with no compatible candidate. A file-only comparison has diagnostic scope.
+
+Use the existing semantic publication and durable transaction owners. Reconcile consumed revisions at commit. Replacing a contributing source, binding, rule, descriptor or partition invalidates the affected source-owned relationship and reverse subscriptions. Preserve independently compatible facts. If a transaction fails, retain the previous committed snapshot and leave failed work eligible for retry.
+
+On restore, establish current native proof and revalidate the original claim and provenance against an independently admitted current catalog and current partition coverage. Refuse affected relationships when a consumed origin was revoked, an applicable claim or policy changed, or the expected witnesses are unavailable. Keep unrelated compatible relationships and canonical state eligible under their own contracts. Preserve historical provenance on transactions committed under earlier catalog generations.
+
+```architecture-graph
+node: AUTH.HTTP_DURABLE_RELATIONSHIPS
+kind: AUTHORITY
+status: IMPLEMENTED
+title: Durable provenance and retirement of HTTP relationships
+track: REPOSITORY
+artifact: docs/architecture/contracts/http-durable-relationships.md
+consumes_authority:
+  - AUTH.SEMANTIC_MODEL
+  - AUTH.DURABLE_COMPATIBILITY
+  - AUTH.PERSISTENCE_RECOVERY
+note: Candidate for protected admission under Issue #192 Phase C.
+knowledge_scope: authority
+knowledge_content:
+  - statement self#whole
+```

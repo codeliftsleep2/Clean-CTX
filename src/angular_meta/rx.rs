@@ -403,6 +403,15 @@ pub(crate) fn has_rx_context_imports(source: &str) -> bool {
 
 mod extract;
 mod http;
+#[cfg(feature = "angular")]
+pub(crate) use http::RequestFact;
+mod http_profile;
+#[cfg(all(test, feature = "angular", feature = "csharp"))]
+pub(crate) use http::tests::capture_orders as capture_http_orders_fixture;
+#[cfg(all(test, feature = "angular"))]
+pub(crate) use http::tests::{
+    capture_requests as capture_http_fixture_requests, compile_orders as compile_http_fixture,
+};
 mod initializers;
 mod pipes;
 

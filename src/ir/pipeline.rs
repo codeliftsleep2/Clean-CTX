@@ -42,6 +42,8 @@ use crate::layers::meta::semantic::SemanticEdge;
 pub(crate) const CANONICAL_PIPELINE_GENERATION: u32 = 1;
 
 mod core;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) mod http_facts;
 mod meta_layer;
 mod post;
 mod signature;
@@ -105,9 +107,9 @@ pub struct PassContext {
     pub program_graph: Option<ProgramGraph>,
     /// Inference layer (built in Pass 6)
     pub inference_layer: Option<InferenceLayer>,
-    /// Meta-layer semantic edges accumulated by Pass 3 (MetaLayerPass) and
-    /// consumed by the inference layer (Pass 8; semantic plan Phase 2).
     pub semantic_edges: Vec<SemanticEdge>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) http_facts: http_facts::ArtifactFacts,
     pub(crate) resolver_registration_scope: Option<bool>,
     pub(crate) resolver_registrations:
         Option<crate::layers::meta::resolver_registrations::ResolverRegistrations>,
@@ -133,6 +135,7 @@ pub struct PassContext {
     /// Ephemeral structural invocation evidence assembled during this compile.
     /// Phase 1 establishes ownership only; language adapters populate it later.
     pub(crate) invocation_occurrences: Vec<InvocationOccurrence>,
+    pub(crate) typescript_tree: Option<tree_sitter::Tree>,
     /// TypeScript-local evidence; consumed only during this compilation.
     pub(crate) angular_initializers:
         Vec<crate::angular_meta::inject_evidence::ClassInitializerEvidence>,
@@ -197,6 +200,8 @@ impl PassContext {
             program_graph: None,
             inference_layer: None,
             semantic_edges: Vec::new(),
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_facts: Default::default(),
             resolver_registrations: None,
             resolver_registration_scope: None,
             semantic_dependencies: Vec::new(),
@@ -213,6 +218,7 @@ impl PassContext {
             #[cfg(feature = "typescript")]
             typescript_authority: None,
             invocation_occurrences: Vec::new(),
+            typescript_tree: None,
             angular_initializers: Vec::new(),
             #[cfg(feature = "typescript")]
             ngrx_class_actions: Vec::new(),

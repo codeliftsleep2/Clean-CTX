@@ -189,10 +189,16 @@ pub(in crate::mcp::tool_handlers) fn compile_candidates_for(
         ));
         return Ok(terminal);
     }
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    let http = crate::semantic_intelligence::catalog::shadow::http::prepare_batch(state, &compiled);
     for (publication, compiled) in publications.into_iter().zip(compiled) {
         terminal.push(commit_candidate(state, publication, compiled)?);
         #[cfg(all(test, feature = "angular"))]
         crate::ops_r1_observation::record(12, 1);
+    }
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    if let Some(http) = http {
+        http.commit(state);
     }
     Ok(terminal)
 }
@@ -322,17 +328,13 @@ fn commit_candidate(
                     .map(|current| {
                         crate::cache::content_hash(current.as_bytes()) == expected_hash
                             && expected_authority.is_current(&expected_hash)
-                            && expected_dependencies
-                                .iter()
-                                .all(|dependency| dependency.is_current())
+                            && crate::layers::meta::semantic::SemanticDependency::all_current(
+                                &expected_dependencies,
+                            )
                     })
                     .map_err(|error| error.to_string())
             },
             || {
-                #[cfg(feature = "csharp")]
-                if let Some(artifact) = retained {
-                    state.csharp_call_authority.retain_artifact(artifact);
-                }
                 state
                     .workspace_index_lock()
                     .replace_semantic_projection_with_complete_authority(
@@ -350,7 +352,8 @@ fn commit_candidate(
                         crate::layers::meta::resolver_registrations::enabled(&state.config),
                     )?;
                 #[cfg(feature = "csharp")]
-                if publication.published_outcome == CandidatePublication::PublishedCSharp {
+                if let Some(artifact) = retained {
+                    state.csharp_call_authority.retain_artifact(artifact);
                     state.mark_csharp_authority_dirty();
                 }
                 Ok::<_, String>(publication.published_outcome)

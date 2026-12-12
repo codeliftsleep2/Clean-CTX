@@ -301,6 +301,7 @@ where
         fidelity,
         process,
     )?
+    .0
     .iter()
     .map(CapturedNode::to_entry)
     .collect())
@@ -312,6 +313,19 @@ pub(crate) fn run_registered_capture_pipeline_nodes<F>(
     fidelity: Fidelity,
     process: F,
 ) -> Result<Vec<CapturedNode>, Box<dyn std::error::Error>>
+where
+    F: FnMut(&str, &str, Fidelity) -> Option<String>,
+{
+    run_registered_capture_pipeline_with_tree(identity, source, fidelity, process)
+        .map(|(nodes, _)| nodes)
+}
+
+pub(crate) fn run_registered_capture_pipeline_with_tree<F>(
+    identity: RegisteredQuery,
+    source: &str,
+    fidelity: Fidelity,
+    process: F,
+) -> Result<CapturesWithTree, Box<dyn std::error::Error>>
 where
     F: FnMut(&str, &str, Fidelity) -> Option<String>,
 {
@@ -351,10 +365,12 @@ where
         fidelity,
         process,
     )
+    .map(|(nodes, _)| nodes)
 }
 
 // Only exact binary-owned IR definitions with their matching grammar select
 // closed registrations. Arbitrary text and mismatched grammars stay dynamic.
+#[cfg(all(test, any(feature = "typescript", feature = "csharp")))]
 pub(crate) fn run_core_capture_pipeline_nodes<F>(
     language: Language,
     base_query: &str,
@@ -362,6 +378,20 @@ pub(crate) fn run_core_capture_pipeline_nodes<F>(
     fidelity: Fidelity,
     process: F,
 ) -> Result<Vec<CapturedNode>, Box<dyn std::error::Error>>
+where
+    F: FnMut(&str, &str, Fidelity) -> Option<String>,
+{
+    run_core_capture_pipeline_with_tree(language, base_query, source, fidelity, process)
+        .map(|(nodes, _)| nodes)
+}
+
+pub(crate) fn run_core_capture_pipeline_with_tree<F>(
+    language: Language,
+    base_query: &str,
+    source: &str,
+    fidelity: Fidelity,
+    process: F,
+) -> Result<CapturesWithTree, Box<dyn std::error::Error>>
 where
     F: FnMut(&str, &str, Fidelity) -> Option<String>,
 {
@@ -377,10 +407,22 @@ where
         None
     };
     if let Some(identity) = identity {
-        run_registered_capture_pipeline_nodes(identity, source, fidelity, process)
+        run_capture_pipeline_nodes_selected(
+            language,
+            QuerySelection::Registered(identity),
+            source,
+            fidelity,
+            process,
+        )
     } else {
         let query_text = crate::queries::core_ir::complete_query_definition(base_query);
-        run_capture_pipeline_nodes(language, &query_text, source, fidelity, process)
+        run_capture_pipeline_nodes_selected(
+            language,
+            QuerySelection::Dynamic(&query_text),
+            source,
+            fidelity,
+            process,
+        )
     }
 }
 
@@ -389,13 +431,15 @@ enum QuerySelection<'a> {
     Registered(RegisteredQuery),
 }
 
+type CapturesWithTree = (Vec<CapturedNode>, tree_sitter::Tree);
+
 fn run_capture_pipeline_nodes_selected<F>(
     language: Language,
     query_selection: QuerySelection<'_>,
     source: &str,
     fidelity: Fidelity,
     mut process: F,
-) -> Result<Vec<CapturedNode>, Box<dyn std::error::Error>>
+) -> Result<CapturesWithTree, Box<dyn std::error::Error>>
 where
     F: FnMut(&str, &str, Fidelity) -> Option<String>,
 {
@@ -465,7 +509,7 @@ where
     // captures nested inside it).
     all_captures.sort_by_key(|a| a.start_byte);
     tracing::debug!("[rcp] DONE — returning {} captures", all_captures.len());
-    Ok(all_captures)
+    Ok((all_captures, tree))
 }
 
 #[cfg(test)]

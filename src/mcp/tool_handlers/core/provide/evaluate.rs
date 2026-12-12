@@ -207,6 +207,8 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
     };
     let publication = state.begin_semantic_publication(&semantic_owner);
     let compile_start = Instant::now();
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    let mut http = None;
     let cached_ir = if state.context_fidelity(&alias) == Some(effective_fidelity) {
         let ir_context = state.ir_context_read();
         if ir_context.is_source_unchanged(&alias, &source_hash) {
@@ -263,6 +265,12 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
         )
         .map_err(|error| error.to_string())
         .and_then(|mut artifact| {
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            {
+                http = crate::semantic_intelligence::catalog::shadow::http::prepare_artifact(
+                    state, &artifact,
+                );
+            }
             let authority = artifact.take_retained_authority();
             #[cfg(feature = "csharp")]
             {
@@ -338,9 +346,9 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
                     state.read_source(&resolved_path).is_ok_and(|current| {
                         state.cache_read().compute_hash(current.as_bytes()) == expected_source_hash
                     }) && expected_authority.is_current(&expected_source_hash)
-                        && expected_dependencies
-                            .iter()
-                            .all(|dependency| dependency.is_current()),
+                        && crate::layers::meta::semantic::SemanticDependency::all_current(
+                            &expected_dependencies,
+                        ),
                 )
             },
             || {
@@ -410,6 +418,10 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
         return Err(ProvideFailure::internal(
             "Context publication was superseded by a newer same-file source snapshot; retry the request",
         ));
+    }
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    if let Some(http) = http {
+        http.commit(state);
     }
     if previous_semantic_fidelity.is_some_and(|previous| {
         published_semantic_fidelity.is_none_or(|published| published < previous)

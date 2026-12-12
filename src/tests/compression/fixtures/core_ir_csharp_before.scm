@@ -149,3 +149,6 @@
             . (attribute_argument
                 . (string_literal . (string_literal_content) @csharp.attribute_string .) .)
             .)) @csharp.attribute_string_owner
+    (attribute_list
+        (attribute_target_specifier)
+        (attribute) @csharp.attribute_explicit_target)

@@ -88,6 +88,7 @@
 "docs/architecture/contracts/declaration-acquisition.md","AUTH.DECLARATION_ACQUISITION"
 "docs/architecture/contracts/delta-sequence.md","AUTH.DELTA_SEQUENCE"
 "docs/architecture/contracts/durable-compatibility.md","AUTH.DURABLE_COMPATIBILITY"
+"docs/architecture/contracts/http-durable-relationships.md","AUTH.HTTP_DURABLE_RELATIONSHIPS"
 "docs/architecture/contracts/ef-model-dependencies.md","AUTH.EF_MODEL_DEPENDENCIES"
 "docs/architecture/contracts/network-effects.md","AUTH.NETWORK_EFFECTS"
 "docs/architecture/contracts/pcg-acquisition-v1.md","AUTH.PCG_ACQUISITION_V1"

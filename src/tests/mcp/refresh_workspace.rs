@@ -116,9 +116,22 @@ fn requested_root_refresh_retracts_proven_cross_root_dependents() {
     let state = filesystem_state_with_additional_root(additional.path());
     let dependency = primary.path().join("Dependency.ts");
     let owner = additional.path().join("Owner.ts");
+    let unrelated = additional.path().join("Unrelated.ts");
     std::fs::write(&dependency, "export const dependency = 1;").unwrap();
     std::fs::write(&owner, "export class Owner {}").unwrap();
+    std::fs::write(&unrelated, "export class Unrelated {}").unwrap();
     let owner_key = crate::dictionary::path::canonical_identity_key(&owner.to_string_lossy());
+    let unrelated_key =
+        crate::dictionary::path::canonical_identity_key(&unrelated.to_string_lossy());
+    state
+        .workspace_index_lock()
+        .replace_semantic_projection_with_dependencies(
+            &unrelated_key,
+            vec![],
+            SemanticFidelity::High,
+            "unrelated-generation".into(),
+            vec![],
+        );
     let entity = EntityRef::new("builtin", "Class", "Owner").with_file(owner_key.clone());
     state
         .workspace_index_lock()
@@ -156,6 +169,40 @@ fn requested_root_refresh_retracts_proven_cross_root_dependents() {
             .file_map()
             .contains_key(&owner_key)
     );
+    assert!(
+        state
+            .workspace_index_read()
+            .has_current_semantic_projection(
+                &unrelated_key,
+                SemanticFidelity::High,
+                "unrelated-generation",
+            )
+    );
+    let primary_key =
+        crate::dictionary::path::canonical_identity_key(primary.path().to_str().unwrap());
+    let mut index = state.workspace_index_lock();
+    assert!(index.semantic_dependents_of_root(&primary_key).is_empty());
+    index.replace_semantic_projection_with_dependencies(
+        &owner_key,
+        vec![],
+        SemanticFidelity::High,
+        "reintroduced".into(),
+        vec![SemanticDependency::current(
+            dependency.to_string_lossy().into_owned(),
+        )],
+    );
+    assert_eq!(
+        index.semantic_dependents_of_root(&primary_key),
+        std::slice::from_ref(&owner_key)
+    );
+    index.replace_semantic_projection_with_dependencies(
+        &owner_key,
+        vec![],
+        SemanticFidelity::High,
+        "without-dependency".into(),
+        vec![],
+    );
+    assert!(index.semantic_dependents_of_root(&primary_key).is_empty());
 }
 
 #[test]

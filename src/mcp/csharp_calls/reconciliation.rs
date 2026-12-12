@@ -13,9 +13,11 @@ use crate::mcp::csharp_calls::authority::{
 use crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact;
 use crate::mcp::semantic_compilation::executor::CompilationJob;
 use crate::workspace::index::SemanticFidelity;
-use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 struct Projection {
     file: String,
@@ -24,6 +26,8 @@ struct Projection {
     source_hash: String,
     dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     fidelity: SemanticFidelity,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_endpoints: Option<Vec<crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>>>,
 }
 
 fn compilation_fidelity(fidelity: SemanticFidelity) -> Fidelity {
@@ -95,28 +99,8 @@ impl McpState {
         );
         let fingerprint = authority_fingerprint(&manifest);
         let authority = merge_declarations(&artifacts);
-        let mut resolution_partitions = BTreeMap::<String, Vec<_>>::new();
-        for artifact in &artifacts {
-            if let Some(unit) = artifact.csharp_resolution_unit().cloned() {
-                resolution_partitions
-                    .entry(csharp_resolution_partition(
-                        self,
-                        artifact.canonical_owner(),
-                    ))
-                    .or_default()
-                    .push(unit);
-            }
-        }
-        let known_external = crate::dotnet_meta::semantic::known_csharp_type_identities();
-        let resolved_classes = resolution_partitions
-            .into_values()
-            .flat_map(|units| {
-                crate::ir::csharp_resolution::resolve_compilation_units(&units, &known_external)
-            })
-            .collect::<Vec<_>>();
-
-        let mut dependency_footprints =
-            crate::mcp::semantic_compilation::dependencies::footprints(self, &artifacts);
+        let (resolved_classes, mut dependency_footprints) =
+            crate::mcp::semantic_compilation::dependencies::resolve_generation(self, &artifacts);
         let mut projections = Vec::with_capacity(files.len());
         for artifact in &artifacts {
             let file = artifact.canonical_owner().to_string();
@@ -140,45 +124,87 @@ impl McpState {
                 edges,
                 source_hash: artifact.source_hash().to_string(),
                 fidelity,
+                #[cfg(all(feature = "angular", feature = "csharp"))]
+                http_endpoints:
+                    crate::semantic_intelligence::catalog::shadow::http::capture_requested(
+                        Path::new(artifact.canonical_owner()),
+                    )
+                    .then(|| {
+                        artifact
+                            .csharp_http_endpoint_facts(&resolved_classes)
+                            .into_iter()
+                            .map(
+                                crate::dotnet_meta::semantic::aspnet_http::EndpointFact::into_owned,
+                            )
+                            .collect()
+                    }),
             });
         }
 
-        {
-            let mut index = self.workspace_index_lock();
-            for projection in &projections {
-                #[cfg(test)]
-                crate::work_observations_af_perf_002::publication_copy(
-                    "reconciliation-index",
-                    &projection.edges,
-                    &projection.dependencies,
-                    &projection.source_hash,
-                );
-                index.replace_semantic_projection_with_dependencies(
-                    &projection.file,
-                    projection.edges.clone(),
-                    projection.fidelity,
-                    projection.source_hash.clone(),
-                    projection.dependencies.clone(),
-                );
-            }
-            index.commit_csharp_exact_call_coverage(fingerprint.0.clone(), generation);
-        }
-        for projection in projections {
-            self.ir_context_lock()
-                .load_ir(projection.ir, Some(projection.source_hash.clone()));
-            self.remember_context_fidelity(
-                &self.get_or_create_alias(projection.file.clone()),
-                compilation_fidelity(projection.fidelity),
-            );
-            if let Some(alias) = self.alias_for_path(&projection.file) {
-                self.remember_semantic_projection(
-                    &alias,
-                    projection.edges,
-                    projection.dependencies,
-                );
-            }
-        }
-        Ok(fingerprint.0)
+        self.csharp_call_authority
+            .commit_reconciled_generation(generation, || {
+                let revisions = projections.iter().flat_map(|projection| {
+                    std::iter::once((
+                        projection.file.as_str(),
+                        Some(projection.source_hash.as_str()),
+                    ))
+                    .chain(projection.dependencies.iter().map(|dependency| {
+                        (
+                            dependency.file_path.as_str(),
+                            dependency.source_hash.as_deref(),
+                        )
+                    }))
+                });
+                if !crate::layers::meta::semantic::SemanticDependency::revisions_current(revisions)
+                {
+                    return Err(
+                        "C# source or dependency changed before reconciliation publication".into(),
+                    );
+                }
+                {
+                    let mut index = self.workspace_index_lock();
+                    for projection in &mut projections {
+                        #[cfg(test)]
+                        crate::work_observations_af_perf_002::publication_copy(
+                            "reconciliation-index",
+                            &projection.edges,
+                            &projection.dependencies,
+                            &projection.source_hash,
+                        );
+                        index.replace_semantic_projection_with_dependencies(
+                            &projection.file,
+                            projection.edges.clone(),
+                            projection.fidelity,
+                            projection.source_hash.clone(),
+                            projection.dependencies.clone(),
+                        );
+                        #[cfg(all(feature = "angular", feature = "csharp"))]
+                        if let Some(facts) = projection.http_endpoints.take() {
+                            index.record_resolved_http_endpoints(&projection.file, facts);
+                        }
+                    }
+                    index.commit_csharp_exact_call_coverage(fingerprint.0.clone(), generation);
+                }
+                for projection in projections {
+                    self.ir_context_lock()
+                        .load_ir(projection.ir, Some(projection.source_hash.clone()));
+                    self.remember_context_fidelity(
+                        &self.get_or_create_alias(projection.file.clone()),
+                        compilation_fidelity(projection.fidelity),
+                    );
+                    if let Some(alias) = self.alias_for_path(&projection.file) {
+                        self.remember_semantic_projection(
+                            &alias,
+                            projection.edges,
+                            projection.dependencies,
+                        );
+                    }
+                }
+                Ok(fingerprint.0)
+            })
+            .ok_or_else(|| {
+                "C# authority generation changed before reconciliation publication".to_owned()
+            })?
     }
 
     fn current_csharp_artifacts(
@@ -244,40 +270,58 @@ fn is_admitted_csharp_source(state: &McpState, file: &str) -> bool {
 }
 
 pub(crate) fn csharp_resolution_partition(state: &McpState, file: &str) -> String {
-    let path = Path::new(file);
-    if let Some(root) = state
-        .config
-        .additional_roots
-        .iter()
-        .map(Path::new)
-        .find(|root| path.starts_with(root))
-    {
-        return root.to_string_lossy().into_owned();
-    }
-    let mut directory = path.parent();
-    while let Some(candidate) = directory {
-        let project_count = std::fs::read_dir(candidate)
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("csproj"))
-            })
-            .take(2)
-            .count();
-        if project_count == 1 {
-            return candidate.to_string_lossy().into_owned();
+    CSharpPartitionLookup::default().partition(state, file)
+}
+
+/// One acquisition operation's directory observations. This selects source
+/// peers. It does not establish evaluated project membership or references.
+#[derive(Default)]
+pub(crate) struct CSharpPartitionLookup {
+    projects: HashMap<PathBuf, usize>,
+}
+
+impl CSharpPartitionLookup {
+    pub(crate) fn partition(&mut self, state: &McpState, file: &str) -> String {
+        let path = Path::new(file);
+        if let Some(root) = state
+            .config
+            .additional_roots
+            .iter()
+            .map(Path::new)
+            .find(|root| path.starts_with(root))
+        {
+            return root.to_string_lossy().into_owned();
         }
-        if project_count > 1 {
-            break;
+        let mut directory = path.parent();
+        while let Some(candidate) = directory {
+            let project_count = *self
+                .projects
+                .entry(candidate.to_owned())
+                .or_insert_with(|| {
+                    std::fs::read_dir(candidate)
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Result::ok)
+                        .filter(|entry| {
+                            entry
+                                .path()
+                                .extension()
+                                .is_some_and(|extension| extension.eq_ignore_ascii_case("csproj"))
+                        })
+                        .take(2)
+                        .count()
+                });
+            if project_count == 1 {
+                return candidate.to_string_lossy().into_owned();
+            }
+            if project_count > 1 {
+                break;
+            }
+            directory = candidate.parent();
         }
-        directory = candidate.parent();
+        path.parent().unwrap_or(path).to_string_lossy().into_owned()
     }
-    path.parent().unwrap_or(path).to_string_lossy().into_owned()
 }
 
 #[cfg(test)]

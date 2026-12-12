@@ -50,6 +50,26 @@ pub(crate) fn ancestry_obligations(
     seed: &str,
     known_external: &[CSharpTypeIdentity],
 ) -> AncestryObligations {
+    index_and_owner_obligations(units, seed, known_external).1
+}
+
+pub(crate) fn resolve_units_and_owner_obligations(
+    units: &[CSharpCompilationUnit],
+    seed: &str,
+    known_external: &[CSharpTypeIdentity],
+) -> (Vec<CSharpResolvedClass>, AncestryObligations) {
+    let (index, obligations) = index_and_owner_obligations(units, seed, known_external);
+    (
+        resolve_indexed_units(units, known_external, &index),
+        obligations,
+    )
+}
+
+fn index_and_owner_obligations(
+    units: &[CSharpCompilationUnit],
+    seed: &str,
+    known_external: &[CSharpTypeIdentity],
+) -> (CSharpSourceSymbolIndex, AncestryObligations) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|c| c.a4.symbol_builds[0] += 1);
     let mut inputs = OriginalInputs::default();
@@ -62,14 +82,39 @@ pub(crate) fn ancestry_obligations(
         }));
     #[cfg(test)]
     inputs.observe_storage();
-    collect_obligations(&inputs, seed, known_external, &index)
+    let obligations = collect_obligations(&inputs, seed, known_external, &index);
+    (index, obligations)
 }
 
-pub(crate) fn ancestry_obligations_for_files(
+pub(crate) fn resolve_units_and_obligations(
+    units: &[CSharpCompilationUnit],
+    files: &[&str],
+    external: &[CSharpTypeIdentity],
+) -> (
+    Vec<CSharpResolvedClass>,
+    BTreeMap<String, AncestryObligations>,
+) {
+    let (index, obligations) = index_and_obligations(units, files, external);
+    (resolve_indexed_units(units, external, &index), obligations)
+}
+
+#[cfg(test)]
+fn ancestry_obligations_for_files(
     units: &[CSharpCompilationUnit],
     files: &[&str],
     external: &[CSharpTypeIdentity],
 ) -> BTreeMap<String, AncestryObligations> {
+    index_and_obligations(units, files, external).1
+}
+
+fn index_and_obligations(
+    units: &[CSharpCompilationUnit],
+    files: &[&str],
+    external: &[CSharpTypeIdentity],
+) -> (
+    CSharpSourceSymbolIndex,
+    BTreeMap<String, AncestryObligations>,
+) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|c| c.a4.symbol_builds[1] += 1);
     let mut inputs = OriginalInputs::default();
@@ -82,7 +127,7 @@ pub(crate) fn ancestry_obligations_for_files(
         }));
     #[cfg(test)]
     inputs.observe_storage();
-    files
+    let obligations = files
         .iter()
         .map(|file| {
             (
@@ -90,7 +135,8 @@ pub(crate) fn ancestry_obligations_for_files(
                 collect_obligations(&inputs, file, external, &index),
             )
         })
-        .collect()
+        .collect();
+    (index, obligations)
 }
 
 fn collect_obligations(

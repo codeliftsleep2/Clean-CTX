@@ -2,11 +2,11 @@
 use super::artifact::SemanticCompilationArtifact;
 use crate::ir::compiler::CompiledIR;
 use crate::ir::csharp_resolution::{
-    ancestry_obligations, ancestry_obligations_for_files, resolve_compilation_units,
+    AncestryObligations, resolve_units_and_obligations, resolve_units_and_owner_obligations,
 };
 use crate::layers::meta::semantic::{SemanticDependency, SemanticEdge};
 use crate::mcp::McpState;
-use crate::mcp::csharp_calls::{authority::merge_declarations, csharp_resolution_partition};
+use crate::mcp::csharp_calls::{CSharpPartitionLookup, authority::merge_declarations};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -35,32 +35,15 @@ impl McpState {
     }
 }
 
-pub(crate) fn footprint(
-    state: &McpState,
+fn footprint(
     owner: &str,
-    artifacts: &[Arc<SemanticCompilationArtifact>],
+    peers: &[&Arc<SemanticCompilationArtifact>],
+    obligations: &AncestryObligations,
 ) -> Vec<SemanticDependency> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|c| c.a4.footprint_calls[0] += 1);
-    let partition = csharp_resolution_partition(state, owner);
-    let peers: Vec<_> = artifacts
-        .iter()
-        .filter(|artifact| {
-            #[cfg(test)]
-            crate::work_observations_af_perf_002::update(|c| c.a4.partition_tests[0] += 1);
-            csharp_resolution_partition(state, artifact.canonical_owner()) == partition
-        })
-        .collect();
-    let units: Vec<_> = peers
-        .iter()
-        .filter_map(|artifact| artifact.csharp_resolution_unit().cloned())
-        .collect();
-    #[cfg(test)]
-    crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[0] += units.len());
-    let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
-    let obligations = ancestry_obligations(&units, owner, &external);
     peers
-        .into_iter()
+        .iter()
         .filter(|artifact| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|c| c.a4.peer_visits[0] += 1);
@@ -94,25 +77,27 @@ pub(crate) fn footprint(
         .collect()
 }
 
-pub(crate) fn footprints(
+pub(crate) fn resolve_generation(
     state: &McpState,
     artifacts: &[Arc<SemanticCompilationArtifact>],
-) -> BTreeMap<String, Vec<SemanticDependency>> {
+) -> (
+    Vec<crate::ir::csharp_resolution::CSharpResolvedClass>,
+    BTreeMap<String, Vec<SemanticDependency>>,
+) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|c| c.a4.footprint_calls[1] += 1);
     let mut partitions = BTreeMap::<String, Vec<_>>::new();
+    let mut lookup = CSharpPartitionLookup::default();
     for artifact in artifacts {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|c| c.a4.partition_tests[1] += 1);
         partitions
-            .entry(csharp_resolution_partition(
-                state,
-                artifact.canonical_owner(),
-            ))
+            .entry(lookup.partition(state, artifact.canonical_owner()))
             .or_default()
             .push(artifact);
     }
     let mut result = BTreeMap::new();
+    let mut classes = Vec::new();
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
     for peers in partitions.into_values() {
         let units: Vec<_> = peers
@@ -122,7 +107,9 @@ pub(crate) fn footprints(
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[1] += units.len());
         let files: Vec<_> = peers.iter().map(|peer| peer.canonical_owner()).collect();
-        for (owner, obligations) in ancestry_obligations_for_files(&units, &files, &external) {
+        let (resolved, footprints) = resolve_units_and_obligations(&units, &files, &external);
+        classes.extend(resolved);
+        for (owner, obligations) in footprints {
             let dependencies = peers
                 .iter()
                 .filter(|peer| {
@@ -161,7 +148,7 @@ pub(crate) fn footprints(
             result.insert(owner, dependencies);
         }
     }
-    result
+    (classes, result)
 }
 
 /// An observed C# publication binds candidate ownership and revision to
@@ -220,36 +207,51 @@ pub(crate) fn current_parts(
         .iter()
         .filter_map(|owner| state.csharp_call_authority.artifact(owner))
         .collect();
-    let partition = csharp_resolution_partition(state, artifact.canonical_owner());
-    let mut units: Vec<_> = artifacts
+    let mut lookup = CSharpPartitionLookup::default();
+    let partition = lookup.partition(state, artifact.canonical_owner());
+    let peers: Vec<_> = artifacts
         .iter()
         .filter(|peer| {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|c| c.a4.partition_tests[0] += 1);
             peer.canonical_owner() != artifact.canonical_owner()
-                && csharp_resolution_partition(state, peer.canonical_owner()) == partition
+                && lookup.partition(state, peer.canonical_owner()) == partition
         })
+        .collect();
+    let mut units: Vec<_> = peers
+        .iter()
         .filter_map(|peer| peer.csharp_resolution_unit().cloned())
         .collect();
     units.extend(artifact.csharp_resolution_unit().cloned());
-    let classes = resolve_compilation_units(
-        &units,
-        &crate::dotnet_meta::semantic::known_csharp_type_identities(),
-    );
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[0] += units.len());
+    let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
+    let (classes, obligations) =
+        resolve_units_and_owner_obligations(&units, artifact.canonical_owner(), &external);
     let edges =
         artifact.project_csharp_generation_semantics(&merge_declarations(&artifacts), &classes)?;
     let mut dependencies = artifact.semantic_dependencies_owned();
-    dependencies.extend(footprint(state, artifact.canonical_owner(), &artifacts));
+    dependencies.extend(footprint(artifact.canonical_owner(), &peers, &obligations));
     let compiled = artifact.project_csharp_generation_ir(&classes);
     let publication = CurrentPublication::admit(state, stamp, &artifact, dependencies)?;
     if tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE) {
-        for fact in publication.artifact.csharp_http_endpoint_facts(&classes) {
+        let endpoint_facts = publication.artifact.csharp_http_endpoint_facts(&classes);
+        #[cfg(feature = "angular")]
+        crate::semantic_intelligence::catalog::shadow::http::observe_endpoints(
+            publication.artifact.canonical_owner(),
+            &endpoint_facts,
+        );
+        for fact in endpoint_facts {
             tracing::trace!(
                 target: "clean_ctx::semantic_http",
                 method = %fact.method,
                 attribute_identity = fact.attribute_identity,
                 action_start = fact.action.start,
                 attribute_start = fact.attribute.start_byte,
-                literal_start = fact.literal.0,
-                template_bytes = fact.template.len(),
+                literal_start = ?fact.literal.map(|span| span.0),
+                prefix_start = ?fact.prefix_literal.map(|span| span.0),
+                template_bytes = ?fact.template.as_deref().map(str::len),
+                fixed_route_arity = ?fact.shape().arity(),
                 "Source-owned ASP.NET HTTP endpoint evidence"
             );
         }

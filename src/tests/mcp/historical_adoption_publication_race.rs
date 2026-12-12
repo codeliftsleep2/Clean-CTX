@@ -128,3 +128,93 @@ fn older_in_flight_restore_cannot_replace_newer_same_owner_publication() {
     assert!(!index.find_entities_by_name("CurrentOwner").is_empty());
     assert!(index.find_entities_by_name("HistoricalOwner").is_empty());
 }
+
+#[test]
+fn issue_192_restore_rechecks_changed_dependency_before_installing_live_state() {
+    assert_restore_rejects_changed_input(false);
+}
+
+#[test]
+fn issue_192_restore_rechecks_changed_owner_before_installing_live_state() {
+    assert_restore_rejects_changed_input(true);
+}
+
+fn assert_restore_rejects_changed_input(change_owner: bool) {
+    use crate::ir::{IRCompiler, binary_wire};
+    use crate::layers::meta::semantic::SemanticDependency;
+    use crate::mcp::compatibility::derive_identities;
+
+    let _serial = crate::protocol::handler_response_serial();
+    let root = tempfile::tempdir().unwrap();
+    let root_text = root.path().to_string_lossy().into_owned();
+    let owner = root.path().join("owner.ts");
+    let file = crate::dictionary::path::canonical_identity_key(owner.to_str().unwrap());
+    let dependency = root.path().join("binding.json");
+    let source = "export class Owner {}\n";
+    std::fs::write(&owner, source).unwrap();
+    std::fs::write(&dependency, "{}").unwrap();
+    let receipt = SemanticDependency::current(dependency.to_string_lossy().into_owned());
+    let mut config = crate::tests::test_config();
+    config.persistence.enabled = true;
+    config.persistence.db_path = root
+        .path()
+        .join("restore.db")
+        .to_string_lossy()
+        .into_owned();
+    config.additional_roots.push(root_text.clone());
+    let identities = derive_identities(source, &owner, &config).unwrap();
+    let (language, query) = crate::compression::language::language_for_extension("ts").unwrap();
+    let ir = IRCompiler::new()
+        .compile(source, &file, language, query, Fidelity::High, None)
+        .unwrap();
+    let state = Arc::new(crate::mcp::McpState::new(config));
+    state
+        .persistence_store_lock()
+        .as_ref()
+        .unwrap()
+        .sqlite()
+        .unwrap()
+        .save_context_with_retained_semantics(
+            &file,
+            Fidelity::High,
+            "",
+            &binary_wire::encode(&ir),
+            &crate::cache::content_hash(source.as_bytes()),
+            ir.version,
+            &[],
+            &[receipt],
+            &Default::default(),
+            0,
+            0,
+            &identities,
+        )
+        .unwrap();
+
+    historical_adoption_race_test_support::arm(&file);
+    let worker = {
+        let state = Arc::clone(&state);
+        let file = file.clone();
+        let root_text = root_text.clone();
+        std::thread::spawn(move || dispatch(&state, 4, "restore_context", &file, &root_text, None))
+    };
+    historical_adoption_race_test_support::wait_until_paused();
+    let write = if change_owner {
+        std::fs::write(&owner, "export class Replaced {}\n")
+    } else {
+        std::fs::write(&dependency, "{\"revision\":2}")
+    };
+    historical_adoption_race_test_support::release();
+    worker.join().unwrap();
+    write.unwrap();
+
+    let alias = state.alias_for_path(&file).unwrap();
+    assert!(state.ir_context_read().get_source_hash(&alias).is_none());
+    assert!(
+        state
+            .workspace_index_read()
+            .semantic_projection_fidelity(&file)
+            .is_none()
+    );
+    assert!(state.llm_text_cache_lock().is_empty());
+    assert!(state.semantic_snapshot(&alias).is_none());
+}

@@ -48,6 +48,56 @@ fn owner_authorize(fixture: &Fixture) -> Value {
     descriptor
 }
 
+#[cfg(all(feature = "angular", feature = "csharp"))]
+#[test]
+fn issue_192_protected_authority_requires_current_governed_whole_source() {
+    let fixture = Fixture::new();
+    let path = "docs/http-contract.md";
+    let id = "AUTH.HTTP_TEST";
+    let source = "```architecture-graph\nnode: AUTH.HTTP_TEST\nkind: AUTHORITY\nstatus: IMPLEMENTED\ntitle: Test contract\ntrack: FOUNDATION\nartifact: docs/http-contract.md\nknowledge_scope: authority\nknowledge_content:\n  - statement self#whole\n```\n";
+    std::fs::write(fixture.root.join(path), source).unwrap();
+    let session = Session::new(fixture.profile.clone());
+    let pin = || {
+        session
+            .protected_authority(&fixture.root, id, path)
+            .unwrap()
+    };
+    assert!(pin().is_none());
+    let directory = fixture.root.join("docs/architecture/knowledge-governance");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("corpus.csv"),
+        "source_path,expected_ids\ndocs/http-contract.md,AUTH.HTTP_TEST\n",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("protected.csv"),
+        "id,role,label,selector\nAUTH.HTTP_TEST,statement,,whole\n",
+    )
+    .unwrap();
+    assert!(pin().is_none());
+    owner_authorize(&fixture);
+    let admitted = pin().unwrap();
+    assert!(admitted.source_is_current(&fixture.root, path));
+    let protection = directory.join("protected.csv");
+    let original_protection = std::fs::read(&protection).unwrap();
+    std::fs::write(&protection, "id,role,label,selector\n").unwrap();
+    assert!(!admitted.source_is_current(&fixture.root, path));
+    std::fs::write(protection, original_protection).unwrap();
+    assert!(
+        session
+            .protected_authority(&fixture.root, id, "docs/other.md")
+            .unwrap()
+            .is_none()
+    );
+    std::fs::write(
+        fixture.root.join(path),
+        format!("{source}\nUnadmitted controlling text.\n"),
+    )
+    .unwrap();
+    assert!(pin().is_none());
+}
+
 #[test]
 fn b11_protected_component_replacement_requires_reviewable_exact_authorization() {
     let fixture = fixture();

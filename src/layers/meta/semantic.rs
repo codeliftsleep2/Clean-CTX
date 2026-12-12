@@ -31,9 +31,7 @@ pub struct SemanticDependency {
 
 impl SemanticDependency {
     pub fn current(file_path: String) -> Self {
-        let source_hash = std::fs::read(&file_path)
-            .ok()
-            .map(|bytes| crate::cache::content_hash(&bytes));
+        let source_hash = Self::read_hash(&file_path);
         Self {
             file_path,
             source_hash,
@@ -41,10 +39,35 @@ impl SemanticDependency {
     }
 
     pub fn is_current(&self) -> bool {
-        std::fs::read(&self.file_path)
+        Self::read_hash(&self.file_path) == self.source_hash
+    }
+
+    pub(crate) fn read_hash(path: &str) -> Option<String> {
+        std::fs::read(path)
             .ok()
             .map(|bytes| crate::cache::content_hash(&bytes))
-            == self.source_hash
+    }
+
+    pub(crate) fn revisions_current<'a>(
+        revisions: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> bool {
+        let mut observed = std::collections::HashMap::new();
+        revisions.into_iter().all(|(path, expected)| {
+            observed
+                .entry(path)
+                .or_insert_with(|| Self::read_hash(path))
+                .as_deref()
+                == expected
+        })
+    }
+
+    pub(crate) fn all_current(dependencies: &[Self]) -> bool {
+        Self::revisions_current(dependencies.iter().map(|dependency| {
+            (
+                dependency.file_path.as_str(),
+                dependency.source_hash.as_deref(),
+            )
+        }))
     }
 }
 /// A structured reference to a framework entity.

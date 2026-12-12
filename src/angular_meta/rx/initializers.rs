@@ -15,6 +15,12 @@ pub(super) fn extract(
     while let Some(node) = pending.pop() {
         let children: Vec<_> = node.named_children(&mut node.walk()).collect();
         pending.extend(children.into_iter().rev());
+        #[cfg(feature = "angular")]
+        if let Some(native) = native.as_deref_mut()
+            && let Some(fact) = native.request(source, node)
+        {
+            observe(fact);
+        }
         let Some(name) = declaration_name(node, source.as_bytes()) else {
             continue;
         };
@@ -35,17 +41,7 @@ pub(super) fn extract(
         };
         let constructor = initializer.kind() == "new_expression";
         if !constructor
-            && let Some(origin) = super::http::origin(
-                file,
-                source,
-                root,
-                node,
-                initializer,
-                #[cfg(feature = "angular")]
-                native.as_deref_mut(),
-                #[cfg(feature = "angular")]
-                &mut observe,
-            )
+            && let Some(origin) = super::http::origin(file, source, root, node, initializer)
         {
             add_observable(shape, name, annotated, origin, None);
             continue;

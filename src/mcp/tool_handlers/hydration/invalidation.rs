@@ -92,19 +92,25 @@ pub(crate) fn reconcile_external_refresh_for_root(
     #[cfg(feature = "csharp")]
     state.mark_csharp_authority_dirty();
     let identity = crate::dictionary::path::canonical_identity_key(root);
-    let dependent_owners = state
-        .workspace_index_read()
-        .semantic_dependents_of_root(&identity);
-    let current_owners = state
-        .workspace_index_read()
-        .file_map()
-        .keys()
-        .filter(|owner| crate::workspace::path_identity::is_within_root(owner, &identity))
-        .cloned()
-        .collect::<Vec<_>>();
     let source_snapshots_invalidated = state.invalidate_source_cache_in_root(&identity);
     let pending_transitions_retired = state.forget_pending_transitions_in_root(&identity);
-    let indexed_owners_retracted = state.workspace_index_lock().remove_files_in_root(&identity);
+    let (current_owners, dependent_owners, indexed_owners_retracted) = {
+        let mut index = state.workspace_index_lock();
+        let dependent_owners = index.semantic_dependents_of_root(&identity);
+        let current_owners = index
+            .file_map()
+            .keys()
+            .filter(|owner| crate::workspace::path_identity::is_within_root(owner, &identity))
+            .cloned()
+            .collect::<Vec<_>>();
+        let indexed_owners_retracted = index.remove_files_in_root(&identity);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        index.retire_http_witnesses_in_root(&identity);
+        for owner in &dependent_owners {
+            index.remove_file(owner);
+        }
+        (current_owners, dependent_owners, indexed_owners_retracted)
+    };
     for owner in current_owners {
         if let Some(alias) = state.alias_for_path(&owner) {
             state.ir_context_lock().remove_file(&alias);
@@ -117,7 +123,6 @@ pub(crate) fn reconcile_external_refresh_for_root(
         dependent_owners_retracted: dependent_owners.len(),
     };
     for owner in dependent_owners {
-        state.workspace_index_lock().remove_file(&owner);
         invalidate_discovery_for_edited_path(state, &owner);
     }
     // Invalidate discovery last. A concurrent hydration that finishes before

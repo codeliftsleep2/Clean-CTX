@@ -1,0 +1,9 @@
+[
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpGetAttribute","method":"GET"},
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpPostAttribute","method":"POST"},
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpPutAttribute","method":"PUT"},
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpDeleteAttribute","method":"DELETE"},
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpPatchAttribute","method":"PATCH"},
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpHeadAttribute","method":"HEAD"},
+  {"identity":"Microsoft.AspNetCore.Mvc.HttpOptionsAttribute","method":"OPTIONS"}
+]

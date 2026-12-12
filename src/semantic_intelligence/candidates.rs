@@ -18,20 +18,41 @@ pub(crate) struct CandidateIndex<Key, Slot, Claim, Origin, Atom = Origin> {
 }
 
 /// An operation-local dispatch index with an explicit limit per exact key.
-pub(crate) struct BoundedBuckets<Key, Value>(BTreeMap<Key, Vec<Value>>);
+pub(crate) struct BoundedBuckets<Key, Value>(BTreeMap<Key, Option<Vec<Value>>>);
 
 impl<Key: Ord, Value> BoundedBuckets<Key, Value> {
     pub(crate) fn compile(
         values: impl IntoIterator<Item = (Key, Value)>,
         per_key: NonZeroUsize,
     ) -> Result<Self, Refusal> {
-        let mut buckets = BTreeMap::<_, Vec<_>>::new();
+        Self::compile_buckets(values, per_key, false)
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn compile_scoped(
+        values: impl IntoIterator<Item = (Key, Value)>,
+        per_key: NonZeroUsize,
+    ) -> Self {
+        Self::compile_buckets(values, per_key, true)
+            .expect("a scoped overflow remains local to its partition")
+    }
+
+    fn compile_buckets(
+        values: impl IntoIterator<Item = (Key, Value)>,
+        per_key: NonZeroUsize,
+        isolate_overflow: bool,
+    ) -> Result<Self, Refusal> {
+        let mut buckets = BTreeMap::<_, Option<Vec<_>>>::new();
         for (key, value) in values {
-            let bucket = buckets.entry(key).or_default();
-            if bucket.len() == per_key.get() {
+            let slot = buckets.entry(key).or_insert_with(|| Some(Vec::new()));
+            let Some(bucket) = slot else { continue };
+            if bucket.len() < per_key.get() {
+                bucket.push(value);
+            } else if isolate_overflow {
+                *slot = None;
+            } else {
                 return Err(Refusal::CandidateLimit);
             }
-            bucket.push(value);
         }
         Ok(Self(buckets))
     }
@@ -40,7 +61,18 @@ impl<Key: Ord, Value> BoundedBuckets<Key, Value> {
     where
         Key: Borrow<Q>,
     {
-        self.0.get(key).map(Vec::as_slice)
+        self.get_scoped(key).ok().flatten()
+    }
+
+    pub(crate) fn get_scoped<Q: Ord + ?Sized>(&self, key: &Q) -> Result<Option<&[Value]>, Refusal>
+    where
+        Key: Borrow<Q>,
+    {
+        match self.0.get(key) {
+            Some(Some(values)) => Ok(Some(values)),
+            Some(None) => Err(Refusal::CandidateLimit),
+            None => Ok(None),
+        }
     }
 }
 
@@ -65,6 +97,18 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
         Key: Borrow<Q>,
     {
         self.rules.get(key).is_some()
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn slots<Q: Ord + ?Sized>(&self, key: &Q) -> impl Iterator<Item = &Slot>
+    where
+        Key: Borrow<Q>,
+    {
+        self.rules
+            .get(key)
+            .unwrap_or_default()
+            .iter()
+            .map(|rule| &rule.slot)
     }
 
     pub(crate) fn contains_slot<Q: Ord + ?Sized, S: Eq + ?Sized>(&self, key: &Q, slot: &S) -> bool

@@ -47,6 +47,8 @@ use std::collections::{HashMap, HashSet};
 #[cfg(feature = "csharp")]
 mod capability_coverage;
 mod coverage;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+mod http_observations;
 mod resolver_registrations;
 pub(crate) use resolver_registrations::SemanticProjectionInput;
 mod declarations;
@@ -56,6 +58,8 @@ mod remove;
 mod traversal;
 
 use super::scope::WorkspaceScope;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) use coverage::ResolvedHttpEndpoints;
 use coverage::SemanticCoverage;
 pub use coverage::SemanticFidelity;
 use edges::{EdgeKey, StoredEdge};
@@ -218,6 +222,10 @@ pub struct WorkspaceIndex {
     /// beside the occurrences it qualifies so removal and replacement cannot
     /// leave an independent fidelity/freshness map behind.
     semantic_coverage: HashMap<String, SemanticCoverage>,
+    /// Reverse ownership for external file witnesses in semantic coverage.
+    semantic_dependency_owners: HashMap<String, HashSet<String>>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_witness_owners: HashMap<String, HashSet<String>>,
     #[cfg(feature = "csharp")]
     capability_coverage: capability_coverage::CapabilityCoverage,
     /// Total edge count before dedup (for diagnostic purposes).
@@ -248,6 +256,9 @@ impl WorkspaceIndex {
             ngrx_refined_entities: Vec::new(),
             name_index: HashMap::new(),
             semantic_coverage: HashMap::new(),
+            semantic_dependency_owners: HashMap::new(),
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_witness_owners: HashMap::new(),
             #[cfg(feature = "csharp")]
             capability_coverage: Default::default(),
             total_edges_inserted: 0,

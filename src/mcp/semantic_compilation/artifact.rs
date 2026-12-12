@@ -12,7 +12,7 @@ pub(crate) struct CSharpSemanticArtifact {
     resolution: crate::ir::csharp_resolution::CSharpCompilationUnit,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ProducerGenerationFingerprint {
     canonical: BTreeMap<ProducerKey, u32>,
     semantic: BTreeMap<ProducerKey, u32>,
@@ -28,6 +28,8 @@ pub(crate) struct ArtifactIdentity {
 
 #[derive(Debug)]
 pub(crate) struct SemanticCompilationArtifact {
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_facts: crate::ir::pipeline::http_facts::ArtifactFacts,
     resolver_registration_scope: Option<bool>,
     #[cfg(feature = "typescript")]
     typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
@@ -116,6 +118,8 @@ impl SemanticCompilationArtifact {
         let _ = (authorized_roots, typescript_project);
 
         Ok(Self {
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_facts: std::mem::take(&mut compiler.http_facts),
             resolver_registration_scope,
             #[cfg(feature = "typescript")]
             typescript_authority: compiler.typescript_authority.take(),
@@ -146,6 +150,8 @@ impl SemanticCompilationArtifact {
         String,
     ) {
         let Self {
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_facts,
             resolver_registration_scope: _,
             #[cfg(feature = "typescript")]
             typescript_authority,
@@ -178,6 +184,8 @@ impl SemanticCompilationArtifact {
             source_snapshot,
         ));
         drop(invocation_evidence);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        drop(http_facts);
         // Source-owned callers take the complete retained payload before this
         // legacy canonical/edge decomposition; canonical-only callers discard it.
         drop(resolver_registrations);
@@ -212,6 +220,35 @@ impl SemanticCompilationArtifact {
 
     pub(crate) fn source_hash(&self) -> &str {
         &self.identity.source_hash
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn http_requests(&self) -> &[crate::angular_meta::rx::RequestFact] {
+        &self.http_facts.requests
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn http_endpoints(
+        &self,
+    ) -> &[crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>] {
+        &self.http_facts.endpoints
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn current_http_endpoint_input(
+        &self,
+        config: &crate::config::CleanCtxConfig,
+    ) -> bool {
+        self.csharp.is_some()
+            && SemanticDependency::read_hash(self.canonical_owner()).as_deref()
+                == Some(self.source_hash())
+            && ProducerGenerationFingerprint::current(
+                self.source_snapshot(),
+                std::path::Path::new(self.canonical_owner()),
+                config,
+            )
+            .is_ok_and(|current| current == self.identity.producer_generations)
+            && SemanticDependency::all_current(&self.semantic_dependencies)
     }
 
     pub(crate) fn canonical_owner(&self) -> &str {
@@ -468,8 +505,10 @@ impl SemanticCompilationArtifact {
             + self.identity.producer_generations.semantic.len()
     }
 
-    #[cfg(test)]
-    #[cfg(any(feature = "csharp", feature = "angular"))]
+    #[cfg(any(
+        all(test, any(feature = "csharp", feature = "angular")),
+        all(feature = "angular", feature = "csharp")
+    ))]
     pub(crate) fn invocation_evidence(&self) -> Option<&InvocationEvidenceSet> {
         self.invocation_evidence.as_ref()
     }

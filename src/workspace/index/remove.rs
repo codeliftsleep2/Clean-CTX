@@ -49,7 +49,7 @@ impl WorkspaceIndex {
     /// other files' edges and entities.
     pub fn remove_file(&mut self, file_path: &str) {
         self.ngrx_refinement_candidates.remove(file_path);
-        self.semantic_coverage.remove(file_path);
+        self.remove_semantic_coverage(file_path);
         self.remove_declarations_in_file(file_path);
         #[cfg(test)]
         self.name_cleanup_buckets_examined.clear();

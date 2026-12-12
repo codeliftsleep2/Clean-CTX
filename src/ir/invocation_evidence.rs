@@ -7,7 +7,22 @@
 use crate::cache::content_hash;
 
 mod collect;
-pub(crate) use collect::{collect_invocations, collect_typescript_source};
+pub(crate) use collect::collect_invocations;
+#[cfg(all(test, feature = "typescript"))]
+pub(crate) use collect::collect_typescript_source;
+pub(crate) use collect::collect_typescript_source_with_tree;
+
+/// An expanding argument at or before the requested slot prevents an exact
+/// positional join. Arguments after that slot do not affect the selection.
+#[cfg(feature = "angular")]
+pub(crate) fn exact_positional_argument<T>(
+    arguments: &[T],
+    index: usize,
+    is_expanding: impl FnMut(&T) -> bool,
+) -> Option<&T> {
+    let prefix = arguments.get(..=index)?;
+    (!prefix.iter().any(is_expanding)).then_some(&prefix[index])
+}
 
 /// A zero-based, half-open UTF-8 byte range: `[start_byte, end_byte)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -317,6 +332,11 @@ pub(crate) struct InvocationEvidenceView<'a> {
 }
 
 impl<'a> InvocationEvidenceView<'a> {
+    #[cfg(feature = "angular")]
+    pub(crate) fn source_hash(&self) -> &str {
+        self.evidence.source_hash()
+    }
+
     pub(crate) fn source_id(&self) -> &str {
         self.evidence.source_id()
     }

@@ -29,6 +29,71 @@ fn encoded_identities(
 }
 
 #[test]
+fn issue_192_durable_baseline_rolls_back_a_stale_dependency_replacement() {
+    use crate::compression::Fidelity;
+    use crate::ir::{binary_wire, compiler::CompiledIR};
+    use crate::layers::meta::semantic::SemanticDependency;
+
+    let mut store = in_memory_store();
+    let root = tempfile::tempdir().unwrap();
+    let owner = root.path().join("owner.ts");
+    let other = root.path().join("unrelated.ts");
+    let dependency = root.path().join("binding.json");
+    std::fs::write(&dependency, "{\"revision\":1}").unwrap();
+    let old_dependency = SemanticDependency::current(dependency.to_str().unwrap().into());
+    let mut save = |file: &Path, version, source: &str, dependencies: &[SemanticDependency]| {
+        let file = file.to_str().unwrap();
+        store.save_context_with_retained_semantics(
+            file,
+            Fidelity::High,
+            "",
+            &binary_wire::encode(&CompiledIR {
+                file_id: file.into(),
+                version,
+                instructions: Vec::new(),
+            }),
+            &crate::cache::content_hash(source.as_bytes()),
+            version,
+            &[],
+            dependencies,
+            &Default::default(),
+            0,
+            0,
+            &identities(file, source),
+        )
+    };
+    save(
+        &owner,
+        1,
+        "export class Original {}",
+        std::slice::from_ref(&old_dependency),
+    )
+    .unwrap();
+    save(&other, 1, "export class Unrelated {}", &[]).unwrap();
+    std::fs::write(&dependency, "{\"revision\":2}").unwrap();
+    let failure = save(&owner, 2, "export class Updated {}", &[old_dependency]).unwrap_err();
+    assert_eq!(
+        failure.to_string(),
+        "Semantic dependency changed before baseline commit"
+    );
+
+    let read = |file: &Path| {
+        store
+            .load_durable_context(file.to_str().unwrap(), None)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        read(&owner).source_hash,
+        crate::cache::content_hash(b"export class Original {}")
+    );
+    assert_eq!(
+        read(&other).source_hash,
+        crate::cache::content_hash(b"export class Unrelated {}")
+    );
+}
+
+#[test]
 fn newly_persisted_context_round_trips_all_four_identities() {
     let mut store = in_memory_store();
     let file = "/workspace/example.ts";

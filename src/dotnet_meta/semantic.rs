@@ -16,6 +16,9 @@ use crate::compression::Fidelity;
 #[path = "semantic/aspnet_http.rs"]
 pub(crate) mod aspnet_http;
 #[cfg(feature = "csharp")]
+#[path = "semantic/aspnet_http_profile.rs"]
+mod aspnet_http_profile;
+#[cfg(feature = "csharp")]
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
 #[cfg(feature = "csharp")]
@@ -25,8 +28,8 @@ pub(crate) use known_types::known_csharp_type_identities;
 #[cfg(feature = "csharp")]
 use known_types::{
     ASPNET_API_CONTROLLER_ATTRIBUTE, ASPNET_CONTROLLER, ASPNET_CONTROLLER_ATTRIBUTE,
-    ASPNET_CONTROLLER_BASE, ASPNET_HTTP_ATTRIBUTES, ASPNET_ROUTE_ATTRIBUTE, AUTOMAPPER_PROFILE,
-    EF_CORE_DB_CONTEXT, MSTEST_TEST_CLASS_ATTRIBUTE, SIGNALR_HUB,
+    ASPNET_CONTROLLER_BASE, ASPNET_ROUTE_ATTRIBUTE, AUTOMAPPER_PROFILE, EF_CORE_DB_CONTEXT,
+    MSTEST_TEST_CLASS_ATTRIBUTE, SIGNALR_HUB,
 };
 
 #[cfg(feature = "csharp")]
@@ -263,11 +266,11 @@ pub(crate) fn project_resolved_aspnet_edges(
                 });
                 method.file == file
             }) {
-                if !method.attributes.iter().any(|attribute| {
-                    ASPNET_HTTP_ATTRIBUTES
-                        .iter()
-                        .any(|identity| resolved_attribute_is(attribute, identity))
-                }) {
+                if !method
+                    .attributes
+                    .iter()
+                    .any(|attribute| aspnet_http_profile::resolved_method(attribute).is_some())
+                {
                     continue;
                 }
                 let mut target = EntityRef::new("dotnet", "Action", &method.name);

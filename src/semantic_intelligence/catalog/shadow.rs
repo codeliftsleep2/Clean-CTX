@@ -4,6 +4,8 @@ use super::{
     Atom,
     store::{self, Limits, Revision, Snapshot, Trust},
 };
+#[path = "shadow_http.rs"]
+pub(crate) mod http;
 #[path = "shadow_relationships.rs"]
 mod relationships;
 use crate::{
@@ -22,11 +24,9 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    fs::File,
-    io::Read,
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 #[derive(Deserialize)]
@@ -45,6 +45,10 @@ struct Enrollment {
     max_package_bytes: NonZeroUsize,
     max_candidates_per_key: NonZeroUsize,
     max_expression_nodes: NonZeroUsize,
+    #[serde(default)]
+    http_bindings: Vec<http::Binding>,
+    #[cfg(feature = "csharp")]
+    evaluated_references: Option<http::ReferenceEnrollment>,
 }
 
 #[derive(Deserialize)]
@@ -69,23 +73,8 @@ struct DelegatedApprovals {
     approved: Vec<Approval>,
 }
 
-const APPROVAL_FILE_BYTES: u64 = 1_048_576;
-
-fn read_approval_file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    if !crate::pcg::trusted_catalog_input(path, false) || !path.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(APPROVAL_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > APPROVAL_FILE_BYTES {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
-}
+use reload::read_approval_file;
+use std::{fs::File, io::Read};
 
 fn trust_for(profile: &Enrollment) -> Option<Trust> {
     let mut approved = BTreeMap::new();
@@ -136,6 +125,11 @@ struct Shadow {
     database: PathBuf,
     scope: WorkspaceScope,
     active: Snapshot<String>,
+    http_bindings: http::Bindings,
+    #[cfg(feature = "csharp")]
+    evaluated_references: Option<http::ReferenceEvidence>,
+    #[cfg(feature = "csharp")]
+    http_candidates: NonZeroUsize,
 }
 
 fn prepare(
@@ -185,6 +179,14 @@ fn enrollment(path: &Path) -> Option<Shadow> {
         return None;
     }
     Some(Shadow {
+        #[cfg(feature = "csharp")]
+        evaluated_references: http::load_references(
+            profile.evaluated_references,
+            profile.max_candidates_per_key,
+        )?,
+        http_bindings: http::Bindings::admit(profile.http_bindings, &scope)?,
+        #[cfg(feature = "csharp")]
+        http_candidates: profile.max_candidates_per_key,
         workspace: profile.workspace,
         database: profile.database,
         scope,
@@ -452,16 +454,7 @@ pub(crate) fn compare_compilation(
     project: Option<&Path>,
     edges: &[SemanticEdge],
 ) {
-    static READER: OnceLock<Option<reload::Reader>> = OnceLock::new();
-    let Some(reader) = READER.get_or_init(|| {
-        let path = std::env::var_os("CLEAN_CTX_SEMANTIC_SHADOW_PROFILE")?;
-        let ticket = std::env::var_os("CLEAN_CTX_SEMANTIC_SHADOW_RELOAD_TICKET").map(PathBuf::from);
-        let result = reload::Reader::open(Path::new(&path), ticket);
-        if result.is_none() {
-            tracing::warn!("Semantic shadow catalog enrollment was refused");
-        }
-        result
-    }) else {
+    let Some(reader) = http::reader() else {
         return;
     };
 

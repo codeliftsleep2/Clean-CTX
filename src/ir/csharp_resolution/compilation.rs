@@ -16,11 +16,17 @@ use crate::ir::pipeline::CSharpDeclarationInputs;
 #[path = "compilation/method_inputs.rs"]
 mod method_inputs;
 use method_inputs::direct_methods;
+#[path = "compilation/resolved_methods.rs"]
+mod method_resolution;
+use method_resolution::resolved_methods;
 
 #[cfg(feature = "csharp")]
 mod dependencies;
 #[cfg(feature = "csharp")]
-pub(crate) use dependencies::{ancestry_obligations, ancestry_obligations_for_files};
+pub(crate) use dependencies::{
+    AncestryObligations, ancestry_obligations, resolve_units_and_obligations,
+    resolve_units_and_owner_obligations,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CSharpResolvedClass {
@@ -40,6 +46,7 @@ pub(crate) struct CSharpResolvedAttribute {
     pub file: String,
     pub span: CSharpSourceSpan,
     pub positional_string: Option<(usize, usize)>,
+    pub explicit_target: bool,
     pub resolution: CSharpResolution<CSharpTypeIdentity>,
 }
 
@@ -80,6 +87,7 @@ pub(super) struct AttributeInput {
     raw: String,
     span: CSharpSourceSpan,
     positional_string: Option<(usize, usize)>,
+    explicit_target: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +136,14 @@ pub(crate) fn resolve_compilation_units(
         .iter()
         .flat_map(|unit| unit.classes.iter().map(|input| input.part.clone()));
     let index = CSharpSourceSymbolIndex::build(parts);
+    resolve_indexed_units(units, known_external, &index)
+}
+
+fn resolve_indexed_units(
+    units: &[CSharpCompilationUnit],
+    known_external: &[CSharpTypeIdentity],
+    index: &CSharpSourceSymbolIndex,
+) -> Vec<CSharpResolvedClass> {
     let mut graph = CSharpInheritanceGraph::default();
 
     for symbol in index.resolved_symbols() {
@@ -148,7 +164,7 @@ pub(crate) fn resolve_compilation_units(
         else {
             continue;
         };
-        let mut resolved = resolve_direct_base(written, &input.scope, known_external, &index);
+        let mut resolved = resolve_direct_base(written, &input.scope, known_external, index);
         if let CSharpResolution::Resolved { evidence, .. } = &mut resolved {
             evidence.insert(
                 0,
@@ -191,8 +207,8 @@ pub(crate) fn resolve_compilation_units(
                         .map(|input| (part.file.clone(), input.method_ids.clone()))
                 })
                 .collect(),
-            methods: resolved_methods(symbol, units, known_external, &index),
-            attributes: resolved_attributes(symbol, units, known_external, &index),
+            methods: resolved_methods(symbol, units, known_external, index),
+            attributes: resolved_attributes(symbol, units, known_external, index),
             ancestry: resolve_type_ancestry(&source_identity(symbol), &graph),
         })
         .collect()
@@ -223,37 +239,6 @@ fn resolved_attributes(
     resolved
 }
 
-fn resolved_methods(
-    symbol: &CSharpSourceSymbol,
-    units: &[CSharpCompilationUnit],
-    known_external: &[CSharpTypeIdentity],
-    index: &CSharpSourceSymbolIndex,
-) -> Vec<CSharpResolvedMethod> {
-    let mut methods = Vec::new();
-    for part in &symbol.parts {
-        let Some(input) = units
-            .iter()
-            .flat_map(|unit| &unit.classes)
-            .find(|input| input.part.file == part.file && input.part.span == part.span)
-        else {
-            continue;
-        };
-        for method in &input.methods {
-            methods.push(CSharpResolvedMethod {
-                name: method.name.clone(),
-                file: part.file.clone(),
-                span: method.span,
-                attributes: method
-                    .attributes
-                    .iter()
-                    .map(|attribute| resolve_attribute(attribute, input, known_external, index))
-                    .collect(),
-            });
-        }
-    }
-    methods
-}
-
 fn resolve_attribute(
     attribute: &AttributeInput,
     input: &ClassInput,
@@ -266,6 +251,7 @@ fn resolve_attribute(
         file: input.part.file.clone(),
         span: attribute.span,
         positional_string: attribute.positional_string,
+        explicit_target: attribute.explicit_target,
         resolution: with_attribute_evidence(
             resolve_attribute_type_reference(
                 &attribute.written,
@@ -398,13 +384,17 @@ fn class_inputs(
                 raw_class: owner.raw_text.clone(),
                 method_ids,
                 methods,
-                attributes: direct_class_attributes(captures, owner),
+                attributes: direct_class_attributes(captures, owner, declarations),
             })
         })
         .collect()
 }
 
-fn direct_class_attributes(captures: &[CapEntry], owner: &CapEntry) -> Vec<AttributeInput> {
+fn direct_class_attributes(
+    captures: &[CapEntry],
+    owner: &CapEntry,
+    declarations: &CSharpDeclarationInputs,
+) -> Vec<AttributeInput> {
     captures
         .iter()
         .filter(|capture| capture.name == "csharp.class_attribute" && contains(owner, capture))
@@ -427,7 +417,13 @@ fn direct_class_attributes(captures: &[CapEntry], owner: &CapEntry) -> Vec<Attri
                 written: written.to_string(),
                 raw: capture.raw_text.trim().to_string(),
                 span: span(capture),
-                positional_string: None,
+                explicit_target: declarations
+                    .explicitly_targeted_attributes
+                    .contains(&(capture.start_byte, capture.end_byte)),
+                positional_string: declarations
+                    .attribute_strings
+                    .get(&(capture.start_byte, capture.end_byte))
+                    .copied(),
             })
         })
         .collect()

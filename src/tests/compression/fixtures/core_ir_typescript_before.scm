@@ -220,18 +220,13 @@
     (ERROR) @ngrx.type.invalid
 
 
-(program (import_statement
-    (import_clause (named_imports
-        (import_specifier name: (identifier) @ngrx.selector.import_name !alias)))
-    source: (string . (string_fragment) @ngrx.selector.import_source .)) @ngrx.selector.import)
-(program (import_statement (import_clause (named_imports
-    (import_specifier alias: (identifier) @ngrx.selector.alias_binding)))))
 (program (export_statement declaration:
     (lexical_declaration kind: "const"
         (variable_declarator
             name: (identifier) @ngrx.selector.name
             value: (call_expression
-                function: (identifier) @ngrx.selector.factory
+                function: [(identifier) (member_expression
+                    object: (identifier) property: (property_identifier))] @ngrx.selector.factory
                 arguments: (arguments) @ngrx.selector.arguments) @ngrx.selector.initializer)
         @ngrx.selector.declaration)))
 

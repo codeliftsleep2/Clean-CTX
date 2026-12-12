@@ -35,6 +35,8 @@ fn persisted(identities: &CompatibilityIdentities) -> PersistedCompatibilityIden
 
 fn loaded(identities: PersistedCompatibilityIdentities) -> UntrustedDurableContext {
     UntrustedDurableContext {
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        http_observations: Vec::new(),
         authority: Default::default(),
         ir: CompiledIR {
             file_id: FILE.to_string(),

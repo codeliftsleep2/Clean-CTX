@@ -4,6 +4,47 @@ use crate::ir::typescript_resolution::{TypeScriptAuthority, Witness};
 use crate::workspace::index::{SemanticFidelity, WorkspaceIndex};
 
 #[test]
+fn issue_192_dependency_batch_preserves_each_expected_revision() {
+    use crate::layers::meta::semantic::SemanticDependency;
+    let root = fixture();
+    let path = root.path();
+    write(path, "binding.json", "{}");
+    let binding = path.join("binding.json").to_str().unwrap().to_owned();
+    let previous = SemanticDependency::current(binding.clone());
+    write(path, "binding.json", "{\"revision\":2}");
+    let current = SemanticDependency::current(binding);
+    let mut index = WorkspaceIndex::new();
+    for (file, dependency) in [
+        ("a.ts", current.clone()),
+        ("b.ts", previous),
+        ("c.ts", current),
+    ] {
+        index.replace_semantic_projection_with_dependencies(
+            file,
+            vec![],
+            SemanticFidelity::High,
+            file.into(),
+            vec![dependency],
+        );
+    }
+    let request = |file: &'static str| (file, SemanticFidelity::High, file);
+    assert!(index.has_current_semantic_projections(&[request("a.ts"), request("c.ts")]));
+    assert!(!index.has_current_semantic_projections(&[request("a.ts"), request("b.ts")]));
+    assert!(!index.has_current_semantic_projections(&[request("b.ts"), request("a.ts")]));
+    let binding = path.join("binding.json");
+    let observed = SemanticDependency::current(binding.to_str().unwrap().into());
+    assert_eq!(
+        index.retract_stale_semantic_file_dependents(
+            &observed.file_path,
+            observed.source_hash.as_deref(),
+        ),
+        ["b.ts"]
+    );
+    assert_eq!(index.semantic_projection_fidelity("b.ts"), None);
+    assert!(index.has_current_semantic_projections(&[request("a.ts"), request("c.ts")]));
+}
+
+#[test]
 fn ops_r1_consumption_batch_refuses_conflicting_config_hashes_and_missing_owners() {
     let root = fixture();
     let path = root.path();

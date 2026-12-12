@@ -63,6 +63,9 @@ fn direct_method_attributes(
                     .attribute_strings
                     .get(&(capture.start_byte, capture.end_byte))
                     .copied(),
+                explicit_target: declarations
+                    .explicitly_targeted_attributes
+                    .contains(&(capture.start_byte, capture.end_byte)),
             })
         })
         .collect()

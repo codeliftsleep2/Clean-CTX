@@ -63,6 +63,39 @@ impl CSharpCallAuthorityState {
         self.lock().generation
     }
 
+    #[cfg(feature = "angular")]
+    pub(crate) fn with_current_generation<T>(
+        &self,
+        generation: u64,
+        operation: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let current = self.lock();
+        if current.generation != generation || current.status != CSharpCallAuthorityStatus::Current
+        {
+            return None;
+        }
+        let result = operation();
+        drop(current);
+        Some(result)
+    }
+
+    /// Serialize generation validation with the existing dirty transition.
+    /// Publication follows the same lock order as the warm coverage check.
+    pub(super) fn commit_reconciled_generation<T>(
+        &self,
+        generation: u64,
+        publish: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let inner = self.lock();
+        if inner.generation != generation || inner.status != CSharpCallAuthorityStatus::Reconciling
+        {
+            return None;
+        }
+        let published = publish();
+        drop(inner);
+        Some(published)
+    }
+
     pub(crate) fn retain_artifact(&self, artifact: Arc<SemanticCompilationArtifact>) {
         self.artifacts
             .lock()

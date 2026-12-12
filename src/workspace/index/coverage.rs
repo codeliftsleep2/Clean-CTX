@@ -4,7 +4,7 @@ use super::{
 };
 use crate::layers::meta::semantic::SemanticEdge;
 use crate::workspace::scope::WorkspaceScope;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SemanticFidelity {
@@ -46,9 +46,55 @@ pub(super) struct SemanticCoverage {
     pub(super) fidelity: SemanticFidelity,
     pub(super) source_hash: String,
     pub(super) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(super) http_observations:
+        Vec<crate::semantic_intelligence::catalog::shadow::http::DurableHttpObservation>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_endpoints:
+        Option<std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>]>>,
+}
+
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) struct ResolvedHttpEndpoints {
+    pub(crate) facts:
+        std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>]>,
+    pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
 }
 
 impl WorkspaceIndex {
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn record_resolved_http_endpoints(
+        &mut self,
+        owner: &str,
+        facts: Vec<crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>>,
+    ) {
+        let coverage = self
+            .semantic_coverage
+            .get_mut(owner)
+            .expect("published source coverage");
+        debug_assert!(facts.iter().all(|fact| {
+            fact.action.source.to_str() == Some(owner)
+                && fact.action.source_hash == coverage.source_hash
+        }));
+        coverage.http_endpoints = Some(facts.into());
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn resolved_http_endpoints(
+        &self,
+        owner: &str,
+        revision: &str,
+    ) -> Option<ResolvedHttpEndpoints> {
+        let coverage = self.semantic_coverage.get(owner)?;
+        if coverage.source_hash != revision {
+            return None;
+        }
+        Some(ResolvedHttpEndpoints {
+            facts: coverage.http_endpoints.as_ref()?.clone(),
+            dependencies: coverage.dependencies.clone(),
+        })
+    }
+
     /// Existing published source owners, not a source inventory or completeness proof.
     pub(crate) fn semantic_projection_owners(&self) -> Vec<String> {
         self.semantic_coverage.keys().cloned().collect()
@@ -195,6 +241,7 @@ impl WorkspaceIndex {
         &self,
         requests: &[(&str, SemanticFidelity, &str)],
     ) -> bool {
+        let mut dependency_hashes = std::collections::HashMap::new();
         #[cfg(feature = "typescript")]
         let mut checked = std::collections::HashSet::new();
         for &(file_path, fidelity, source_hash) in requests {
@@ -215,10 +262,12 @@ impl WorkspaceIndex {
             }
             if coverage.source_hash != source_hash
                 || coverage.fidelity < fidelity
-                || !coverage
-                    .dependencies
-                    .iter()
-                    .all(|dependency| dependency.is_current())
+                || !coverage.dependencies.iter().all(|dependency| {
+                    let path = dependency.file_path.as_str();
+                    *dependency_hashes.entry(path).or_insert_with(|| {
+                        crate::layers::meta::semantic::SemanticDependency::read_hash(path)
+                    }) == dependency.source_hash
+                })
             {
                 return false;
             }
@@ -279,6 +328,12 @@ impl WorkspaceIndex {
         );
         self.remove_file(file_path);
         self.add_edges(file_path, edges);
+        for dependency in &dependencies {
+            self.semantic_dependency_owners
+                .entry(dependency.file_path.clone())
+                .or_default()
+                .insert(file_path.to_owned());
+        }
         self.semantic_coverage.insert(
             file_path.to_string(),
             SemanticCoverage {
@@ -289,24 +344,75 @@ impl WorkspaceIndex {
                 fidelity,
                 source_hash,
                 dependencies,
+                #[cfg(all(feature = "angular", feature = "csharp"))]
+                http_observations: Vec::new(),
+                #[cfg(all(feature = "angular", feature = "csharp"))]
+                http_endpoints: None,
             },
         );
     }
 
     pub fn semantic_dependents_of_root(&self, root: &str) -> Vec<String> {
-        self.semantic_coverage
+        use crate::workspace::path_identity::{canonical_components, components_are_within};
+        let root = canonical_components(root);
+        let owners: HashSet<_> = self
+            .semantic_dependency_owners
             .iter()
-            .filter(|(owner, coverage)| {
-                !crate::workspace::path_identity::is_within_root(owner, root)
-                    && coverage.dependencies.iter().any(|dependency| {
-                        crate::workspace::path_identity::is_within_root(
-                            &crate::dictionary::path::canonical_identity_key(&dependency.file_path),
-                            root,
-                        )
+            .filter(|(path, _)| components_are_within(&canonical_components(path), &root))
+            .flat_map(|(_, owners)| owners)
+            .collect();
+        owners
+            .into_iter()
+            .filter(|owner| !components_are_within(&canonical_components(owner), &root))
+            .cloned()
+            .collect()
+    }
+
+    /// Retract the owners whose exact file witness disagrees with the newly
+    /// observed revision. Other subscriptions on this file remain current.
+    pub(crate) fn retract_stale_semantic_file_dependents(
+        &mut self,
+        path: &str,
+        current_hash: Option<&str>,
+    ) -> Vec<String> {
+        let stale: Vec<_> = self
+            .semantic_dependency_owners
+            .get(path)
+            .into_iter()
+            .flatten()
+            .filter(|owner| {
+                self.semantic_coverage[owner.as_str()]
+                    .dependencies
+                    .iter()
+                    .any(|dependency| {
+                        dependency.file_path == path
+                            && dependency.source_hash.as_deref() != current_hash
                     })
             })
-            .map(|(owner, _)| owner.clone())
-            .collect()
+            .cloned()
+            .collect();
+        for owner in &stale {
+            self.remove_file(owner);
+        }
+        stale
+    }
+
+    pub(super) fn remove_semantic_coverage(&mut self, owner: &str) {
+        let Some(coverage) = self.semantic_coverage.remove(owner) else {
+            return;
+        };
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        self.remove_http_witness_subscriptions(owner, &coverage.http_observations);
+        for dependency in coverage.dependencies {
+            if let Entry::Occupied(mut owners) =
+                self.semantic_dependency_owners.entry(dependency.file_path)
+            {
+                owners.get_mut().remove(owner);
+                if owners.get().is_empty() {
+                    owners.remove();
+                }
+            }
+        }
     }
 }
 

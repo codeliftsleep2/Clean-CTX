@@ -27,6 +27,8 @@ pub struct MetaLayerEvaluation {
 /// Additive owned transport; the existing public evaluation shape stays intact.
 #[derive(Debug, Default)]
 pub struct MetaLayerOwnedEvaluation {
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) http_requests: Vec<crate::angular_meta::rx::RequestFact>,
     pub(crate) resolver_registration_scope: Option<bool>,
     pub evaluation: MetaLayerEvaluation,
     pub(crate) resolver_registrations: Option<super::resolver_registrations::ResolverRegistrations>,
@@ -35,6 +37,8 @@ pub struct MetaLayerOwnedEvaluation {
 impl From<MetaLayerEvaluation> for MetaLayerOwnedEvaluation {
     fn from(evaluation: MetaLayerEvaluation) -> Self {
         Self {
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_requests: Vec::new(),
             evaluation,
             resolver_registrations: None,
             resolver_registration_scope: None,
@@ -65,6 +69,8 @@ pub struct MetaLayerContext<'a> {
     /// Compiler-owned evidence; absence means no upstream parse was supplied.
     pub(crate) invocation_evidence:
         Option<&'a crate::ir::invocation_evidence::InvocationEvidenceView<'a>>,
+    #[cfg(feature = "angular")]
+    pub(crate) typescript_tree: Option<&'a tree_sitter::Tree>,
     #[cfg(feature = "typescript")]
     pub(crate) angular_initializers:
         Option<&'a [crate::angular_meta::inject_evidence::ClassInitializerEvidence]>,
@@ -113,6 +119,8 @@ impl<'a> MetaLayerContext<'a> {
             config,
             lexical_regions,
             invocation_evidence: None,
+            #[cfg(feature = "angular")]
+            typescript_tree: None,
             #[cfg(feature = "typescript")]
             angular_initializers: None,
             #[cfg(feature = "typescript")]

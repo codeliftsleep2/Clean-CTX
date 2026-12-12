@@ -6,7 +6,7 @@ use crate::compaction::{
     extract_rust_struct_name,
 };
 use crate::compression::Fidelity;
-use crate::compression::capture_pipeline::{CapturedNode, run_core_capture_pipeline_nodes};
+use crate::compression::capture_pipeline::{CapturedNode, run_core_capture_pipeline_with_tree};
 use crate::ir::calls::{
     ARROW_NAME_CAPTURE, ARROW_ROOT_CAPTURE, CALL_ARGUMENT_CAPTURE, CALL_CALLEE_CAPTURE,
     CALL_SPREAD_CAPTURE,
@@ -63,7 +63,9 @@ impl IRPass for CoreIRPass {
         // ONE tree-sitter parse: the language's invocation-capture query (when a
         // native call producer exists) is compiled into the SAME query, so the
         // call facts are captured by the walk that already parses the file.
-        let mut captures = run_core_capture_pipeline_nodes(
+        let retain_typescript_tree = query_string == crate::queries::TS_QUERY
+            && crate::compression::language::safe_typescript_language().as_ref() == Some(&language);
+        let (mut captures, tree) = run_core_capture_pipeline_with_tree(
             language,
             &query_string,
             &source,
@@ -88,6 +90,7 @@ impl IRPass for CoreIRPass {
             pass_name: self.name().to_string(),
             message: format!("capture pipeline error: {error}"),
         })?;
+        state.typescript_tree = retain_typescript_tree.then_some(tree);
 
         if query_string == crate::queries::CS_QUERY {
             apply_csharp_declaration_names(&mut captures);
@@ -95,7 +98,10 @@ impl IRPass for CoreIRPass {
             state
                 .csharp_declarations
                 .collect_attribute_strings(&captures);
-            captures.retain(|capture| !capture.name.starts_with("csharp.attribute_string"));
+            captures.retain(|capture| {
+                !capture.name.starts_with("csharp.attribute_string")
+                    && capture.name != "csharp.attribute_explicit_target"
+            });
         }
         if query_string == crate::queries::TS_QUERY {
             typescript::apply_declaration_names(&mut captures);
@@ -122,6 +128,7 @@ impl IRPass for CoreIRPass {
                     &source,
                     state.canonical_path.as_deref(),
                     &captures,
+                    state.typescript_tree.as_ref(),
                 );
             state.ngrx_action_type_bindings = crate::angular_meta::ngrx::type_binding::collect(
                 &source,
@@ -133,6 +140,7 @@ impl IRPass for CoreIRPass {
                 &source,
                 state.canonical_path.as_deref(),
                 &captures,
+                state.typescript_tree.as_ref(),
             );
             state.ngrx_legacy_transitions = crate::angular_meta::ngrx::transitions::collect(
                 &source,
@@ -154,6 +162,7 @@ impl IRPass for CoreIRPass {
                 &state.invocation_occurrences,
                 &state.angular_initializers,
                 &state.ngrx_constructor_dispatches,
+                state.typescript_tree.as_ref(),
             );
             captures.retain(|capture| {
                 !capture.name.starts_with("ngrx.service.")

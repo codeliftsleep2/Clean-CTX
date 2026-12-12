@@ -37,6 +37,8 @@ pub(super) use execution::hydrate_workspace_index;
 pub(super) use execution::{hydrate_workspace_index_for, hydrate_workspace_index_for_acquisition};
 
 mod filesystem;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+pub(crate) use filesystem::csharp_project_membership_is_current;
 mod filesystem_discovery;
 pub(crate) use filesystem::configured_roots as dependency_roots;
 pub(crate) use filesystem::effective_refresh_roots;

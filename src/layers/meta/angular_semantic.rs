@@ -384,6 +384,7 @@ pub(super) fn evaluate_owned(
                                 context.angular_initializers.unwrap_or(&[]),
                                 &context.path.to_string_lossy(),
                                 context.source,
+                                context.typescript_tree,
                             )
                         },
                     );
@@ -431,6 +432,8 @@ pub(super) fn evaluate_owned(
             )
         })
         .flatten();
+    #[cfg(feature = "csharp")]
+    let mut http_requests = Vec::new();
     let block =
         crate::angular_meta::run_meta_layer_with_config_path_regions_and_evidence(
             context.source,
@@ -441,22 +444,38 @@ pub(super) fn evaluate_owned(
             context.lexical_regions,
             crate::angular_meta::PrecomputedAngularEvidence {
                 rx: context.invocation_evidence.map(|view| {
+                    let observer = crate::semantic_intelligence::catalog::shadow::http::Observer::pin(context.path, view);
+                    let demand_http = observer.is_some() || tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE);
                     crate::angular_meta::rx::extract_rx_shape_with_evidence(
                     context.source,
                     context.lexical_regions,
                     view,
-                    tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE)
+                    context.typescript_tree,
+                    demand_http
                         .then_some(context.typescript_authority).flatten(),
-                    |fact| tracing::trace!(
+                    |fact| {
+                        if let Some(observer) = &observer {
+                            observer.observe(&fact, context.source);
+                        }
+                        tracing::trace!(
                         target: "clean_ctx::semantic_http",
-                        method = %fact.method,
+                        method = ?fact.method,
                         invocation_start = fact.invocation.start,
                         client_type = %fact.client_type.name,
+                        receiver_start = fact.receiver_span.start_byte(),
+                        injector_start = ?fact.injector_span.map(|span| span.start_byte()),
                         framework_version = %fact.framework_version,
-                        path_start = fact.path_span.start_byte(),
-                        path_bytes = fact.path.len(),
+                        package_manifest = %fact.package_manifest.display(),
+                        package_revision = %fact.package_manifest_hash,
+                        path_start = ?fact.path_span.map(|span| span.start_byte()),
+                        path_bytes = ?fact.path.as_ref().map(|path| path.as_str().len()),
+                        fixed_path_arity = ?fact.path.as_ref().and_then(|path| path.segments()).map(Iterator::count),
+                        conditional = fact.conditional,
                         "Source-owned Angular HTTP consumer evidence"
-                    ),
+                        );
+                        #[cfg(feature = "csharp")]
+                        http_requests.push(fact);
+                    },
                 )
                 }),
                 ngrx: Some(ngrx_shape.clone()),
@@ -572,6 +591,8 @@ pub(super) fn evaluate_owned(
     #[cfg(not(feature = "typescript"))]
     let resolver_registration_scope = Some(false);
     super::MetaLayerOwnedEvaluation {
+        #[cfg(feature = "csharp")]
+        http_requests,
         resolver_registration_scope,
         evaluation: super::MetaLayerEvaluation {
             output,

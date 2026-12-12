@@ -275,6 +275,8 @@ fn try_prepare_entities_in_file(
         .preflight_semantic_publication(&resolved_path)
         .map_err(QueryFailure::internal)?;
     let authority;
+    #[cfg(feature = "csharp")]
+    let mut retained_csharp = None;
     let (semantic_edges, semantic_dependencies, compiled_hash) =
         match crate::mcp::tool_helpers::compile_file_ir_candidate(
             &resolved_path,
@@ -287,9 +289,7 @@ fn try_prepare_entities_in_file(
                 #[cfg(feature = "csharp")]
                 if artifact.csharp_resolution_unit().is_some() {
                     let semantics = artifact.published_semantics();
-                    state
-                        .csharp_call_authority
-                        .retain_artifact(std::sync::Arc::new(artifact));
+                    retained_csharp = Some(std::sync::Arc::new(artifact));
                     semantics
                 } else {
                     let (_, edges, dependencies, hash) = artifact.into_parts();
@@ -303,14 +303,6 @@ fn try_prepare_entities_in_file(
             }
             Err(error) => return Err(QueryFailure::internal(error.to_string())),
         };
-    if !semantic_dependencies
-        .iter()
-        .all(|dependency| dependency.is_current())
-    {
-        return Err(QueryFailure::internal(
-            "Semantic contributor changed during compilation; retry",
-        ));
-    }
     context.invalidate_derived_catalogs();
     publish_file_projection(
         state,
@@ -323,6 +315,8 @@ fn try_prepare_entities_in_file(
             source_hash: compiled_hash.clone(),
             authority,
         },
+        #[cfg(feature = "csharp")]
+        retained_csharp,
     )?;
     #[cfg(feature = "csharp")]
     state
@@ -462,6 +456,8 @@ fn try_prepare_declarations_in_file(
                 source_hash,
                 authority,
             },
+            #[cfg(feature = "csharp")]
+            None,
         )?;
         #[cfg(feature = "csharp")]
         state
@@ -526,6 +522,9 @@ fn publish_file_projection(
     owner: &str,
     fidelity: crate::workspace::index::SemanticFidelity,
     snapshot: crate::mcp::state::durable_semantics::SemanticSnapshot,
+    #[cfg(feature = "csharp")] retained_csharp: Option<
+        std::sync::Arc<crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact>,
+    >,
 ) -> Result<(), QueryFailure> {
     state.with_semantic_authority_update(owner, || {
         if !snapshot.authority.is_current(&snapshot.source_hash) {
@@ -544,6 +543,11 @@ fn publish_file_projection(
             ));
         }
         let _ = source_path;
+        if !crate::layers::meta::semantic::SemanticDependency::all_current(&snapshot.dependencies) {
+            return Err(QueryFailure::internal(
+                "Semantic contributor changed during compilation; retry",
+            ));
+        }
         state
             .workspace_index_lock()
             .replace_semantic_projection_with_complete_authority(
@@ -560,6 +564,11 @@ fn publish_file_projection(
                 },
                 crate::layers::meta::resolver_registrations::enabled(&state.config),
             )
-            .map_err(QueryFailure::internal)
+            .map_err(QueryFailure::internal)?;
+        #[cfg(feature = "csharp")]
+        if let Some(artifact) = retained_csharp {
+            state.csharp_call_authority.retain_artifact(artifact);
+        }
+        Ok(())
     })
 }

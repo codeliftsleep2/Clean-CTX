@@ -6,7 +6,7 @@ use super::publication::{CandidatePublication, compile_candidates_for};
 use crate::ir::csharp_resolution::{CSharpCompilationUnit, ancestry_obligations};
 use crate::mcp::McpState;
 use crate::mcp::acquisition::*;
-use crate::mcp::csharp_calls::csharp_resolution_partition;
+use crate::mcp::csharp_calls::{CSharpPartitionLookup, csharp_resolution_partition};
 use crate::mcp::discovery_cache::DiscoveryMode;
 use crate::mcp::hydration_flight::HydrationFlightKey;
 use crate::workspace::index::{SemanticFidelity, WorkspaceIndex};
@@ -200,13 +200,14 @@ fn attempt_once(
             break (inventory, before);
         }
     };
-    let partition = csharp_resolution_partition(state, owner);
+    let mut lookup = CSharpPartitionLookup::default();
+    let partition = lookup.partition(state, owner);
     let entries: Vec<_> = inventory
         .entries
         .iter()
         .filter(|entry| {
             entry.source_kind == SourceKind::CSharp
-                && csharp_resolution_partition(state, &entry.owner) == partition
+                && lookup.partition(state, &entry.owner) == partition
         })
         .collect();
     let mut selected = BTreeSet::from([owner.to_string()]);

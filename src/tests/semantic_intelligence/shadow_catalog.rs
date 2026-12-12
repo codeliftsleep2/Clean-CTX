@@ -339,6 +339,11 @@ import {Component as Foreign} from './foreign';
         .unwrap()
     };
     let mut shadow = Shadow {
+        http_bindings: Default::default(),
+        #[cfg(feature = "csharp")]
+        evaluated_references: None,
+        #[cfg(feature = "csharp")]
+        http_candidates: std::num::NonZeroUsize::MIN,
         workspace: root.to_path_buf(),
         database: root.join("unused-in-memory-plan.sqlite"),
         scope: WorkspaceScope::new(root.to_str(), &[]).unwrap(),

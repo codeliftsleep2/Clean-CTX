@@ -11,6 +11,13 @@ use crate::mcp::context_store::ContextStore;
 use crate::mcp::state::durable_semantics::DurableSemanticSnapshot;
 use rusqlite::{OptionalExtension, params};
 
+#[cfg(all(feature = "angular", feature = "csharp"))]
+#[path = "http_observation.rs"]
+mod http_observation;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+#[path = "partition_subscriptions.rs"]
+mod partition_subscriptions;
+
 #[cfg(test)]
 static TEST_FAIL_SEMANTIC_SAVE_FOR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -232,9 +239,6 @@ impl SqliteStore {
         identities: Option<&CompatibilityIdentities>,
         authority: &crate::mcp::semantic_compilation::retained::RetainedAuthority,
     ) -> Result<String, Box<dyn std::error::Error>> {
-        if !authority.is_current(source_hash) {
-            return Err("Typed authority changed before persistence".into());
-        }
         self.begin_transaction()?;
         let result = (|| {
             let context_id = ContextStore::save_context(
@@ -273,6 +277,14 @@ impl SqliteStore {
                 return Err("injected semantic baseline persistence failure".into());
             }
             self.write_semantic_snapshot(&context_id, &snapshot, identities)?;
+            if !snapshot.authority.is_current(&snapshot.source_hash) {
+                return Err("Typed authority changed before baseline commit".into());
+            }
+            if !crate::layers::meta::semantic::SemanticDependency::all_current(
+                &snapshot.dependencies,
+            ) {
+                return Err("Semantic dependency changed before baseline commit".into());
+            }
             self.commit()?;
             Ok(context_id)
         })();
@@ -292,9 +304,6 @@ impl SqliteStore {
         snapshot: &DurableSemanticSnapshot,
         identities: &CompatibilityIdentities,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if !snapshot.authority.is_current(&snapshot.source_hash) {
-            return Err("Typed authority changed before delta persistence".into());
-        }
         self.begin_transaction()?;
         let result = (|| {
             let persisted_file = self
@@ -313,6 +322,14 @@ impl SqliteStore {
                 params![snapshot.source_hash, compact_output, context_id],
             )?;
             self.write_semantic_snapshot(context_id, snapshot, Some(identities))?;
+            if !snapshot.authority.is_current(&snapshot.source_hash) {
+                return Err("Typed authority changed before delta commit".into());
+            }
+            if !crate::layers::meta::semantic::SemanticDependency::all_current(
+                &snapshot.dependencies,
+            ) {
+                return Err("Semantic dependency changed before delta commit".into());
+            }
             self.commit()?;
             Ok(())
         })();
@@ -404,6 +421,8 @@ impl SqliteStore {
         }
         let semantic_edges = snapshot.restore_edges().map_err(structural_error)?;
         Ok(Some(UntrustedDurableContext {
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_observations: snapshot.http_observations,
             authority: snapshot.authority,
             ir,
             semantic_edges,

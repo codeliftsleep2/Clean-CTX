@@ -21,7 +21,13 @@ type OwnedMetaLayerResults = (
     Vec<crate::layers::meta::semantic::SemanticDependency>,
     Option<crate::layers::meta::resolver_registrations::ResolverRegistrations>,
     Option<bool>,
+    HttpRequests,
 );
+
+#[cfg(all(feature = "angular", feature = "csharp"))]
+type HttpRequests = Vec<crate::angular_meta::rx::RequestFact>;
+#[cfg(not(all(feature = "angular", feature = "csharp")))]
+type HttpRequests = ();
 
 /// Global registry, initialized once per process.
 static LAYER_REGISTRY: OnceLock<LayerRegistry> = OnceLock::new();
@@ -263,7 +269,7 @@ impl LayerRegistry {
         Vec<SemanticEdge>,
         Vec<crate::layers::meta::semantic::SemanticDependency>,
     ) {
-        let (outputs, edges, dependencies, _, _) = self.evaluate_owned_meta_layers_context(context);
+        let (outputs, edges, dependencies, ..) = self.evaluate_owned_meta_layers_context(context);
         (outputs, edges, dependencies)
     }
 
@@ -278,6 +284,10 @@ impl LayerRegistry {
         let mut outputs = Vec::new();
         let mut edges = Vec::new();
         let mut dependencies = Vec::new();
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        let mut http_requests = Vec::new();
+        #[cfg(not(all(feature = "angular", feature = "csharp")))]
+        let http_requests = ();
         for layer in &self.meta_layers {
             let Some(evaluation) = layer.evaluate_owned_if_applicable(context) else {
                 continue;
@@ -288,6 +298,8 @@ impl LayerRegistry {
             if evaluation.resolver_registrations.is_some() {
                 resolver_registrations = evaluation.resolver_registrations;
             }
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_requests.extend(evaluation.http_requests);
             let evaluation = evaluation.evaluation;
             if let Some(output) = evaluation.output {
                 outputs.push(output);
@@ -303,6 +315,7 @@ impl LayerRegistry {
             dependencies,
             resolver_registrations,
             resolver_registration_scope,
+            http_requests,
         )
     }
 

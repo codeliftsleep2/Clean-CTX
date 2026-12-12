@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(CleanCtxReferenceEvidenceLog)' != ''">
+    <ErrorLog>$(CleanCtxReferenceEvidenceLog),version=2.1</ErrorLog>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CleanCtxReferenceEvidenceAnalyzer)' != '' and '$(CleanCtxReferenceEvidenceDemands)' != ''">
+    <Analyzer Include="$(CleanCtxReferenceEvidenceAnalyzer)" />
+    <AdditionalFiles Include="$(CleanCtxReferenceEvidenceDemands)" />
+  </ItemGroup>
+</Project>

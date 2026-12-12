@@ -25,6 +25,7 @@ pub(crate) fn collect(
     source: &str,
     canonical_path: Option<&str>,
     captures: &[CapturedNode],
+    tree: Option<&tree_sitter::Tree>,
 ) -> Vec<SelectorDeclarationEvidence> {
     let Some(file) = canonical_path.filter(|path| !path.is_empty()) else {
         return Vec::new();
@@ -39,15 +40,7 @@ pub(crate) fn collect(
             .or_default()
             .insert(&capture.name, capture);
     }
-    let Some(tree) = (!matches.is_empty())
-        .then(crate::compression::language::safe_typescript_language)
-        .flatten()
-        .and_then(|language| {
-            let mut parser = tree_sitter::Parser::new();
-            parser.set_language(&language).ok()?;
-            parser.parse(source, None)
-        })
-    else {
+    let Some(tree) = tree.filter(|_| !matches.is_empty()) else {
         return Vec::new();
     };
     let root = tree.root_node();

@@ -124,12 +124,12 @@ pub(crate) fn handle_replay_history(id: &Value, params: &Value, state: &McpState
         // ticket orders this replay operation, not the age of its snapshot.
         || Ok::<_, String>(expected_authority.is_current(&expected_source_hash)),
         || {
+            state.publish_compatible_semantic_projection(&path_alias, file_path, semantic)?;
             state
                 .ir_context_lock()
                 .load_ir(ir.clone(), Some(canonical.source_hash));
             state.remember_persisted_path(&path_alias, file_path);
             state.remember_context_fidelity(&path_alias, canonical.fidelity);
-            state.publish_compatible_semantic_projection(&path_alias, file_path, semantic)?;
             state
                 .llm_text_cache_lock()
                 .insert(path_alias, rendered.clone());

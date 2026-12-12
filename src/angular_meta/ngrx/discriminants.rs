@@ -6,10 +6,10 @@ use crate::compression::capture_pipeline::CapturedNode;
 use crate::ir::invocation_evidence::SourceSpan;
 #[cfg(feature = "typescript")]
 use crate::ir::typescript_identifier_binding::{
-    ValueDeclarationKind, bind_direct_value_identifier,
+    ValueDeclarationKind, bind_value_identifier_in_tree,
 };
 #[cfg(feature = "typescript")]
-use crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import;
+use crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree;
 #[cfg(feature = "typescript")]
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 #[cfg(feature = "typescript")]
@@ -198,6 +198,7 @@ pub(crate) fn collect(
     source: &str,
     canonical_path: Option<&str>,
     captures: &[CapturedNode],
+    tree: Option<&tree_sitter::Tree>,
 ) -> Vec<LegacyDiscriminantEvidence> {
     if captures
         .iter()
@@ -205,7 +206,8 @@ pub(crate) fn collect(
     {
         return Vec::new();
     }
-    let Some(source_id) = canonical_path.filter(|path| !path.is_empty()) else {
+    let (Some(source_id), Some(tree)) = (canonical_path.filter(|path| !path.is_empty()), tree)
+    else {
         return Vec::new();
     };
     let mut matches: BTreeMap<usize, BTreeMap<&str, &CapturedNode>> = BTreeMap::new();
@@ -260,7 +262,7 @@ pub(crate) fn collect(
             continue;
         }
         let Some(receiver_binding) =
-            bind_direct_value_identifier(source_id, source, span(receiver))
+            bind_value_identifier_in_tree(source_id, source, span(receiver), tree.root_node())
         else {
             continue;
         };
@@ -269,9 +271,12 @@ pub(crate) fn collect(
         {
             continue;
         }
-        let Some(type_binding) =
-            bind_type_reference_to_named_import(source_id, source, span(parameter_type))
-        else {
+        let Some(type_binding) = bind_type_reference_to_named_import_in_tree(
+            source_id,
+            source,
+            span(parameter_type),
+            tree.root_node(),
+        ) else {
             continue;
         };
         if type_binding.imported_symbol_name() != "Action"
@@ -279,7 +284,8 @@ pub(crate) fn collect(
         {
             continue;
         }
-        let Some(case_binding) = bind_direct_value_identifier(source_id, source, span(reference))
+        let Some(case_binding) =
+            bind_value_identifier_in_tree(source_id, source, span(reference), tree.root_node())
         else {
             continue;
         };

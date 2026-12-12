@@ -143,6 +143,7 @@ AUTH.CYCLE_WITNESS,statement,,whole
 AUTH.DECLARATION_ACQUISITION,statement,,whole
 AUTH.DELTA_SEQUENCE,statement,,whole
 AUTH.DURABLE_COMPATIBILITY,statement,,whole
+AUTH.HTTP_DURABLE_RELATIONSHIPS,statement,,whole
 AUTH.EF_MODEL_DEPENDENCIES,qualification,scope,B11-authority-1
 AUTH.EF_MODEL_DEPENDENCIES,statement,contract,B11-authority-2
 AUTH.FINAL_VERIFICATION,statement,,VERIFICATION-current

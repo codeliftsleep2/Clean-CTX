@@ -174,8 +174,125 @@ impl Request {
         )
     }
 }
+#[cfg(all(feature = "angular", feature = "csharp"))]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct ProtectedAuthority {
+    generation: String,
+    revision: String,
+    source_sha256: String,
+    #[serde(default)]
+    controlling_revisions: std::collections::BTreeMap<String, String>,
+    #[serde(skip)]
+    registries: [String; 2],
+    #[serde(skip)]
+    controlling_sources: std::collections::BTreeMap<String, String>,
+}
+
+const PROTECTED_REGISTRIES: [&str; 2] = [
+    super::membership::REGISTRY,
+    super::governance_state::PROTECTED,
+];
+
+#[cfg(all(feature = "angular", feature = "csharp"))]
+impl ProtectedAuthority {
+    pub(crate) fn same_contract(&self, other: &Self) -> bool {
+        self.revision == other.revision
+            && self.source_sha256 == other.source_sha256
+            && self.controlling_revisions == other.controlling_revisions
+    }
+
+    pub(crate) fn source_is_current(&self, workspace: &std::path::Path, contract: &str) -> bool {
+        std::iter::once((contract, &self.source_sha256))
+            .chain(PROTECTED_REGISTRIES.into_iter().zip(&self.registries))
+            .chain(
+                self.controlling_sources
+                    .iter()
+                    .map(|(path, hash)| (path.as_str(), hash)),
+            )
+            .all(|(path, expected)| {
+                let path = workspace.join(path);
+                crate::pcg::trusted_catalog_input(&path, false)
+                    && std::fs::read(path)
+                        .ok()
+                        .is_some_and(|bytes| identity::sha(&bytes) == *expected)
+            })
+    }
+}
+
 impl Session {
     pub fn knowledge(&self, q: &Request) -> Result<Value> {
+        self.knowledge_checked(q, None).map(|(payload, _)| payload)
+    }
+
+    /// Read an operative whole-source authority through the existing governed
+    /// document checker and publication transaction.
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn protected_authority(
+        &self,
+        workspace: &std::path::Path,
+        id: &str,
+        path: &str,
+    ) -> Result<Option<ProtectedAuthority>> {
+        let request = Request {
+            workspace_root: workspace.to_owned(),
+            mode: "context".into(),
+            id: Some(id.into()),
+            ..Request::default()
+        };
+        let (payload, registries) = self.knowledge_checked(&request, Some(path))?;
+        let Some(registries) = registries else {
+            return Ok(None);
+        };
+        if payload["result_state"].as_str() != Some("ready")
+            || payload["catalog_current"].as_bool() != Some(true)
+            || payload["complete"].as_bool() != Some(true)
+        {
+            return Ok(None);
+        }
+        Ok((|| {
+            let units = payload["units"].as_array()?;
+            let unit = units.iter().find(|unit| unit["id"].as_str() == Some(id))?;
+            let controlling_revisions = units
+                .iter()
+                .filter(|unit| unit["id"].as_str() != Some(id))
+                .map(|unit| {
+                    Some((
+                        unit["id"].as_str()?.to_owned(),
+                        unit["revision"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect::<Option<_>>()?;
+            let controlling_sources = units
+                .iter()
+                .filter(|unit| unit["id"].as_str() != Some(id))
+                .map(|unit| {
+                    Some((
+                        unit["path"].as_str()?.to_owned(),
+                        unit["source_sha256"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect::<Option<_>>()?;
+            (unit["id"].as_str() == Some(id)
+                && unit["path"].as_str() == Some(path)
+                && unit["kind"].as_str() == Some("AUTHORITY")
+                && unit["status"].as_str() == Some("IMPLEMENTED")
+                && unit["scope"].as_str() == Some("authority"))
+            .then_some(ProtectedAuthority {
+                generation: payload["generation"].as_str()?.to_owned(),
+                revision: unit["revision"].as_str()?.to_owned(),
+                source_sha256: unit["source_sha256"].as_str()?.to_owned(),
+                controlling_revisions,
+                registries,
+                controlling_sources,
+            })
+        })())
+    }
+
+    fn knowledge_checked(
+        &self,
+        q: &Request,
+        protected_path: Option<&str>,
+    ) -> Result<(Value, Option<[String; 2]>)> {
         q.validate()?;
         let trusted = self
             .trusted
@@ -210,6 +327,21 @@ impl Session {
             .diagnostics
             .extend(store::missing(&tx, &capture.nodes)?);
         let governance = super::governance::prepare(&tx, trusted, &mut capture)?;
+        let protected = protected_path.is_some_and(|path| {
+            governance.as_ref().is_some_and(|governance| {
+                governance.state["protected"]["components"]
+                    .as_array()
+                    .is_some_and(|components| {
+                        components.iter().any(|component| {
+                            let selection = &component["selection"];
+                            selection["id"].as_str() == q.id.as_deref()
+                                && selection["role"].as_str() == Some("statement")
+                                && selection["selector"].as_str() == Some("whole")
+                                && component["path"].as_str() == Some(path)
+                        })
+                    })
+            })
+        });
         super::admission::attach_authorities(&tx, &q.workspace_root, &mut capture.diagnostics)?;
         let valid = capture.diagnostics.is_empty();
         let generation = if valid {
@@ -320,10 +452,19 @@ impl Session {
                 unit["acquire_request"] = json!({"workspaceRoot":q.workspace_root,"mode":"acquire","references":references});
             }
         }
+        let registries = if protected && valid {
+            let [membership, protection] = PROTECTED_REGISTRIES;
+            Some([
+                identity::sha(capture.source(membership)?),
+                identity::sha(capture.source(protection)?),
+            ])
+        } else {
+            None
+        };
         capture.completion(trusted)?;
         if valid {
             store::sql(tx.commit())?;
         }
-        Ok(payload)
+        Ok((payload, registries))
     }
 }

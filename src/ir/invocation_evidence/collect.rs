@@ -9,21 +9,30 @@ use crate::compression::capture_pipeline::CapturedNode;
 use std::collections::BTreeMap;
 
 /// Compatibility input for callers without an upstream capture walk.
+#[cfg(all(test, feature = "typescript"))]
 pub(crate) fn collect_typescript_source(
     source: &str,
 ) -> Result<super::InvocationEvidenceSet, String> {
-    let captures = crate::compression::capture_pipeline::run_registered_capture_pipeline_nodes(
-        crate::compression::capture_pipeline::RegisteredQuery::TypeScriptCalls,
-        source,
-        crate::compression::Fidelity::High,
-        |_, _, _| Some(String::new()),
-    )
-    .map_err(|error| error.to_string())?;
-    Ok(super::InvocationEvidenceSet::new(
+    collect_typescript_source_with_tree(source).map(|(evidence, _)| evidence)
+}
+
+pub(crate) fn collect_typescript_source_with_tree(
+    source: &str,
+) -> Result<(super::InvocationEvidenceSet, tree_sitter::Tree), String> {
+    let (captures, tree) =
+        crate::compression::capture_pipeline::run_registered_capture_pipeline_with_tree(
+            crate::compression::capture_pipeline::RegisteredQuery::TypeScriptCalls,
+            source,
+            crate::compression::Fidelity::High,
+            |_, _, _| Some(String::new()),
+        )
+        .map_err(|error| error.to_string())?;
+    let evidence = super::InvocationEvidenceSet::new(
         "standalone-typescript".into(),
         source,
         collect_invocations(&captures),
-    ))
+    );
+    Ok((evidence, tree))
 }
 
 #[derive(Default)]

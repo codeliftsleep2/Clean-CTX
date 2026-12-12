@@ -88,6 +88,10 @@ impl IRPass for MetaLayerPass {
             .expect("compilation-local evidence matches its source");
         // Some(empty) is authoritative: never reparse a production source.
         context.invocation_evidence = Some(&invocation_view);
+        #[cfg(feature = "angular")]
+        {
+            context.typescript_tree = state.typescript_tree.as_ref();
+        }
         #[cfg(feature = "typescript")]
         {
             context.typescript_authority = state.typescript_authority.as_ref();
@@ -113,6 +117,20 @@ impl IRPass for MetaLayerPass {
 
         #[cfg(all(feature = "csharp", feature = "dotnet"))]
         if state.query_string == crate::queries::CS_QUERY {
+            #[cfg(feature = "angular")]
+            if crate::semantic_intelligence::catalog::shadow::http::capture_requested(Path::new(
+                &file_provenance,
+            )) {
+                state.http_facts.endpoints = crate::dotnet_meta::semantic::aspnet_http::project(
+                    &csharp_resolved_classes,
+                    &file_provenance,
+                    invocation_view.source_hash(),
+                    &state.source,
+                )
+                .into_iter()
+                .map(crate::dotnet_meta::semantic::aspnet_http::EndpointFact::into_owned)
+                .collect();
+            }
             state.instructions.extend(
                 crate::dotnet_meta::semantic::project_resolved_signalr_execution_contexts(
                     &csharp_resolved_classes,
@@ -127,6 +145,7 @@ impl IRPass for MetaLayerPass {
             semantic_dependencies,
             resolver_registrations,
             resolver_registration_scope,
+            http_requests,
         ) = registry.evaluate_owned_meta_layers_context(&context);
         append_marker_aliases(state, &meta_results);
         for edge in &mut semantic_edges {
@@ -140,6 +159,12 @@ impl IRPass for MetaLayerPass {
         state.resolver_registrations = resolver_registrations;
         state.resolver_registration_scope = resolver_registration_scope;
         state.semantic_edges.extend(semantic_edges);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        {
+            state.http_facts.requests.extend(http_requests);
+        }
+        #[cfg(not(all(feature = "angular", feature = "csharp")))]
+        let () = http_requests;
         state.semantic_dependencies.extend(semantic_dependencies);
         Ok(())
     }

@@ -2,6 +2,8 @@
 //! evidence and never opens the durable store.
 mod model;
 #[cfg(feature = "angular")]
+mod receipt;
+#[cfg(feature = "angular")]
 pub(crate) mod shadow;
 #[cfg(any(test, feature = "angular"))]
 mod store;
@@ -17,7 +19,7 @@ use std::{
     num::NonZeroUsize,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Origin {
     pub(crate) namespace: String,
     pub(crate) revision: u64,
@@ -30,6 +32,15 @@ type Resolved<'a, Claim> = EstablishedClaim<'a, String, Claim, Origin, Atom>;
 
 pub(crate) struct Plan<Claim> {
     packages: BTreeMap<String, Index<Claim>>,
+    outputs: BTreeMap<String, Output>,
+    #[cfg(feature = "angular")]
+    http_recipes: BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_endpoints: BTreeMap<String, BTreeSet<(String, String)>>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_methods: BTreeMap<String, crate::layers::meta::http::Method>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    http_domains: BTreeMap<u64, model::HttpRoutePolicy>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,6 +59,11 @@ fn identifier(value: &str) -> bool {
 }
 
 impl<Claim: Eq> Plan<Claim> {
+    #[cfg(feature = "angular")]
+    pub(crate) fn has_http_slots(&self) -> bool {
+        !self.http_recipes.is_empty()
+    }
+
     pub(crate) fn compile(
         packages: impl IntoIterator<Item = Package>,
         candidate_bound: NonZeroUsize,
@@ -56,6 +72,10 @@ impl<Claim: Eq> Plan<Claim> {
     ) -> Result<Self, Error> {
         let mut by_package = BTreeMap::<String, Vec<_>>::new();
         let mut namespaces = BTreeSet::new();
+        let mut outputs = BTreeMap::new();
+        let mut http_recipes = BTreeMap::new();
+        let mut http_methods = BTreeMap::new();
+        let mut http_domains = BTreeMap::new();
         for package in packages {
             if package.schema != model::SCHEMA
                 || package.operator_abi != model::OPERATOR_ABI
@@ -66,7 +86,44 @@ impl<Claim: Eq> Plan<Claim> {
             {
                 return Err(Error::InvalidPackage);
             }
-            compile_package(package, expression_bound, &claim, &mut by_package)?;
+            if let Some(policy) = package.http_domain
+                && (!package.descriptors.is_empty()
+                    || !package.rules.is_empty()
+                    || http_domains.insert(package.revision, policy).is_some())
+            {
+                return Err(Error::InvalidPackage);
+            }
+            compile_package(
+                package,
+                expression_bound,
+                &claim,
+                &mut by_package,
+                &mut outputs,
+                &mut http_recipes,
+                &mut http_methods,
+            )?;
+        }
+        if outputs.values().any(|output| match output {
+            Output::Classification => false,
+            Output::HttpConsumerToEndpoint(http) => {
+                !http_domains.contains_key(&http.domain_revision)
+            }
+            Output::HttpEndpoint { domain_revision } => !http_domains.contains_key(domain_revision),
+        }) {
+            return Err(Error::InvalidDescriptor);
+        }
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        let mut http_endpoints: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        for (package, rules) in &by_package {
+            for (export, rule) in rules {
+                if matches!(outputs.get(&rule.slot), Some(Output::HttpEndpoint { .. })) {
+                    http_endpoints
+                        .entry(export.clone())
+                        .or_default()
+                        .insert((package.clone(), rule.slot.clone()));
+                }
+            }
         }
         let packages = by_package
             .into_iter()
@@ -76,7 +133,40 @@ impl<Claim: Eq> Plan<Claim> {
                     .map_err(Error::RuleBound)
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self { packages })
+        Ok(Self {
+            packages,
+            outputs,
+            #[cfg(feature = "angular")]
+            http_recipes,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_endpoints,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_methods,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_domains,
+        })
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    fn http_domain(&self, revision: u64) -> Option<model::HttpRoutePolicy> {
+        self.http_domains.get(&revision).copied()
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    fn http_endpoint_method(&self, claim: &str) -> Option<crate::layers::meta::http::Method> {
+        self.http_methods.get(claim).copied()
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn http_endpoint_slots(
+        &self,
+        export: &str,
+    ) -> impl Iterator<Item = (&str, &str, Output)> {
+        self.http_endpoints
+            .get(export)
+            .into_iter()
+            .flatten()
+            .map(|(package, slot)| (package.as_str(), slot.as_str(), self.outputs[slot]))
     }
 
     #[cfg(feature = "angular")]
@@ -91,13 +181,45 @@ impl<Claim: Eq> Plan<Claim> {
         package: &str,
         export: &str,
         slot: &str,
+        native: impl FnMut(&Atom) -> Evidence,
+    ) -> Result<Resolved<'_, Claim>, Refusal> {
+        self.resolve(package, export, slot, Output::Classification, native)
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn http_slots<'a>(
+        &'a self,
+        package: &str,
+        export: &'a str,
+    ) -> impl Iterator<Item = (&'a str, Output)> + 'a {
+        let mut seen = BTreeSet::new();
+        self.packages
+            .get(package)
+            .into_iter()
+            .flat_map(move |index| index.slots(export))
+            .filter_map(move |slot| {
+                let &output = self.outputs.get(slot)?;
+                (matches!(output, Output::HttpConsumerToEndpoint(_)) && seen.insert(slot))
+                    .then_some((slot.as_str(), output))
+            })
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        package: &str,
+        export: &str,
+        slot: &str,
+        output: Output,
         mut native: impl FnMut(&Atom) -> Evidence,
     ) -> Result<Resolved<'_, Claim>, Refusal> {
+        if self.outputs.get(slot) != Some(&output) {
+            return Err(Refusal::MissingProof);
+        }
         let index = self.packages.get(package).ok_or(Refusal::MissingProof)?;
         if !index.contains_slot(export, slot) {
             return Err(Refusal::MissingProof);
         }
-        // This is mandatory for every declaration-classification descriptor.
+        // Exact native dispatch proof is mandatory for both output shapes.
         // Profile expressions cannot bypass or negate the proof boundary.
         match native(&Atom::PackageExport) {
             Evidence::Proved => {}
@@ -118,6 +240,9 @@ fn compile_package<Claim>(
     expression_bound: NonZeroUsize,
     claim: &impl Fn(&str) -> Option<Claim>,
     by_package: &mut BTreeMap<String, Vec<CompiledRule<Claim>>>,
+    outputs: &mut BTreeMap<String, Output>,
+    http_recipes: &mut BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
+    http_methods: &mut BTreeMap<String, crate::layers::meta::http::Method>,
 ) -> Result<(), Error> {
     let mut descriptors = BTreeMap::new();
     let mut ids = BTreeSet::new();
@@ -130,7 +255,26 @@ fn compile_package<Claim>(
         {
             return Err(Error::InvalidDescriptor);
         }
+        match (
+            descriptor.output,
+            descriptor.subject,
+            descriptor.cardinality,
+        ) {
+            (Output::Classification, Endpoint::Declaration, Cardinality::UniquePerSlot) => {}
+            (
+                Output::HttpConsumerToEndpoint(http),
+                Endpoint::Invocation,
+                Cardinality::UniquePerSlot,
+            ) if http.domain_revision != 0 && http.destination == Endpoint::Declaration => {}
+            (
+                Output::HttpEndpoint { domain_revision },
+                Endpoint::Declaration,
+                Cardinality::UniquePerSlot,
+            ) if domain_revision != 0 => {}
+            _ => return Err(Error::InvalidDescriptor),
+        }
         let name = descriptor.name.clone();
+        outputs.insert(name.clone(), descriptor.output);
         if descriptors.insert(name, descriptor).is_some() {
             return Err(Error::InvalidDescriptor);
         }
@@ -148,13 +292,31 @@ fn compile_package<Claim>(
         {
             return Err(Error::InvalidRule);
         }
-        // Wire enum variants are closed. Adding a descriptor kind requires a
-        // typed implementation of its minimum proof and projection contract.
-        let (Output::Classification, Endpoint::Declaration, Cardinality::UniquePerSlot) = (
-            descriptor.output,
-            descriptor.subject,
-            descriptor.cardinality,
-        );
+        if !matches!(descriptor.output, Output::Classification)
+            && rule
+                .recognition
+                .iter()
+                .flatten()
+                .any(|condition| matches!(condition.atom, Atom::WrittenBoolean { .. }))
+        {
+            return Err(Error::InvalidRule);
+        }
+        if matches!(descriptor.output, Output::HttpEndpoint { .. })
+            && let std::collections::btree_map::Entry::Vacant(entry) =
+                http_methods.entry(rule.claim.clone())
+        {
+            let method = crate::layers::meta::http::Method::from_token(entry.key())
+                .ok_or(Error::InvalidRule)?;
+            entry.insert(method);
+        }
+        if matches!(descriptor.output, Output::HttpConsumerToEndpoint(_))
+            && let std::collections::btree_map::Entry::Vacant(entry) =
+                http_recipes.entry(rule.claim.clone())
+        {
+            let recipe = crate::layers::meta::http::decode_request_recipe(entry.key())
+                .ok_or(Error::InvalidRule)?;
+            entry.insert(recipe);
+        }
         let recognition = Recognition::compile(
             rule.recognition
                 .into_iter()
@@ -189,6 +351,16 @@ fn compile_package<Claim>(
     Ok(())
 }
 
+impl Plan<String> {
+    #[cfg(feature = "angular")]
+    pub(crate) fn http_recipe(
+        &self,
+        claim: &str,
+    ) -> Option<&crate::layers::meta::http::RequestRecipe> {
+        self.http_recipes.get(claim)
+    }
+}
+
 pub(crate) fn builtin_roles(
     namespace: &str,
     package: &str,
@@ -200,6 +372,7 @@ pub(crate) fn builtin_roles(
         operator_abi: model::OPERATOR_ABI,
         namespace: namespace.into(),
         revision: 1,
+        http_domain: None,
         descriptors: vec![Descriptor {
             name: slot.into(),
             revision: 1,
@@ -219,5 +392,18 @@ pub(crate) fn builtin_roles(
                 recognition: vec![vec![]],
             })
             .collect(),
+    }
+}
+
+#[cfg(all(test, feature = "angular"))]
+fn http_domain_fixture(revision: u64) -> Package {
+    Package {
+        schema: model::SCHEMA,
+        operator_abi: model::OPERATOR_ABI,
+        namespace: "http-domain".into(),
+        revision,
+        http_domain: Some(model::HttpRoutePolicy::FixedSegments),
+        descriptors: Vec::new(),
+        rules: Vec::new(),
     }
 }

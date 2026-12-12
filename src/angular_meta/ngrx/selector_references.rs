@@ -22,6 +22,7 @@ pub(crate) fn admit(
     classes: &[ClassInitializerEvidence],
     source_id: &str,
     source: &str,
+    tree: Option<&tree_sitter::Tree>,
 ) -> NgRxShape {
     let source_hash = crate::cache::content_hash(source.as_bytes());
     shape.select_sites.clear();
@@ -47,8 +48,14 @@ pub(crate) fn admit(
             };
             (
                 type_reference,
-                super::service_owners::authoritative_service_owner(call, classes, source)
-                    .map(|owner| owner.service),
+                tree.and_then(|tree| {
+                    super::service_owners::authoritative_service_owner(
+                        call,
+                        classes,
+                        tree.root_node(),
+                    )
+                })
+                .map(|owner| owner.service),
             )
         } else {
             let Some(authority) = initializer_store_authority(

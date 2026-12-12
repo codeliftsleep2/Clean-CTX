@@ -11,8 +11,16 @@ pub(crate) struct Package {
     pub operator_abi: u32,
     pub namespace: String,
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_domain: Option<HttpRoutePolicy>,
     pub descriptors: Vec<Descriptor>,
     pub rules: Vec<Definition>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HttpRoutePolicy {
+    FixedSegments,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -29,6 +37,7 @@ pub(crate) struct Descriptor {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Endpoint {
     Declaration,
+    Invocation,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -41,6 +50,17 @@ pub(crate) enum Cardinality {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Output {
     Classification,
+    HttpConsumerToEndpoint(HttpRelationship),
+    HttpEndpoint { domain_revision: u64 },
+}
+
+/// Shadow-only contract. Domain revision is independent of the owning
+/// knowledge package and descriptor revisions.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HttpRelationship {
+    pub domain_revision: u64,
+    pub destination: Endpoint,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

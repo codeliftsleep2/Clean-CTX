@@ -1,0 +1,10 @@
+[
+  {"api":"get","recipe":{"method":"GET","path_argument":0}},
+  {"api":"post","recipe":{"method":"POST","path_argument":0}},
+  {"api":"put","recipe":{"method":"PUT","path_argument":0}},
+  {"api":"patch","recipe":{"method":"PATCH","path_argument":0}},
+  {"api":"delete","recipe":{"method":"DELETE","path_argument":0}},
+  {"api":"head","recipe":{"method":"HEAD","path_argument":0}},
+  {"api":"options","recipe":{"method":"OPTIONS","path_argument":0}},
+  {"api":"request","recipe":{"method":0,"path_argument":1}}
+]

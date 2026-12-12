@@ -18,6 +18,8 @@ The owner is the production distribution root and approves bounded delegations. 
 
 ## Descriptor and publication contract
 
+The owner authorized independently versioned HTTP domain definitions, HTTP consumer and endpoint descriptors, and typed invocation-to-endpoint relationships for Phase B shadow evaluation, subject to PCG reconciliation and document checking. Exact native provenance and independent, authorized project, service and destination-operation binding govern any established result. Method and route compatibility can support a potential match. This authorization covers shadow evaluation. Durable publication, public MCP representation, restore, invalidation and retirement retain their Phase C gates.
+
 Govern stable namespaced domain, entity kind and relationship IDs with immutable revisions. A relationship descriptor binds ordered endpoint constraints, minimum typed proofs, qualification rules, provenance, compatibility and source-owned retirement policy. Reject collisions unless definitions are identically admitted under the same authority. Resolve descriptors before plan activation. Existing built-in descriptors map to the current canonical identifiers and relation enum during shadow work.
 
 Extensible publication needs a consolidated approval for canonical endpoint and relationship identity, persisted provenance, version compatibility and generic MCP representation of recognized and unknown descriptors. Retain a single semantic graph. Publish through existing artifact, projection, checkpoint and workspace index ownership. Pin the original catalog for an in-flight operation. Split native capture compatibility from semantic projection compatibility. Reproject and retire owned facts transactionally while retaining unrelated compatible facts. Restore verifies source, witnesses, producer, profile and descriptor compatibility before publication.
@@ -31,6 +33,8 @@ For the initial HTTP contract, carry exact origin and native witnesses, source a
 Candidate selection starts in the authorized project and service partition and uses domain-compatible operation keys. Record derived dependencies on both source facts, the configuration binding, applicable profile and domain revisions, and the consulted candidate partition. An insertion can change uniqueness and must invalidate relationships that depended on that partition. Use existing publication and replacement ownership to retire impacted relationships, retain unrelated facts, and check compatibility on restore. Cross-root relationships require authorization for each source and the binding in the same operation.
 
 The first fitness fixture uses HTTP method and normalized fixed-length path segments with a bounded candidate bucket. It represents complex runtime route segments as qualified and leaves framework route precedence, decoding, constraints, controller/action composition and configuration acquisition to their proper owners. Governed domain schemas, graph publication and persisted compatibility require the existing protected admission process.
+
+The [Phase C durable HTTP contract](../../../docs/architecture/contracts/http-durable-relationships.md) is the source-owned candidate for protected admission.
 
 ## Permanent fitness requirement for independent knowledge releases
 

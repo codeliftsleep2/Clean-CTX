@@ -32,6 +32,9 @@ struct State {
 }
 
 impl Reader {
+    pub(super) fn admits(&self, owner: &str) -> bool {
+        self.scope.admits(owner)
+    }
     pub(super) fn open(profile: &Path, ticket: Option<PathBuf>) -> Option<Self> {
         let sequence = match &ticket {
             Some(path) => Some(read_ticket(path)?),
@@ -60,7 +63,7 @@ impl Reader {
     }
 
     pub(super) fn pin(&self, source: &str) -> Option<Arc<Shadow>> {
-        if !self.scope.admits(source) {
+        if !self.admits(source) {
             return None;
         }
         let reload = match &self.source {
@@ -100,6 +103,30 @@ impl Reader {
         state.active = Some(Arc::clone(&active));
         Some(active)
     }
+
+    #[cfg(feature = "csharp")]
+    pub(super) fn with_current<R>(
+        &self,
+        snapshot: &Arc<Shadow>,
+        operation: impl FnOnce(&dyn Fn() -> bool) -> R,
+    ) -> Option<R> {
+        match &self.source {
+            Source::Fixed(active) => Arc::ptr_eq(active, snapshot).then(|| operation(&|| true)),
+            Source::Refresh(reload) => {
+                let state = reload.state.lock().ok()?;
+                let ticket_current = || read_ticket(&reload.ticket) == Some(state.ticket);
+                if !state
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, snapshot))
+                    || !ticket_current()
+                {
+                    return None;
+                }
+                Some(operation(&ticket_current))
+            }
+        }
+    }
 }
 
 fn read_ticket(path: &Path) -> Option<u64> {
@@ -124,4 +151,26 @@ fn read_ticket(path: &Path) -> Option<u64> {
         return None;
     }
     text.parse::<u64>().ok().filter(|ticket| *ticket > 0)
+}
+
+const APPROVAL_FILE_BYTES: u64 = 1_048_576;
+
+pub(super) fn read_approval_file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_slice(&read_approval_bytes(path)?).ok()
+}
+
+pub(super) fn read_approval_bytes(path: &Path) -> Option<Vec<u8>> {
+    if !crate::pcg::trusted_catalog_input(path, false) || !path.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(APPROVAL_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > APPROVAL_FILE_BYTES {
+        return None;
+    }
+    Some(bytes)
 }

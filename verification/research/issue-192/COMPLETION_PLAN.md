@@ -41,6 +41,19 @@ Report at substantive integration boundaries or when a genuine blocking decision
 
 ## Phase C — Scoped durable publication, restore and retirement
 
+### Canonical ownership and execution deduplication
+
+| Responsibility | Previous overlap | Canonical owner and disposition |
+| --- | --- | --- |
+| TypeScript syntax acquisition for RxJS and HTTP | Core captures and Rx extraction each parsed the source. | The existing capture pipeline supplies its tree to semantic compilation and standalone Rx extraction. Rx keeps its framework traversal. The fallback remains for callers supplying invocation evidence without a tree. Preserve marker and capture parity. |
+| HTTP argument evidence | Each applicable catalog slot selected and decoded its arguments again. | The HTTP shadow operation uses the existing native positional selector and literal decoder once per demanded argument slot and invocation. Equivalent descriptors retain their individual outcomes. |
+| HTTP route comparison | Equivalent descriptor slots compared the same request against the same endpoint buckets. | The batch reuses the existing bounded buckets and shares one comparison per invocation, domain revision, method and path under the pinned binding. Preserve per-descriptor diagnostics and partition dependencies. |
+| Publication, invalidation and restore | HTTP shadow owned temporary candidate data only. | The protected path attaches receipts to canonical source coverage and its SQLite checkpoint. Reverse subscriptions track both source and deployed route partitions, including empty buckets. Operative admission and focused lifecycle verification remain outstanding. |
+
+The mixed-artifact control now combines two equivalent descriptors, a partially overlapping recipe, an incompatible native version and an irrelevant dispatch. It requires three literal selections and two route comparisons, with two potential outcomes and one incomplete outcome. The parse controls exercise both compiler and standalone entry points.
+
+NgRx selector declarations, callable service ownership and legacy discriminant binding now also consume the core TypeScript tree. The lexical binders and exact declaration spans retain their existing authority. The selector-reference projection uses the same tree for service attribution. Source-only compatibility entry points and distinct NgRx traversals remain where their inputs or responsibilities differ. The existing public selector, service-dispatch and legacy discriminant regressions cover parity. Operator receipts are pending. PCG reconciliation and document checking remain outstanding for protected publication.
+
 **Groups 5–6.**
 
 - Use existing semantic artifacts, workspace indexes and durable stores as owners. Carry catalog/package/descriptor provenance through scoped projection compatibility. Keep native evidence compatible across projection-only changes.
@@ -49,6 +62,116 @@ Report at substantive integration boundaries or when a genuine blocking decision
 - For HTTP-derived relationships, track dependencies on both source facts, the binding, the applicable profile and domain revisions, and the consulted candidate partition. Verify that insertions affecting uniqueness and edits to those inputs re-evaluate only affected relationships. Use the existing graph and replacement owners to preserve unrelated compatible facts.
 
 **Exit evidence.** The focused lifecycle batch proves no mixed-generation publication, coherent failure/retry, precise fact retirement, unrelated fact preservation, and restore refusal for incompatible or revoked provenance. Reconcile affected protected decisions and run the established document checker before applicable publication. Shadow and verification work proceed while admission is pending.
+
+The operator reported the incomplete HTTP demand regression green. Phase C preparation now routes the HTTP package witness through the existing file dependency owner and exposes both consulted route buckets to the shadow observer, including empty buckets. The artifact regression checks the two empty observations. Durable dependency ownership requires the protected identity and persisted-provenance contract, plus verified ASP.NET version and deployment-operation evidence for established relationships.
+
+The existing compatibility boundary now checks file dependencies again before adopting a restored or replayed projection, ahead of IR and cache updates. Delta acceptance checks those dependencies before committing its durable transition. Workspace refresh selects and retracts root owners and their cross-root dependents under one index write lock. A currentness batch reads an exact dependency path once and still compares every owner's expected revision independently.
+
+C# reconciliation now resolves directory partitions once per compilation generation and shares the collected native units between class resolution and the dependency footprint. The existing partition lookup identifies source peers. It supplies neither evaluated compiler references nor reference-pack ownership, so those capabilities remain implementation work under the owner directive.
+
+The native adapter now decodes MSBuild evaluation output for one explicit target, including evaluated Compile membership and ReferencePath metadata. Shadow enrollment can pin an evaluation using the optional evaluated_references path and SHA-256 byte array. Package and reference-pack compile versions retain distinct types. Duplicated assembly names refuse selection. The trace records reference candidates while the attribute-to-assembly proof remains unavailable. [MSBuild evaluation format](https://learn.microsoft.com/en-us/visualstudio/msbuild/evaluate-items-and-properties). [SDK reference-pack metadata](https://github.com/dotnet/sdk/blob/main/src/Tasks/Microsoft.NET.Build.Tasks/ResolveTargetingPackAssets.cs).
+
+The operator reference-evidence collector now uses a Roslyn analyzer inside the selected build. It requests exact attribute constructor symbols from the compiler semantic model, joins them to a unique loaded portable reference, and emits the exact source bytespan, source revision, assembly identity and revision. Requested attribute identities come from a separate demand file. The analyzer does not execute referenced assemblies. The operator build and the native receipt join are pending. [Roslyn compiler APIs](https://learn.microsoft.com/en-us/dotnet/api/microsoft.codeanalysis.csharp).
+
+The shadow reader now joins the compiler occurrence to the pinned evaluated reference by exact source revision, attribute span and type, assembly path and image hash. A separate opt-in ASP.NET runtime collector reads registered controller actions through EndpointDataSource without invoking handlers. The shadow joins that registration by service, compiled image hash, assembly identity and exact operation signature, after independently checking the route candidate. It reports a captured deployment match rather than current service coverage. Duplicate operation registrations, stale images and wrong services cannot supply that outcome. A focused Rust control uses a compiled C# source artifact and controlled receipt data. Actual collector execution remains operator-owned.
+
+The protected Phase C candidate must bind each admitted relationship to the exact source-owned invocation, endpoint declaration, binding revision, profile and descriptor revisions, domain revision and consulted partition keys. Each key must identify the authorized workspace/project and service together with the operation and qualification bucket. Empty buckets are dependencies because later insertions can change uniqueness. Same-owner replacements and checked restore belong to the existing workspace projection and durable compatibility owners. A stale or revoked relationship must fail admission without removing independently compatible facts. The shadow's existing destination-file bucket is evidence about one artifact. It cannot stand in for a complete project/service partition.
+
+The candidate comparison now uses evaluated MSBuild project and target identity when available and reports how many of the evaluated source members the current batch contains. A file-only comparison remains explicit. Overflow is scoped to the consulted method and qualification buckets. A saturated GET bucket leaves an unrelated POST comparison usable. Empty and saturated observations have distinct representations.
+
+The owner authorized Phase C implementation. The current host has no PCG knowledge tool. The on-disk PCG profile and debug binary are present, with no current reconciliation or document checker receipt established here. The remaining inputs for established HTTP publication are a verified C# compilation reference and package/version witness plus independent deployment-operation binding. The authorized binding configuration and same-route comparison cannot supply either missing proof.
+
+The implementation now joins evaluated project membership, Roslyn source and reference bytes, and independently observed runtime registration. It qualifies project and service coverage before issuing combined source/registration partition revisions. Protected persistence checks the catalog ticket and the PCG contract and registries again before commit. A changed partition retires its subscribers in the same SQLite transaction. Restore requires current proof of the stored claim and protected contract. The operator has yet to run the SDK collector and focused Rust lifecycle batch for this working tree. The source-owned contract is still proposed, and the MCP query surface has no admitted HTTP relationship representation.
+
+The operator-owned lifecycle verification batch records SDK capture, focused Rust tests and Clippy results in a fresh directory. Run it from the repository root:
+
+~~~powershell
+pwsh -NoProfile -File verification/research/issue-192/Invoke-PhaseCVerification.ps1 -OutputRoot (Join-Path (Resolve-Path .) ('target/issue-192-phase-c-' + [Guid]::NewGuid().ToString('N')))
+~~~
+
+The equivalent individual commands are available for bounded reruns:
+
+~~~powershell
+pwsh -NoProfile -File verification/research/issue-192/csharp-reference-evidence/Invoke-Capture.ps1 -OutputRoot (Join-Path (Resolve-Path .) ('target/issue-192-csharp-' + [Guid]::NewGuid().ToString('N')))
+cargo test --all-features --lib issue_192_dependency_batch_preserves_each_expected_revision
+cargo test --all-features --lib issue_192_compatible_publication_refuses_changed_dependency_and_allows_retry
+cargo test --all-features --lib issue_192_durable_baseline_rolls_back_a_stale_dependency_replacement
+cargo test --all-features --lib older_in_flight_restore_cannot_replace_newer_same_owner_publication
+cargo test --all-features --lib issue_192_restore_rechecks_changed_dependency_before_installing_live_state
+cargo test --all-features --lib issue_192_restore_rechecks_changed_owner_before_installing_live_state
+cargo test --all-features --lib requested_root_refresh_retracts_proven_cross_root_dependents
+cargo test --all-features --lib cross_file_exact_call_is_file_order_independent
+cargo test --all-features --lib issue_192_csharp_partition_observations_are_reused_only_within_one_lookup
+cargo test --all-features --lib issue_192_evaluated_references_distinguish_packs_and_packages
+cargo test --all-features --lib issue_192_evaluated_project_coverage_detects_new_csharp_sources
+cargo test --all-features --lib issue_192_csharp_attribute_receipt_requires_exact_occurrence_and_revision
+cargo test --all-features --lib issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revision
+cargo test --all-features --lib issue_192_reconciled_http_facts_follow_canonical_owner_replacement
+cargo test --all-features --lib issue_192_protected_authority_requires_current_governed_whole_source
+cargo test --all-features --lib issue_192_durable_http_empty_partition_retires_only_subscribers_and_rolls_back
+cargo test --all-features --lib issue_192_http_restore_receipt_requires_current_binding_authority_and_partitions
+cargo test --all-features --lib semantic_catalog_http_recipe_slots_change_across_sqlite_activations
+cargo test --all-features --lib semantic_catalog_receipt_reproves_claim_after_compatible_activation_only
+cargo test --all-features --lib semantic_http_batch_comparison_uses_artifact_facts_and_refuses_overstatement
+cargo clippy --all-features --lib --tests -- -D warnings
+~~~
+
+For independent collection, append `-CompilerOnly` to the SDK capture command. It writes the evaluated project, compiler receipts, and compiled image pin without executing the fixture. From that fresh output directory, the runtime collector can use the pinned image directly:
+
+~~~powershell
+$pin = Get-Content -Raw -LiteralPath (Join-Path $captureRoot 'evaluated-references-enrollment.json') | ConvertFrom-Json
+$imageHash = [Convert]::ToHexString([byte[]]$pin.compiled_image.sha256)
+pwsh -NoProfile -File verification/research/issue-192/csharp-reference-evidence/Invoke-DeploymentCapture.ps1 -FixtureAssembly $pin.compiled_image.path -ImageSha256 $imageHash -ManifestPath (Join-Path $captureRoot 'deployment.json')
+~~~
+
+`$captureRoot` is the absolute output directory from the compiler-only invocation. Use the combined command for the enrollment file with both pins and the compiler-to-registration comparison. Normal Clean-CTX acquisition consumes enrolled files and can return a qualified comparison with compiler evidence alone.
+
+The operative admission proposal adds the corpus row `docs/architecture/contracts/http-durable-relationships.md,AUTH.HTTP_DURABLE_RELATIONSHIPS` and the protection row `AUTH.HTTP_DURABLE_RELATIONSHIPS,statement,,whole`. The [proposed whole-source contract](../../../docs/architecture/contracts/http-durable-relationships.md) has SHA-256 `c8d25aa1a2394b59fb31ffd4e2ebfb0418dbd9f2d953d40d1501ce2fec884d4f` at this review point. This fingerprint identifies the proposed text. The grant must bind the descriptor of the exact operative candidate and its accepted predecessor.
+
+The owner directed Agent MaxHeadRoom to prepare the operative declaration and both candidate rows in the worktree. The declaration uses `status: IMPLEMENTED` because the production authority lookup requires an implemented whole-source authority. The former `PROPOSED` text has the fingerprint above. The operative source has SHA-256 `bd804b4ba660830e6230ad1336491f8432e36db2aac69ab46282d197f572902b`. With the existing owner document profile selected, the operator obtains the descriptor with `& .\target\debug\clean-ctx.exe pcg documents describe --profile (Resolve-Path -LiteralPath .\.clean-ctx\pcg-documents\profile.json).Path`. Review `descriptor.predecessor_generation`, the accepted state digest, `descriptor.proposed_state_digest`, and `digest` from that execution. The owner alone records the exact grant. The follow-up checker needs the complete current context for `AUTH.HTTP_DURABLE_RELATIONSHIPS`, including its controlling revisions. The predecessor generation and grant digest require the operator receipt.
+
+After owner admission, capture the reconciled context through the existing bounded operator client:
+
+~~~powershell
+$repo = (Resolve-Path .).Path
+$ownerProfile = (Resolve-Path -LiteralPath .\.clean-ctx\pcg-documents\profile.json).Path
+$pcgOutput = Join-Path $repo ('target/issue-192-pcg-' + [Guid]::NewGuid().ToString('N'))
+$requests = "$pcgOutput.requests.json"
+$authorities = @(
+    'AUTH.HTTP_DURABLE_RELATIONSHIPS', 'AUTH.SEMANTIC_MODEL',
+    'AUTH.DURABLE_COMPATIBILITY', 'AUTH.PERSISTENCE_RECOVERY'
+)
+$queries = @($authorities | ForEach-Object {
+    @{ workspaceRoot = $repo; mode = 'context'; id = $_; maxNodes = 128; maxEdges = 512 }
+})
+[IO.File]::WriteAllText($requests, (ConvertTo-Json -InputObject $queries -Depth 4))
+& .\verification\pcg-175\invoke-workspace-knowledge.ps1 -WorkspaceRoot $repo `
+    -Profile $ownerProfile -Binary .\target\debug\clean-ctx.exe `
+    -Requests $requests -OutputRoot $pcgOutput -LaunchDirectory $repo
+~~~
+
+Reconciliation requires the admitted HTTP node, its exact source revision, complete context, and the typed links to the three controlling authorities. Compare those authorities and their relevant chains with the predecessor before relying on the new contract.
+
+### Phase C verification receipts
+
+The operator reported all 20 focused Rust tests passing and the subsequent Clippy run passing after the production-build fixes. The standalone SDK receipt under `target/issue-192-csharp-6344fae4005a49728d66e8df46f98dae` records SDK 10.0.300, a `net8.0` target and a .NET 8.0.27 runtime. The evaluated project, compiler SARIF, compiled image and deployment manifest all match their enrollment hashes. The manifest records the single `GET orders/{id}` registration for `OrdersController::Read(System.Int32)`.
+
+The owner authorization receipt `target/issue-192-pcg-authorize-703a375f1d0a41c1b394275820595705.json` records digest `42232bbde880f63cbbdc46b7cdced1e53ed4f129f298de685e7b8cc73d4b4f01`, bound to predecessor generation `ec348d39921945ef985def450b714570c50507d8753abddac2d094e36dfe89ac` and proposed state digest `55052356b348c4b29fdfa808ec26615bd6c7a1feb993689a8c7394d058541259`. Comparison of the descriptor's protected views found the addition of one unit and its whole-source component. Reconciliation receipt `target/issue-192-pcg-3159a459326b4377a8936e0ac0c61e48/receipt.json` confirms ready, current and complete contexts at generation `f5ba1c0c5af57b76e9f8e47335942123ded0b948dc2701365ea8eb9d7b9b735b`, including HTTP revision `eb6cfc741db309ac7ea5b5e0bfde9f3681c23a8b91e02179ae5feaa804931b27` and the three reviewed `CONSUMES_AUTHORITY` links. This receipt verifies admission and document checking. Production HTTP publication, restore and retirement still require end-to-end evidence under the admitted contract.
+
+Run the production stdio lifecycle check from the repository root:
+
+~~~powershell
+cargo build --all-features --bin clean-ctx
+if ($LASTEXITCODE -ne 0) { throw 'Clean-CTX binary build failed' }
+$fixture = Join-Path (Resolve-Path target).Path ('issue-192-http-live-' + [Guid]::NewGuid().ToString('N'))
+$capture = (Resolve-Path target/issue-192-csharp-6344fae4005a49728d66e8df46f98dae).Path
+& .\verification\research\issue-192\Prepare-PhaseCHttpFixture.ps1 -CaptureRoot $capture -OutputRoot $fixture
+python .\verification\research\issue-192\verify_http_lifecycle.py --binary .\target\debug\clean-ctx.exe --fixture $fixture --owner-profile .\.clean-ctx\pcg-documents\profile.json
+~~~
+
+The check uses a new SQLite store and the already captured SDK inputs. It asserts protected publication with both partition subscriptions, independent proof on cold restore, refusal after changing a disposable runtime receipt, and scoped owner retirement through `delete_context`. The latter must preserve the endpoint's unrelated canonical checkpoint. The focused Rust batch covers rollback and partition-driven retirement separately. Retain the `lifecycle/receipt.json` path on success or the corresponding `lifecycle` directory on failure.
+
+The first production stdio run activated the catalog and timed out during server startup. The rerun completed under the admitted contract. Receipt `target/issue-192-http-live-c691ecde5bdc4b499c891bd22a2a783b/lifecycle/receipt.json` records all five checks passing on binary SHA-256 `3e0e83d969ad40702a176acd68bce7a4b360f0b5504caa0d728427b3f331f118`. The initial publication captured one relationship with two partition subscriptions. A separate process reproved it on cold restore. The stale runtime run established no live relationship and preserved both checkpoints. After owner retirement the database contained only the unrelated `Program.cs` checkpoint and zero reverse subscriptions. All four servers exited normally with status 0. This closes the scoped Phase C lifecycle gate.
 
 ## Phase D — Family cutovers, retirement and permanent acceptance
 
@@ -167,6 +290,72 @@ The C# capture query now keeps exact sole positional plain-string argument spans
 
 These slices supply producer-side evidence for the next HTTP join batch. They do not establish action registration, exact ASP.NET package version, deployed service binding, or runtime destination. HTTP evidence is not persisted. Independent policy and dependency ownership for composed facts remain protected work. Spring remains a third-framework candidate with a native annotation-identity gap. Select the third framework after production-native evidence is available. The focused producer and query-compatibility controls are queued for the next phase verification batch.
 
+### HTTP composition with native inputs
+
+Both producer slices now lower methods to one shared internal HTTP vocabulary. TypeScript translates framework method names and preserves the case of an explicit method token. ASP.NET translates an already resolved verb attribute. The tracked join uses facts from the real Angular and ASP.NET artifact fixtures, with controlled service, profile and domain bindings. It keeps the missing ASP.NET framework version explicit, so even an exact configured action in the fixture remains a potential match. The existing synthetic binding control still exercises the fully proved case.
+
+The join control records the consulted project, service, domain, method and arity key before lookup, including an empty bucket. Adding the GET endpoint re-evaluates the consumer that depended on that empty bucket. The POST consumer keeps its separate dependency. This is an operation-local dependency control. Durable reverse dependency ownership, publication and configuration admission remain open. The native artifact join and existing producer and indexing controls are queued for the consolidated phase batch.
+
+### Shared HTTP path and route qualification
+
+The producer slices now attach shared HTTP shapes. Angular preserves written paths and identifies the literal absolute-path subset eligible for bounded lookup. ASP.NET preserves exact written templates and supplies fixed arity only for literal and single required parameter segments. Encoding, token replacement, constraints, optional segments and catch-alls remain unqualified in this domain slice. The tracked join checks the unqualified-template partition for the same project, service, domain revision and method before a fixed-arity lookup. It records that dependency even when the partition is empty. An unqualified template can affect uniqueness in its own partition. Unrelated projects and methods stay outside the affected set.
+
+The existing C# project partition selects an authorized root or a directory containing a single project file. It does not supply evaluated ASP.NET references or a package version. The exact dependency input for version applicability remains open. The updated native fixture includes both an encoded consumer path and a constrained action template. The focused controls await the consolidated phase run.
+
+### HTTP invocation context and route composition
+
+Angular request evidence now runs over the existing syntax walk independently of RxJS initializer rendering. The native instance boundary admits direct instance fields, method bodies and nested lexical arrows. Static contexts, constructor bodies, computed member names and ordinary nested functions do not supply that instance proof. Exact receiver evidence is reused per class and written receiver. The request retains a known verb with a dynamic path, a known path with a dynamic verb, and the optional execution qualifier independently. The bounded join control selects compatible inputs while the producer retains partial facts.
+
+ASP.NET now retains method and action evidence when route arguments cannot be interpreted. One exact class route prefix can compose with a relative action template, with both literal spans retained. Absolute and application-rooted templates override the class prefix. Ambiguous prefixes and unsupported arguments remain unqualified. The tests exercise the original producer contracts, the native join, and the scoped candidate index after these changes.
+
+The requested operator batch is queued with these commands:
+
+~~~powershell
+cargo test --all-features --lib semantic_http_
+cargo test --all-features --lib semantic_rule_candidates_
+cargo test --all-features --lib ci_runtime_complete_
+~~~
+
+Runtime profile admission, deployment binding, durable candidate-partition invalidation and protected descriptor reconciliation remain open. The next independent coverage work includes additional native receiver acquisitions and endpoint forms while those gates are outstanding.
+
+The operator reported two RED query-registration controls. The frozen TypeScript fixture still had obsolete NgRx selector import captures and lacked the namespace-member selector capture used by the production lexical-binding path. The fixture delta was limited to those patterns. A static comparison confirmed exact equality with the assembled TypeScript and C# definitions. The operator then reported the focused `ci_runtime_complete_` rerun green. Individual counts and timings were not supplied.
+
+### Direct Angular injection receiver evidence
+
+The shared HTTP domain now owns typed request recipe projection. Angular native extraction and the SQLite activation control use the same operator. The activation control now derives the client identity and package version from compiled Angular artifacts for both fixture releases. It joins each request to the exact captured invocation span and applies the active recipe to captured arguments. A spread in the revised method slot leaves the independently proved path intact. The control still uses an existing classification slot as a private carrier for the typed recipe. Runtime verification remains queued for the Phase B gate.
+
+The owner approved the HTTP domain and typed relationship descriptor for shadow evaluation. The SQLite control now uses the invocation-to-declaration HTTP descriptor, including an independent domain revision. The compiler validates descriptor shape, recipe and supported recognition operands. Dispatch refuses a classification request or incompatible domain revision before requesting evidence. PCG reconciliation, document checking and runtime shadow composition with deployment-binding evidence remain open. The final verification batch remains queued.
+
+The opt-in Angular HTTP observer now pins the enrolled catalog, indexes the compilation's existing invocation evidence by exact span, and compares version-qualified catalog recipes with compatibility producer facts. It dispatches on the proved client type and the written member, and visits only the bounded rule bucket for that dispatch key. Duplicate invocation spans cannot supply evidence. The compiler retains typed recipes, so observation performs no JSON decoding or additional native capture. This is consumer recipe comparison. Endpoint binding and relationship composition in the running shadow path remain open.
+
+The observer now checks the invocation view's native source revision before joining a span. The HTTP composition control records both fixed and unqualified candidate partitions even when an unqualified route blocks uniqueness. Fixed path compatibility checks arity and segment eligibility through the domain shape. ASP.NET normalizes an application-rooted class prefix before composing a relative action route while retaining the exact written prefix evidence.
+
+The native Angular producer can now supply a witnessed receiver and written member for an API absent from the embedded recipes. Such an occurrence has no compatibility method or path. The catalog can supply those projections only through an applicable recipe. The SQLite control adds a fixture API in the newer revision and exercises it through the same receiver and invocation evidence path.
+
+The C# capture now preserves whether an attribute has an explicit target specifier in the existing parse. The bounded ASP.NET endpoint producer refuses explicit targets until target-specific semantics are implemented. A return-target verb attribute cannot supply action evidence. Existing compatibility projections retain their prior behavior and the frozen query fixture includes the new private capture.
+
+The HTTP composition control now retains the compatible endpoint and exact configuration occurrence on a potential match. This preserves the two evidence sources without upgrading the outcome to an established relationship. The native artifact control checks that the expected action survives qualification when the ASP.NET version remains unavailable.
+
+The catalog now admits a declaration-owned HTTP endpoint descriptor independently from the consumer relationship descriptor. It requires a domain revision and validates the case-sensitive method claim before activation, even for generic claim consumers. The focused control checks mismatched endpoint shapes, incompatible domain revisions and independent native proof refusal. Runtime binding and composition remain open.
+
+Endpoint descriptor dispatch now reaches the trace-enabled C# shadow at the current publication boundary. It selects the enrolled descriptor by exact resolved attribute identity and pins the plan once for the source batch. The present C# receipt proves external type identity but lacks exact package ownership and version evidence, so the catalog records a refusal and preserves the independently established action, method and template diagnostics. The dispatch index excludes unrelated attribute identities.
+
+The binding control now uses a captured configuration file revision from the existing dependency receipt. Replacing that configuration invalidates the old binding before any endpoint partition lookup. This verifies the revision join for a controlled binding. Production still needs a source that independently authorizes the project, service and destination operation.
+
+The trace-enabled native Angular request facts now travel through the owned meta-layer evaluation and the existing compilation artifact. The native cross-language join control consumes those facts directly from the compiled artifact without invoking the Angular extractor again. The transport is private and ends with the artifact. It installs no durable index or public graph edge.
+
+Angular request facts also retain the exact package manifest identity and content revision that supported framework applicability. The artifact control checks the receipt and confirms that a manifest edit makes the retained capture ineligible, even when the effective version text remains identical.
+
+The Angular compatibility profile and SQLite recipe control now compile into the same typed request recipe and share method and argument-slot validation. The control uses the existing activation and immutable plan path to change method and path positions across two exact-version revisions in one executable. It projects arguments through the existing spread-aware selector and checks that an invalid third recipe cannot replace the active head. The control uses supplied native evidence outcomes. Production HTTP activation still requires an admitted HTTP descriptor, real native dispatch integration and lifecycle coverage. The focused catalog batch includes this control under the `semantic_catalog_http_` filter.
+
+The two HTTP reference profiles now share one compilation boundary for complete decoding and identity validation. It refuses empty profiles, blank or duplicate identities, and unsupported method tokens while preserving the existing ASP.NET registration order. The Angular profile also refuses a recipe that reuses one argument slot as both method and path. Focused coverage is queued with the HTTP batch. This boundary compiles embedded definitions and does not grant runtime catalog authority.
+
+The embedded HTTP reference profiles now hold the Angular API-to-method and argument-slot recipes and the ASP.NET attribute-to-method mapping. The ASP.NET compatibility projection and known-external identity vocabulary consume the same profile. Bootstrap argument projection and HttpClient request projection share the exact positional selector, which refuses a slot at or after a spread and preserves earlier slots. The profile tables compile once and reject duplicate identities. They are embedded compatibility definitions. Version-governed activation through the catalog remains open. Keep the native receiver and route proof algorithms as specialized evidence producers while the framework mappings move to governed definitions.
+
+The HTTP operation now recognizes a readonly initializer that calls the exact Angular inject export with the exact HttpClient value token. It checks both through the already retained TypeScript snapshot and reuses the native package-entry checks. It caches the resulting receipt or refusal once per class and written receiver. Request facts keep the token span and the injector callee span independently of method, path and call occurrence. The presentation extractor shares the direct-call shape check while retaining its existing rendering role.
+
+The producer and join fixtures cover an aliased genuine injector, a local lookalike and a writable initializer. The real artifact join expects all consumers of the changed GET partition, including the directly injected receiver. These new assertions are queued with the focused HTTP batch. The workspace dependency record remains file-based. Admission of typed partition identities and their durable reverse ownership remains open.
+
 The expanded native inventory now covers the TypeScript, C#, Java and Rust family index. Its schema tracks implementation, outcome, limitation and execution evidence separately. Framework inventory claims that require authoritative evidence must cite native obligations with complete implementation, authoritative outcomes and recorded verification. The newly enumerated families are explicit inventory scope, and their unresolved subforms remain follow-on work. The gate runs in tracked tests outside steady-state semantic execution.
 
 The TypeScript native adapter also admits directly grouped and namespace-grouped callees through the existing lexical resolver. The operation retains the full written invocation span and the inner exact reference span. The regression contrasts equivalent grouping with sequence expressions and optional receivers. Rust test execution remains queued for the phase batch.
@@ -176,6 +365,18 @@ The next batched verification includes three related changes. The optional-chain
 The native coverage matrix now includes TypeScript invocation obligations and their current proof limits. The grammar uses call_expression for both ordinary calls and tagged templates. The demanded native call adapter requires the ordinary argument-list node before acquiring positional proof. It also refuses an unqualified retained call facet when the selected call or its immediate callee carries optional chaining. This guard runs only for selected call sites. Separate written and lexical observations remain available through their existing paths. Focused controls contrast ordinary and tagged forms and contrast ordinary, optional receiver and optional invocation forms for the same export. These controls are queued for the phase batch. Tagged-template authority, full optional evaluation guards and overload binding remain open.
 
 The owner directed permanent version-aware language and framework coverage accountability. The [initial coverage inventory](../../../docs/semantic-coverage/README.md) and its native matrix establish the first obligations for Angular, ASP.NET and Spring migration. Phase B family acceptance now requires evidence-backed dispositions for applicable constructs within the declared versions and recognition scope, including unsupported forms and inherent static limits. Broader inventory debt carries forward without blocking independent catalog or lifecycle work. The grammar and traceability gate and the quoted-key equivalence control are queued for the next phase verification batch.
+
+### HTTP shadow at the current hydration artifact boundary
+
+The operator reported `semantic_http_angular_artifact_uses_native_package_and_exact_written_path` green on 2026-12-12. This covers exact Angular package and path evidence, including refusal after a package manifest edit. The receipt covers that focused regression. The consolidated Phase B gate still needs its remaining execution receipts.
+
+The operator subsequently reported both focused HTTP batch and SQLite recipe-activation regressions green, along with strict Clippy. The subsequent demand-order change skips endpoint indexing when the projected method or path is missing. These receipts precede that change.
+
+The owner-approved HTTP shadow now has a batch composition path. Hydration checks that all compiled source revisions are current before evaluating a mixed batch. The compiler retains private HTTP facts from the same TypeScript invocation evidence and C# class resolution used by its meta pass. The join pins one catalog epoch, checks the Angular package manifest revision once per manifest, selects the configured destination owner and revision directly, and builds at most one bounded method/arity index per requested destination artifact. It reports both consulted partitions with their invocation and deployment coordinates, including empty buckets within an available destination artifact. Missing input, unqualified routes, ambiguous candidates and candidate overflow remain distinct shadow outcomes.
+
+The route policy now comes from an independently versioned HTTP domain package admitted through the existing catalog. Framework descriptors reference an exact active domain revision. The compiler refuses a profile with a missing domain, a domain package that also declares framework rules and competing definitions of the same domain revision. The domain package uses the root-approved catalog path. The runtime supports the bounded fixed-segment comparison policy.
+
+Trusted enrollment can bind an exact written invocation and domain revision to a scoped project, service and destination declaration. An exact route and binding can support a potential match in the mixed batch. Established identity still requires complete current endpoint authority, exact ASP.NET package/version evidence and independent deployment-operation proof. The new tracked batch control feeds both compiled artifacts through the same pinned catalog comparison and exercises potential, stale, unqualified and empty-partition outcomes. These receipts are operation-local. Durable reverse dependency ownership, graph publication and restore remain Phase C work.
 
 The live PCG knowledge endpoint and external GitHub authentication were unavailable in the recorded work. Complete graph reconciliation, document checking and applicable protected admission before publication. The protected surfaces are native proof ownership, delegated trust and revocation behavior, durable compatibility and retirement, and any new public descriptor, identity or MCP representation. Their existing authorities remain operative. Do not infer a new grant from this plan.
 

@@ -12,6 +12,10 @@ fn decode_claim(claim: &str) -> Option<String> {
     Some(claim.to_owned())
 }
 
+#[cfg(feature = "angular")]
+#[path = "catalog_http.rs"]
+mod http;
+
 fn fixture(revision: u64, version: &str, result: &str) -> (Revision, Vec<u8>) {
     let mut package = builtin_roles(
         "example",

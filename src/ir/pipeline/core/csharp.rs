@@ -1,7 +1,7 @@
 //! Structured C# declaration identity and Class base-list lowering.
 
 use super::{CapturedNode, CoreOp, PassContext};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Compilation-local source declarations, recorded before provenance is projected away.
 #[derive(Debug, Default)]
@@ -9,10 +9,16 @@ pub(crate) struct CSharpDeclarationInputs {
     pub methods: HashMap<(usize, usize), (String, String)>,
     pub class_arities: HashMap<(usize, usize), usize>,
     pub attribute_strings: HashMap<(usize, usize), (usize, usize)>,
+    pub explicitly_targeted_attributes: HashSet<(usize, usize)>,
 }
 
 impl CSharpDeclarationInputs {
     pub(super) fn collect_attribute_strings(&mut self, captures: &[CapturedNode]) {
+        self.explicitly_targeted_attributes = captures
+            .iter()
+            .filter(|cap| cap.name == "csharp.attribute_explicit_target")
+            .map(|cap| (cap.start_byte, cap.end_byte))
+            .collect();
         let owners: HashMap<_, _> = captures
             .iter()
             .filter(|cap| cap.name == "csharp.attribute_string_owner")

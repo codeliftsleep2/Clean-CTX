@@ -177,6 +177,9 @@ pub const CS_SEMANTIC_QUERY: &str = r#"
             . (attribute_argument
                 . (string_literal . (string_literal_content) @csharp.attribute_string .) .)
             .)) @csharp.attribute_string_owner
+    (attribute_list
+        (attribute_target_specifier)
+        (attribute) @csharp.attribute_explicit_target)
 "#;
 
 pub const CS_CALL_QUERY: &str = r#"

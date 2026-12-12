@@ -48,10 +48,7 @@ impl SemanticSnapshot {
             && self
                 .authority
                 .admits_semantic_projection(&self.edges, registrations_enabled)
-            && self
-                .dependencies
-                .iter()
-                .all(|dependency| dependency.is_current())
+            && crate::layers::meta::semantic::SemanticDependency::all_current(&self.dependencies)
     }
 }
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -64,7 +61,19 @@ pub(crate) struct DurableSemanticSnapshot {
     pub edges: Vec<DurableSemanticEdge>,
     #[serde(default)]
     pub dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "durable_http_receipts::decode_http_observations"
+    )]
+    pub http_observations:
+        Vec<crate::semantic_intelligence::catalog::shadow::http::DurableHttpObservation>,
 }
+
+#[cfg(all(feature = "angular", feature = "csharp"))]
+#[path = "durable_http_receipts.rs"]
+mod durable_http_receipts;
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct DurableSemanticEdge {
@@ -110,6 +119,8 @@ impl DurableSemanticSnapshot {
             authority: Default::default(),
             edges: edges.iter().map(DurableSemanticEdge::from).collect(),
             dependencies: dependencies.to_vec(),
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            http_observations: Vec::new(),
         }
     }
 
@@ -266,11 +277,11 @@ impl super::McpState {
             let alias = self.get_or_create_alias(file_path.to_string());
             let mut ir = canonical.ir;
             ir.file_id.clone_from(&alias);
+            self.publish_compatible_semantic_projection(&alias, file_path, semantic)?;
             self.ir_context_lock()
                 .load_ir(ir, Some(canonical.source_hash));
             self.remember_persisted_path(&alias, file_path);
             self.remember_context_fidelity(&alias, canonical.fidelity);
-            self.publish_compatible_semantic_projection(&alias, file_path, semantic)?;
             self.llm_text_cache_lock().remove(&alias);
             Ok::<_, String>(())
         })?;
@@ -362,6 +373,18 @@ impl super::McpState {
     }
 
     pub(crate) fn publish_compatible_semantic_projection(
+        &self,
+        alias: &str,
+        file_path: &str,
+        projection: crate::mcp::compatibility::validator::CompatibleSemanticProjection,
+    ) -> Result<(), String> {
+        if !projection.dependencies_current() {
+            return Err("Semantic dependency changed before compatible publication".into());
+        }
+        self.publish_committed_semantic_projection(alias, file_path, projection)
+    }
+
+    pub(crate) fn publish_committed_semantic_projection(
         &self,
         alias: &str,
         file_path: &str,
