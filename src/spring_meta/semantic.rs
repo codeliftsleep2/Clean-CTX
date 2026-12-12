@@ -69,40 +69,41 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
         }
     }
 
-    // Method-level mappings: scan the class body for @GetMapping, @PostMapping,
-    // @PutMapping, @DeleteMapping, @PatchMapping (same pattern as extract_annotations).
-    if fidelity != Fidelity::Low {
-        if let Some(class_body_start) = find_class_body_open(raw_class) {
-            if let Some(body_end) =
-                crate::meta_util::find_matching_brace(&raw_class[class_body_start..], '{')
-            {
-                let body = &raw_class[class_body_start..];
-                let body_inner = &body[..=body_end.min(body.len().saturating_sub(1))];
-                for (_method_name, anno_kind, arg) in collect_method_annotations(body_inner) {
-                    if matches!(
-                        anno_kind,
-                        AnnotationKind::GetMapping
-                            | AnnotationKind::PostMapping
-                            | AnnotationKind::PutMapping
-                            | AnnotationKind::DeleteMapping
-                            | AnnotationKind::PatchMapping
-                    ) {
-                        let method = annotation_kind_to_http_method(anno_kind);
-                        let paths = parse_mapping_paths(&arg);
-                        for path in paths {
-                            request_mappings.push(RequestMappingMapping {
-                                method: Some(method.clone()),
-                                path,
-                            });
+    let maps_endpoints = is_controller && fidelity != Fidelity::Low;
+    let mut body_beans = Vec::new();
+    let body = (maps_endpoints || is_configuration)
+        .then(|| {
+            let body = &raw_class[find_class_body_open(raw_class)?..];
+            let end = crate::meta_util::find_matching_brace(body, '{')?;
+            body.get(..=end)
+        })
+        .flatten();
+    if let Some(body) = body {
+        for (name, kind, arg) in collect_method_annotations(body) {
+            match kind {
+                AnnotationKind::Bean if is_configuration => body_beans.push(name),
+                AnnotationKind::GetMapping
+                | AnnotationKind::PostMapping
+                | AnnotationKind::PutMapping
+                | AnnotationKind::DeleteMapping
+                | AnnotationKind::PatchMapping
+                    if maps_endpoints =>
+                {
+                    let method = annotation_kind_to_http_method(kind);
+                    request_mappings.extend(parse_mapping_paths(&arg).into_iter().map(|path| {
+                        RequestMappingMapping {
+                            method: Some(method.clone()),
+                            path,
                         }
-                    }
+                    }));
                 }
+                _ => {}
             }
         }
     }
 
     // Controller -> EndpointMapsTo -> handler
-    if is_controller && fidelity != Fidelity::Low {
+    if maps_endpoints {
         let controller = EntityRef::new("spring", "Controller", &class_name);
         for mapping in &request_mappings {
             let endpoint_str = if let Some(ref method) = mapping.method {
@@ -122,25 +123,19 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
 
     // Controller -> Autowired -> Service
     if is_controller && fidelity == Fidelity::High {
-        if let Some(class_body_start) = find_class_body_open(raw_class) {
-            if let Some(body_end) =
-                crate::meta_util::find_matching_brace(&raw_class[class_body_start..], '{')
+        if let Some(body) = body {
+            let controller = EntityRef::new("spring", "Controller", &class_name);
+            for field in collect_field_annotations(body)
+                .into_iter()
+                .filter(|field| field.kind == AnnotationKind::Autowired)
             {
-                let body = &raw_class[class_body_start..];
-                let body_inner = &body[..=body_end.min(body.len().saturating_sub(1))];
-                let controller = EntityRef::new("spring", "Controller", &class_name);
-                for field in collect_field_annotations(body_inner)
-                    .into_iter()
-                    .filter(|field| field.kind == AnnotationKind::Autowired)
-                {
-                    edges.push(SemanticEdge {
-                        relation: SemanticRelation::Autowired,
-                        subject: controller.clone(),
-                        object: EntityRef::new("spring", "Service", &field.type_name),
-                        layer: "spring",
-                        call_evidence: None,
-                    });
-                }
+                edges.push(SemanticEdge {
+                    relation: SemanticRelation::Autowired,
+                    subject: controller.clone(),
+                    object: EntityRef::new("spring", "Service", &field.type_name),
+                    layer: "spring",
+                    call_evidence: None,
+                });
             }
         }
     }
@@ -148,26 +143,7 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
     // Configuration -> BeanProduces
     if is_configuration {
         let config = EntityRef::new("spring", "Configuration", &class_name);
-        if let Some(class_body_start) = find_class_body_open(raw_class) {
-            if let Some(body_end) =
-                crate::meta_util::find_matching_brace(&raw_class[class_body_start..], '{')
-            {
-                let body = &raw_class[class_body_start..];
-                let body_inner = &body[..=body_end.min(body.len().saturating_sub(1))];
-                for (method_name, anno_kind, _arg) in collect_method_annotations(body_inner) {
-                    if matches!(anno_kind, AnnotationKind::Bean) {
-                        edges.push(SemanticEdge {
-                            relation: SemanticRelation::BeanProduces,
-                            subject: config.clone(),
-                            object: EntityRef::new("spring", "Bean", &method_name),
-                            layer: "spring",
-                            call_evidence: None,
-                        });
-                    }
-                }
-            }
-        }
-        for method in &bean_methods {
+        for method in body_beans.iter().chain(&bean_methods) {
             edges.push(SemanticEdge {
                 relation: SemanticRelation::BeanProduces,
                 subject: config.clone(),

@@ -185,7 +185,12 @@ fn semantic_native_coverage_framework_claims_follow_native_obligations() {
         };
         assert!(ids.insert(*id), "duplicate framework obligation {id}");
         assert!(!version.trim().is_empty() && source.starts_with("https://"));
+        let mut required = BTreeSet::new();
         for dependency in dependencies.split(',') {
+            assert!(
+                required.insert(dependency),
+                "{id} repeats native obligation {dependency}"
+            );
             let status = native
                 .get(dependency)
                 .unwrap_or_else(|| panic!("{id} has no native obligation {dependency}"));

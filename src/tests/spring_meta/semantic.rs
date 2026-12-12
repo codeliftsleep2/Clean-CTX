@@ -7,6 +7,38 @@ use crate::layers::meta::MetaLayer;
 use crate::layers::meta::SpringBootMetaLayer;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
+#[test]
+fn issue_192_spring_semantic_members_are_scanned_once_for_combined_roles() {
+    let source = r#"
+@RestController
+@Configuration
+class Orders {
+    @GetMapping("/orders")
+    String read() { return ""; }
+
+    @Bean
+    Object service() { return null; }
+}
+"#;
+    let layer = SpringBootMetaLayer::new();
+    crate::work_observations_af_perf_002::reset();
+    let edges = layer.extract_semantic_edges(source, &[source.into()], Fidelity::High, None);
+    assert_eq!(
+        edges
+            .iter()
+            .map(|edge| (edge.relation, edge.object.name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SemanticRelation::EndpointMapsTo, "GET /orders"),
+            (SemanticRelation::BeanProduces, "service"),
+        ]
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls,
+        1
+    );
+}
+
 // ── Controller → EndpointMapsTo ──────────────────────────────────────
 
 #[test]

@@ -377,6 +377,40 @@ fn gls_flat_grammar_multiple_nodes_and_duplicate_keys() {
 }
 
 #[test]
+fn engineering_constitution_candidate_uses_existing_typed_authority_links() {
+    const PATH: &str = "docs/architecture/ENGINEERING_CONSTITUTION.md";
+    const CANDIDATE: &str = include_str!("../../../docs/architecture/ENGINEERING_CONSTITUTION.md");
+    let declarations = parse::declarations(PATH, CANDIDATE.as_bytes()).unwrap();
+    let [constitution] = declarations.as_slice() else {
+        panic!("expected one constitution declaration");
+    };
+    assert_eq!(constitution.id, "AUTH.ENGINEERING_CONSTITUTION");
+    assert_eq!(constitution.kind, "AUTHORITY");
+    assert_eq!(constitution.artifact.as_deref(), Some(PATH));
+    let links: std::collections::BTreeSet<_> = constitution
+        .relationships
+        .iter()
+        .map(|link| {
+            assert_eq!(link.kind, "CONSUMES_AUTHORITY");
+            link.target.as_str()
+        })
+        .collect();
+    assert_eq!(links.len(), constitution.relationships.len());
+    for required in [
+        "AUTH.CANONICAL_IR",
+        "AUTH.FINAL_VERIFICATION",
+        "AUTH.PCG_DOCUMENTS",
+        "AUTH.PCG_PREAUTHORING",
+        "AUTH.SEMANTIC_MODEL",
+    ] {
+        assert!(
+            links.contains(required),
+            "missing governing authority {required}"
+        );
+    }
+}
+
+#[test]
 fn preauthoring_context_reaches_constraints_without_relation_promotion() {
     let f = Fixture::new();
     let mut work = Fixture::declaration("DOC-081", "INVESTIGATING");

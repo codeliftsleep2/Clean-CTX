@@ -53,6 +53,7 @@
 "docs/agent/verification.md","AUTH.FINAL_VERIFICATION"
 "docs/architecture/BINARY_V04_CONTRACT.md","AUTH.BINARY_V04"
 "docs/architecture/CANONICAL_IR_AUTHORITY.md","AUTH.CANONICAL_IR"
+"docs/architecture/ENGINEERING_CONSTITUTION.md","AUTH.ENGINEERING_CONSTITUTION"
 "docs/architecture/contracts/angular-array-composition.md","AUTH.ANGULAR_ARRAY_COMPOSITION"
 "docs/architecture/contracts/angular-bootstrap-reference.md","AUTH.ANGULAR_BOOTSTRAP_REFERENCE"
 "docs/architecture/contracts/angular-can-activate.md","AUTH.ANGULAR_CAN_ACTIVATE"

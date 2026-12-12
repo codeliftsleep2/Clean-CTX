@@ -30,6 +30,8 @@ depend on `.clinerules/` being present.
 
 ## Core policy (derived from `.clinerules/engineering.md`)
 
+For substantial engineering goals, apply the [Engineering Constitution](docs/architecture/ENGINEERING_CONSTITUTION.md) and [goal convention](docs/agent/goals.md). Resolve governing PCG context before substantive implementation and recover the recorded obligations on continuation. The owner directive applies while protected admission proceeds.
+
 ### Architectural authoring preflight
 
 Before significant architectural decisions or document authoring, follow

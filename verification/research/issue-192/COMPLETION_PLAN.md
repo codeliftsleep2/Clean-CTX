@@ -175,6 +175,20 @@ The first production stdio run activated the catalog and timed out during server
 
 ## Phase D — Family cutovers, retirement and permanent acceptance
 
+Apply the admitted [Engineering Constitution](../../../docs/architecture/ENGINEERING_CONSTITUTION.md), [goal convention](../../../docs/agent/goals.md) and [enforcement inventory](../../../docs/agent/engineering-enforcement.md). The direct host knowledge endpoint was unavailable during preparation. The owner granted the exact descriptor through the existing profile and reconciled it over production stdio.
+
+The authorization receipt `target/engineering-constitution-authorize-fd8e82b0d34d4f95b5f4e5e9f9a352ec.json` records digest `2ff4dd45a86375b5f9d54b6531b3aba899b6b3739230e8b479a762d7ea1918c6`, bound to predecessor generation `f5ba1c0c5af57b76e9f8e47335942123ded0b948dc2701365ea8eb9d7b9b735b`. Reconciliation receipt `target/engineering-constitution-reconcile-af664b178f7a45caad143d45d72520fc/receipt.json` confirms a ready, current and complete context at generation `3a98e94a3d3300ed615548638353a949f1df307066bed28769c6e91fc7f85dec`. Constitution revision `8aa981a2d45cc39d7656d90e28d461aea9f7c7000e0d7825d26e0e0fe537886f` matches the admitted source and includes all ten reviewed `CONSUMES_AUTHORITY` links with their controlling units. The Phase C HTTP authority remains at revision `eb6cfc741db309ac7ea5b5e0bfde9f3681c23a8b91e02179ae5feaa804931b27`. Its accepted verification remains the baseline.
+
+The first Spring consolidation uses one annotation classification for class and method recognition. Within the semantic projector, endpoint mappings, injection fields and bean declarations reuse a single class-body span. Endpoint and bean projections share one method scan for combined controller and configuration roles. The marker projector retains its existing fidelity-dependent scan. Spring's lexical evidence remains a compatibility oracle and cannot establish native package identity or third-framework HTTP composition. The focused regression counts method scans and checks both semantic relationships at the layer boundary. The existing framework coverage guard also rejects repeated prerequisite identities within a framework obligation.
+
+Pending operator checks for this group:
+
+~~~powershell
+cargo test --all-features --lib issue_192_spring_semantic_members_are_scanned_once_for_combined_roles
+cargo test --all-features --lib semantic_native_coverage_framework_claims_follow_native_obligations
+cargo test --all-features --lib engineering_constitution_candidate_uses_existing_typed_authority_links
+~~~
+
 **Groups 7–8.**
 
 - Cut over complete capability families only once production-entry parity, lifecycle and proportional performance evidence pass. Keep unique specialized behavior and unknown/refusal outcomes. Remove redundant executable mappings, helpers and dependencies after successful cutover. Preserve independent regression fixtures.

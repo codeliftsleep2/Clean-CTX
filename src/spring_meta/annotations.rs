@@ -425,17 +425,16 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
         if i == name_start {
             continue;
         }
-        let name = &body[name_start..i];
-        let kind = match name {
-            "Bean" => Some(AnnotationKind::Bean),
-            "GetMapping" => Some(AnnotationKind::GetMapping),
-            "PostMapping" => Some(AnnotationKind::PostMapping),
-            "PutMapping" => Some(AnnotationKind::PutMapping),
-            "DeleteMapping" => Some(AnnotationKind::DeleteMapping),
-            "PatchMapping" => Some(AnnotationKind::PatchMapping),
-            _ => None,
-        };
-        if let Some(k) = kind {
+        let kind = classify_annotation(&body[name_start..i]);
+        if matches!(
+            kind,
+            AnnotationKind::Bean
+                | AnnotationKind::GetMapping
+                | AnnotationKind::PostMapping
+                | AnnotationKind::PutMapping
+                | AnnotationKind::DeleteMapping
+                | AnnotationKind::PatchMapping
+        ) {
             // Extract annotation arguments
             let mut arg = String::new();
             if i < len && bytes[i] == b'(' {
@@ -484,7 +483,7 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
                         }
                         let method_name = body[j..name_end].trim().to_string();
                         if !method_name.is_empty() {
-                            out.push((method_name, k, arg));
+                            out.push((method_name, kind, arg));
                         }
                         break;
                     }
