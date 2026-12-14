@@ -82,20 +82,3 @@ fn load_optional<T>(
     inputs.extend(witness);
     Some(evidence)
 }
-
-impl ReferenceEvidence {
-    pub(super) fn runtime_current<'a>(
-        &'a self,
-        verified: &mut std::collections::HashMap<&'a str, Option<String>>,
-    ) -> bool {
-        self.runtime_inputs.iter().all(|input| {
-            verified
-                .entry(input.file_path.as_str())
-                .or_insert_with(|| {
-                    crate::layers::meta::semantic::SemanticDependency::read_hash(&input.file_path)
-                })
-                .as_deref()
-                == input.source_hash.as_deref()
-        })
-    }
-}

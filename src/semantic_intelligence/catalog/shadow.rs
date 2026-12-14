@@ -1,15 +1,20 @@
-//! Operator-enrolled catalog shadow. It observes production authority at
-//! compilation without updating the semantic graph or durable fact store.
-use super::{
-    Atom,
-    store::{self, Limits, Revision, Snapshot, Trust},
-};
+//! Operator-enrolled catalog shadow over production compilation authority.
+use super::store::{self, Limits, Revision, Snapshot, Trust};
 #[path = "shadow_http.rs"]
 pub(crate) mod http;
+#[cfg(feature = "java")]
+#[path = "shadow_java.rs"]
+pub(crate) mod java;
 #[path = "shadow_relationships.rs"]
 mod relationships;
 use crate::{
-    angular_meta::class_role_authority::declaration_facet_role,
+    angular_meta::{
+        class_role_authority::{
+            CORE, SLOT, RolePackages, classify_embedded_role, declaration_facet_role,
+            is_embedded_dispatch, reconcile_owner_roles, resolve_facet_role,
+        },
+        decorators::ClassKind,
+    },
     ir::typescript_resolution::{
         Resolution, TypeScriptAuthority, declaration_facets::ExpressionValue,
     },
@@ -49,6 +54,8 @@ struct Enrollment {
     http_bindings: Vec<http::Binding>,
     #[cfg(feature = "csharp")]
     evaluated_references: Option<http::ReferenceEnrollment>,
+    #[cfg(feature = "java")]
+    java_capture: Option<JavaEnrollments>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +137,8 @@ struct Shadow {
     evaluated_references: Option<http::ReferenceEvidence>,
     #[cfg(feature = "csharp")]
     http_candidates: NonZeroUsize,
+    #[cfg(feature = "java")]
+    java_captures: std::collections::HashMap<String, java::Capture>,
 }
 
 fn prepare(
@@ -166,6 +175,35 @@ fn prepare(
     Some((profile, scope, trust, limits))
 }
 
+#[cfg(feature = "java")]
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum JavaEnrollments {
+    Single(java::Enrollment),
+    Multiple(Vec<java::Enrollment>),
+}
+
+#[cfg(feature = "java")]
+fn load_java_captures(
+    enrollment: Option<JavaEnrollments>,
+    scope: &WorkspaceScope,
+) -> Option<std::collections::HashMap<String, java::Capture>> {
+    let mut captures = std::collections::HashMap::new();
+    let entries = match enrollment {
+        Some(JavaEnrollments::Single(entry)) => vec![entry],
+        Some(JavaEnrollments::Multiple(entries)) => entries,
+        None => return Some(captures),
+    };
+    for capture in entries.into_iter().filter_map(java::Capture::load) {
+        let owner = capture.owner();
+        if scope.admits(owner) && captures.insert(owner.to_owned(), capture).is_some() {
+            return None;
+        }
+    }
+    if !java::target_memberships_agree(&captures) { return None; }
+    Some(captures)
+}
+
 fn enrollment(path: &Path) -> Option<Shadow> {
     let (profile, scope, trust, limits) = prepare(path, false)?;
     let mut db = Connection::open_with_flags(
@@ -179,6 +217,8 @@ fn enrollment(path: &Path) -> Option<Shadow> {
         return None;
     }
     Some(Shadow {
+        #[cfg(feature = "java")]
+        java_captures: load_java_captures(profile.java_capture, &scope)?,
         #[cfg(feature = "csharp")]
         evaluated_references: http::load_references(
             profile.evaluated_references,
@@ -199,6 +239,7 @@ struct Comparison {
     agreed: usize,
     different: usize,
     unresolved: usize,
+    proved_dispatch_absences: usize,
     graph_agreed: usize,
     graph_different: usize,
     graph_unresolved: usize,
@@ -211,6 +252,7 @@ struct Comparison {
     recapture_attempted: bool,
     recapture_admitted: bool,
     role_occurrence_proofs: usize,
+    non_unique_role_owners: usize,
     role_rule_origins: usize,
     relationships: relationships::Difference,
 }
@@ -262,82 +304,102 @@ impl Shadow {
         let authority = operation.authority();
         let plan = Arc::clone(&self.active.plan);
         let mut outcome = Comparison::default();
-        let mut selected = BTreeMap::new();
-        let mut classifications = HashMap::<CanonicalDeclaration, &str>::new();
+        let mut packages = RolePackages::new(&operation);
+        let mut classifications = HashMap::<CanonicalDeclaration, ClassKind>::new();
         let mut composition_owners = Vec::new();
         let mut uncertain_roles = HashSet::new();
-        for owner in authority
+        let mut absent_roles = HashSet::new();
+        let mut embedded_roles = BTreeMap::new();
+        let compares_roles = plan.declares_classification(SLOT);
+        for (facet_index, owner) in authority
             .declaration_facets
             .iter()
-            .filter(|facet| facet.declaration.source == authority.source)
+            .enumerate()
+            .filter(|(_, facet)| {
+                facet.declaration.source == authority.source
+                    && facet.declaration.source_hash == authority.source_hash
+            })
         {
-            let expected = declaration_facet_role(authority, owner).map(|role| format!("{role:?}"));
+            let expected = declaration_facet_role(owner, |endpoint| {
+                *embedded_roles.entry(endpoint.clone()).or_insert_with(|| {
+                    let proof = packages.observation(endpoint)?;
+                    classify_embedded_role(endpoint, |version| proof.applies(endpoint, version))
+                })
+            });
             let mut occurrence_proofs = 0;
             let mut rule_origins = 0;
             let mut written = None;
-            let results = owner.decorators.iter().filter_map(|decorator| {
-                let ExpressionValue::Reference(Resolution::Resolved(endpoint)) =
-                    &decorator.callee.value
-                else {
-                    return None;
+            let mut proved_role_absence = false;
+            let mut complete_occurrences = true;
+            let results = owner.decorators.iter().enumerate().filter_map(|(index, decorator)| {
+                let endpoint = match &decorator.callee.value {
+                    ExpressionValue::Reference(Resolution::Resolved(endpoint)) => endpoint,
+                    ExpressionValue::Reference(Resolution::Ambiguous(candidates))
+                        if candidates
+                            .iter()
+                            .any(|candidate| {
+                                plan.contains_slot(CORE, &candidate.name, SLOT)
+                                    || compares_roles && is_embedded_dispatch(&candidate.name)
+                            }) =>
+                    {
+                        return Some(Err(Refusal::CompetingProof));
+                    }
+                    _ => {
+                        complete_occurrences = false;
+                        return None;
+                    }
                 };
-                if !plan.contains("@angular/core", &endpoint.name) {
+                if !plan.contains_slot(CORE, &endpoint.name, SLOT) {
+                    // A removed dispatch is observable only for a recognized
+                    // native occurrence. Ignore unrelated decorators.
+                    if compares_roles
+                        && expected.is_some()
+                        && embedded_roles.get(endpoint).is_some_and(Result::is_ok)
+                    {
+                        outcome.proved_dispatch_absences += 1;
+                        proved_role_absence = true;
+                    }
                     return None;
                 }
-                let applies = selected.entry(endpoint).or_insert_with(|| {
-                    outcome.package_observations += 1;
-                    typescript::package_applicability(authority, endpoint, "@angular/core")
-                });
-                let mut booleans = BTreeMap::new();
                 Some(
-                    plan.classify(
-                        "@angular/core",
-                        &endpoint.name,
-                        "angular:class-role",
-                        |atom| match atom {
-                            Atom::PackageExport => applies(None),
-                            Atom::ExactVersion(version) => applies(Some(version)),
-                            Atom::WrittenBoolean { property, value } => {
-                                let observed = match booleans.get(property).copied() {
-                                    Some(observed) => observed,
-                                    None => {
-                                        outcome.boolean_observations += 1;
-                                        let observed = operation.written_boolean(
-                                            &owner.declaration,
-                                            decorator,
-                                            property,
-                                            true,
-                                        ).unwrap_or_else(|reason| {
-                                            if reason == Refusal::MissingProof {
-                                                outcome.uncovered_boolean_demands += 1;
-                                                if !outcome.uncovered_fields.contains(property) {
-                                                    outcome.uncovered_fields.insert(property.to_owned());
-                                                }
-                                            }
-                                            crate::semantic_intelligence::recognition::Evidence::Unknown
-                                        });
-                                        booleans.insert(property.to_owned(), observed);
-                                        observed
-                                    }
-                                };
-                                if *value { observed } else { observed.negate() }
+                    resolve_facet_role(
+                        &plan,
+                        &mut packages,
+                        (facet_index, owner),
+                        index,
+                        |property, proof| {
+                            outcome.boolean_observations += 1;
+                            if proof == Err(Refusal::MissingProof) {
+                                outcome.uncovered_boolean_demands += 1;
+                                outcome.uncovered_fields.insert(property.to_owned());
                             }
                         },
                     )
-                    .map(|candidate| {
+                    .inspect_err(|reason| {
+                        if *reason == Refusal::NoApplicableRule
+                            && expected.is_some()
+                            && embedded_roles.get(endpoint).is_some_and(Result::is_ok)
+                        {
+                            proved_role_absence = true;
+                        }
+                    })
+                    .and_then(|candidate| {
                         let (claim, origins) = candidate.into_parts();
+                        let role =
+                            ClassKind::from_claim(claim).ok_or(Refusal::UndeterminedApplicability)?;
                         occurrence_proofs += 1;
                         rule_origins += origins.count();
                         written = Some(decorator);
-                        claim.as_str()
+                        Ok(role)
                     }),
                 )
             });
             match reconcile_owner_roles(results) {
                 Ok(Some(candidate)) => {
                     outcome.role_occurrence_proofs += occurrence_proofs;
+                    outcome.non_unique_role_owners += usize::from(occurrence_proofs > 1);
                     outcome.role_rule_origins += rule_origins;
-                    if expected.as_deref() == Some(candidate) {
+                    if expected == Some(candidate) {
                         outcome.agreed += 1;
                     } else {
                         outcome.different += 1;
@@ -345,13 +407,20 @@ impl Shadow {
                     classifications.insert((&owner.declaration).into(), candidate);
                     if occurrence_proofs == 1
                         && let Some(decorator) = written
-                        && let Some(kind) = relationships::composition_owner(candidate)
+                        && matches!(candidate, ClassKind::Component | ClassKind::Module)
                     {
-                        composition_owners.push((owner, decorator, kind));
+                        composition_owners.push((owner, decorator, candidate));
                     }
                 }
                 Ok(None) if expected.is_none() => {}
-                Ok(None) => outcome.unresolved += 1,
+                Ok(None) if proved_role_absence && complete_occurrences => {
+                    outcome.different += 1;
+                    absent_roles.insert(CanonicalDeclaration::from(&owner.declaration));
+                }
+                Ok(None) => {
+                    outcome.unresolved += 1;
+                    uncertain_roles.insert(CanonicalDeclaration::from(&owner.declaration));
+                }
                 Err(Refusal::MissingProof | Refusal::UndeterminedApplicability) => {
                     outcome.unresolved += 1;
                     uncertain_roles.insert((&owner.declaration).into());
@@ -364,15 +433,14 @@ impl Shadow {
                 Err(_) => outcome.different += 1,
             }
         }
+        outcome.package_observations = packages.observation_count();
         for entity in edges.iter().flat_map(|edge| [&edge.subject, &edge.object]) {
-            if entity.domain != "angular"
-                || !matches!(
-                    entity.entity_type,
-                    "Component" | "Directive" | "Service" | "Pipe" | "Module"
-                )
-            {
+            if entity.domain != "angular" {
                 continue;
             }
+            let Some(entity_role) = ClassKind::from_claim(entity.entity_type) else {
+                continue;
+            };
             let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &entity.canonical else {
                 continue;
             };
@@ -384,8 +452,9 @@ impl Shadow {
                 continue;
             }
             match classifications.get(declaration) {
-                Some(role) if *role == entity.entity_type => outcome.graph_agreed += 1,
+                Some(role) if *role == entity_role => outcome.graph_agreed += 1,
                 Some(_) => outcome.graph_different += 1,
+                None if absent_roles.contains(declaration) => outcome.graph_different += 1,
                 None => outcome.graph_unresolved += 1,
             }
         }
@@ -394,6 +463,7 @@ impl Shadow {
             edges,
             &classifications,
             &uncertain_roles,
+            &absent_roles,
             composition_owners,
         );
         Ok(outcome)
@@ -409,6 +479,7 @@ fn compatible_extension(original: &TypeScriptAuthority, extended: &TypeScriptAut
         || extended.compiler_version != original.compiler_version
         || extended.compiler_options != original.compiler_options
         || extended.source_only != original.source_only
+        || !original.same_decorator_bindings(extended)
     {
         return false;
     }
@@ -419,95 +490,12 @@ fn compatible_extension(original: &TypeScriptAuthority, extended: &TypeScriptAut
         .all(|witness| witnesses.contains(witness))
 }
 
-fn reconcile_owner_roles<'a>(
-    roles: impl IntoIterator<Item = Result<&'a str, Refusal>>,
-) -> Result<Option<&'a str>, Refusal> {
-    let mut observed = None;
-    let mut unresolved = false;
-    for role in roles {
-        match role {
-            Ok(role) => {
-                if observed.is_some_and(|known| known != role) {
-                    return Err(Refusal::CompetingProof);
-                }
-                observed = Some(role);
-            }
-            Err(Refusal::NoApplicableRule) => {}
-            Err(Refusal::MissingProof | Refusal::UndeterminedApplicability) => unresolved = true,
-            Err(reason) => return Err(reason),
-        }
-    }
-    if unresolved {
-        return Err(Refusal::UndeterminedApplicability);
-    }
-    Ok(observed)
-}
-
 #[path = "shadow_reload.rs"]
 mod reload;
 
-/// Enrollment and reload control come only from the operator environment.
-pub(crate) fn compare_compilation(
-    authority: &TypeScriptAuthority,
-    source: &str,
-    authorized_roots: &[PathBuf],
-    project: Option<&Path>,
-    edges: &[SemanticEdge],
-) {
-    let Some(reader) = http::reader() else {
-        return;
-    };
-
-    let Some((root, additional)) = authorized_roots.split_first() else {
-        return;
-    };
-    let additional: Vec<_> = additional
-        .iter()
-        .filter_map(|path| path.to_str().map(str::to_owned))
-        .collect();
-    let Some(scope) = WorkspaceScope::new(root.to_str(), &additional) else {
-        return;
-    };
-    let Some(owner) = authority
-        .source
-        .to_str()
-        .filter(|owner| scope.admits(owner))
-    else {
-        return;
-    };
-    let Some(shadow) = reader.pin(owner) else {
-        return;
-    };
-    match shadow.compare_with_acquisition(authority, source, edges, |fields| {
-        authority.recapture_with_fields(source, authorized_roots, project, fields)
-    }) {
-        Ok(result) => tracing::debug!(
-            epoch = shadow.active.epoch,
-            agreed = result.agreed,
-            different = result.different,
-            unresolved = result.unresolved,
-            graph_agreed = result.graph_agreed,
-            graph_different = result.graph_different,
-            graph_unresolved = result.graph_unresolved,
-            graph_stale = result.graph_stale,
-            competing = result.competing,
-            package_observations = result.package_observations,
-            boolean_observations = result.boolean_observations,
-            uncovered_boolean_demands = result.uncovered_boolean_demands,
-            recapture_attempted = result.recapture_attempted,
-            recapture_admitted = result.recapture_admitted,
-            role_occurrence_proofs = result.role_occurrence_proofs,
-            role_rule_origins = result.role_rule_origins,
-            relationship_agreed = result.relationships.agreed,
-            relationship_missing = result.relationships.missing,
-            relationship_extra = result.relationships.extra,
-            relationship_unresolved = result.relationships.unresolved,
-            "Semantic catalog shadow comparison",
-        ),
-        Err(Refusal::OutsideScope) => {}
-        Err(reason) => tracing::debug!(?reason, "Semantic catalog shadow skipped"),
-    }
-}
+#[path = "shadow_compilation.rs"]
+mod compilation;
+pub(crate) use compilation::CompilationShadow;
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/shadow_catalog.rs"]

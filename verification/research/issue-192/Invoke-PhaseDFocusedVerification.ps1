@@ -1,0 +1,438 @@
+[CmdletBinding()]
+param(
+    [string]$VerifyReceipt,
+    [switch]$ReuseVerifiedBuild,
+    [switch]$RunSpring,
+    [switch]$RunSpringRegistration,
+    [string]$SpringCapture,
+    [string]$SpringRegistrationReceipt,
+    [string]$DurableCapture,
+    [string]$JvmFixture,
+    [string]$JvmInventory
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$workspace = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+Push-Location -LiteralPath $workspace
+try {
+    if ($ReuseVerifiedBuild -and -not $VerifyReceipt) {
+        throw '-ReuseVerifiedBuild requires -VerifyReceipt'
+    }
+    if ($SpringCapture -and -not $RunSpring) {
+        throw '-SpringCapture requires -RunSpring'
+    }
+    if ($RunSpringRegistration -and -not $RunSpring) {
+        throw '-RunSpringRegistration requires -RunSpring'
+    }
+    if ($SpringCapture) {
+        $SpringCapture = (Resolve-Path -LiteralPath $SpringCapture).Path
+        $enrollmentPath = Join-Path $SpringCapture 'java-capture-enrollment.json'
+        $enrollment = Get-Content -Raw -LiteralPath $enrollmentPath | ConvertFrom-Json
+        foreach ($pin in @($enrollment, $enrollment.resolved_dependencies)) {
+            if (-not $pin.path -or @($pin.sha256).Count -ne 32 -or
+                (Get-FileHash -LiteralPath $pin.path -Algorithm SHA256).Hash -ine
+                    [Convert]::ToHexString([byte[]]$pin.sha256)) {
+                throw "A saved Spring compiler input no longer matches $enrollmentPath"
+            }
+        }
+    }
+    if ($SpringRegistrationReceipt) {
+        if (-not $RunSpring -or -not $SpringCapture -or $RunSpringRegistration) {
+            throw '-SpringRegistrationReceipt requires -RunSpring and -SpringCapture without -RunSpringRegistration'
+        }
+        $SpringRegistrationReceipt = (Resolve-Path -LiteralPath $SpringRegistrationReceipt).Path
+        $registration = Get-Content -Raw -LiteralPath $SpringRegistrationReceipt | ConvertFrom-Json
+        if ($registration.status -cne 'pass' -or $registration.scope -cne 'controlled-spring-mvc-registration') {
+            throw 'Expected a passing controlled Spring registration receipt'
+        }
+        $registrationDirectory = Split-Path -Parent $SpringRegistrationReceipt
+        $runtimePins = @{
+            'registrations.tsv' = $registration.registrations_sha256
+            'runtime-classpath.txt' = $registration.classpath_report_sha256
+        }
+        foreach ($pin in $runtimePins.GetEnumerator()) {
+            $inputPath = Join-Path $registrationDirectory $pin.Key
+            if (-not $pin.Value -or (Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash -ine $pin.Value) {
+                throw "The saved Spring registration receipt does not match $inputPath"
+            }
+        }
+    }
+    if ([bool]$JvmFixture -ne [bool]$JvmInventory) {
+        throw '-JvmFixture and -JvmInventory must be supplied together'
+    }
+    if ($JvmFixture) {
+        $JvmFixture = (Resolve-Path -LiteralPath $JvmFixture).Path
+        $JvmInventory = (Resolve-Path -LiteralPath $JvmInventory).Path
+        $null = Resolve-Path -LiteralPath (Join-Path $JvmFixture 'semantic-shadow.json')
+        $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
+    }
+    if ($RunSpring -or $DurableCapture -or $JvmFixture) {
+        $requiredTools = @('python')
+        if ($RunSpring -and -not $SpringCapture) {
+            $requiredTools += @('java', 'javac', 'mvn')
+        } elseif ($RunSpringRegistration) {
+            $requiredTools += @('java', 'javac', 'mvn')
+        }
+        foreach ($name in $requiredTools) {
+            if (-not (Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue)) {
+                throw "The requested Phase D runtime checks require '$name' on PATH"
+            }
+        }
+    }
+    if ($DurableCapture) {
+        $DurableCapture = (Resolve-Path -LiteralPath $DurableCapture).Path
+        if (-not $VerifyReceipt) {
+            $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
+            & (Join-Path $PSScriptRoot 'Prepare-PhaseCHttpFixture.ps1') -CaptureRoot $DurableCapture -VerifyOnly
+        }
+    }
+    function Get-PhaseDSourceIdentity {
+        $head = git rev-parse --verify HEAD
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the source commit' }
+        $paths = @(git -c core.quotepath=false diff --name-only --no-renames HEAD --)
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate changed tracked files' }
+        $paths += git -c core.quotepath=false ls-files --others --exclude-standard
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate untracked files' }
+        $files = foreach ($path in ($paths | Sort-Object -Unique)) {
+            $sha = if (Test-Path -LiteralPath $path -PathType Leaf) {
+                (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            } else { $null }
+            [pscustomobject]@{ Path = $path; SHA256 = $sha }
+        }
+        [pscustomobject]@{ Commit = $head; ChangedFiles = @($files) }
+    }
+    $phaseDChecks = [ordered]@{
+        issue_192_spring_semantic_members_are_scanned_once_for_combined_roles = 1
+        issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin = 1
+        issue_192_java_route_recipe_preserves_missing_and_competing_members = 1
+        issue_192_java_endpoint_projections_coalesce_only_agreeing_routes = 1
+        issue_192_java_endpoint_projection_preserves_competing_catalog_rules = 1
+        issue_192_http_candidate_selection_is_independent_of_native_witness_type = 1
+        semantic_http_batch_comparison_uses_artifact_facts_and_refuses_overstatement = 1
+        semantic_http_positional_selection_keeps_proof_before_spread = 1
+        semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision = 1
+        issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revision = 1
+        issue_192_http_restore_receipt_requires_current_binding_authority_and_partitions = 1
+        issue_192_durable_http_empty_partition_retires_only_subscribers_and_rolls_back = 1
+        r11_aspnet_attributes_resolve_role_route_and_actions_for_every_supported_spelling = 1
+        r11_aspnet_attribute_shadows_and_competing_imports_fail_closed = 1
+        semantic_catalog_http_recipe_slots_change_across_sqlite_activations = 1
+        semantic_catalog_receipt_reproves_claim_after_compatible_activation_only = 1
+        semantic_rule_candidates_preserve_unknown_through_negation_and_composition = 1
+        semantic_rule_candidates_unknown_blocks_only_the_affected_slot = 1
+        semantic_rule_candidates_reconcile_claims_without_hiding_independent_slots = 1
+        semantic_catalog_shadow_compares_the_angular_class_role_family_at_artifact_boundary = 1
+        semantic_catalog_shadow_owner_roles_coalesce_or_refuse = 1
+        semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles = 1
+        issue_192_angular_role_is_shared_by_constructor_injection_and_members = 1
+        issue_192_class_role_generation_preserves_canonical_compatibility = 1
+        semantic_catalog_knowledge_release_changes_rules_over_retained_native_versions = 1
+        issue_162_provider_directive_owner_refusals_and_strategy_preservation = 1
+        issue_162_provider_value_reference_refusals_repair_and_noncanonical_boundary = 1
+        issue_162_view_provider_position_ = 2
+        issue_162_standalone_authority_ = 3
+        extracts_component_decorator_with_selector = 1
+        extracts_injectable_decorator = 1
+        extracts_ngmodule_decorator = 1
+        extracts_directive_decorator = 1
+        extracts_pipe_decorator = 1
+        issue_162_module_alias_trace = 2
+        semantic_native_coverage_inventory_has_dispositions_and_traceable_controls = 1
+        semantic_native_coverage_framework_claims_follow_native_obligations = 1
+        engineering_constitution_candidate_uses_existing_typed_authority_links = 1
+    }
+    if ($VerifyReceipt) {
+        $expectedChecks = @($phaseDChecks.Keys) + @('clippy', 'build')
+        $recordedChecks = @(Get-Content -Raw -LiteralPath (Join-Path $VerifyReceipt 'results.json') | ConvertFrom-Json)
+        if ($recordedChecks.Count -ne $expectedChecks.Count) {
+            throw 'The Phase D receipt does not cover the current focused verification batch'
+        }
+        for ($index = 0; $index -lt $expectedChecks.Count; $index++) {
+            $check = $recordedChecks[$index]
+            if ($check.Check -cne $expectedChecks[$index] -or $null -eq $check.ExitCode -or
+                $check.ExitCode -ne 0 -or $check.ExpectedResult -isnot [bool] -or -not $check.ExpectedResult) {
+                throw "The Phase D receipt lacks a successful result for $($expectedChecks[$index])"
+            }
+            if ($index -lt $phaseDChecks.Count -and
+                $check.PassedTests -ne $phaseDChecks[$check.Check]) {
+                throw "The Phase D receipt records an incorrect test count for $($check.Check)"
+            }
+        }
+        $before = Get-Content -Raw -LiteralPath (Join-Path $VerifyReceipt 'source-before.json') | ConvertFrom-Json
+        $recorded = Get-Content -Raw -LiteralPath (Join-Path $VerifyReceipt 'source-after.json') | ConvertFrom-Json
+        if (($before | ConvertTo-Json -Depth 4 -Compress) -cne ($recorded | ConvertTo-Json -Depth 4 -Compress)) {
+            throw 'The Phase D receipt recorded a source change during the focused build'
+        }
+        $current = Get-PhaseDSourceIdentity
+        $buildSource = $recorded
+        if ($ReuseVerifiedBuild) {
+            $operatorOnly = @(
+                'verification/research/issue-192/Invoke-PhaseDFocusedVerification.ps1',
+                'verification/research/issue-192/Invoke-JvmLifecycleVerification.ps1',
+                'verification/research/issue-192/verify_http_lifecycle.py',
+                'verification/research/issue-192/java-annotation-evidence/verify_capture.py'
+                'verification/research/issue-192/java-annotation-evidence/verify_spring_shadow.py'
+                'verification/research/issue-192/java-annotation-evidence/capture_maven.py'
+                'verification/research/issue-192/java-annotation-evidence/verify_spring_registration.py'
+                'verification/research/issue-192/java-annotation-evidence/enroll_spring_lifecycle.py'
+                'verification/research/issue-192/java-annotation-evidence/ObserveSpringRegistration.java'
+                'verification/research/issue-192/java-annotation-evidence/spring-fixture/pom.xml'
+                'verification/research/issue-192/COMPLETION_PLAN.md'
+            )
+            $builtInputs = @($recorded.ChangedFiles | Where-Object Path -CNotIn $operatorOnly)
+            $currentInputs = @($current.ChangedFiles | Where-Object Path -CNotIn $operatorOnly)
+            if ($recorded.Commit -cne $current.Commit -or
+                (ConvertTo-Json -InputObject $builtInputs -Depth 4 -Compress) -cne
+                (ConvertTo-Json -InputObject $currentInputs -Depth 4 -Compress)) {
+                throw 'Build inputs changed since the focused verification'
+            }
+            $recorded = $current
+        }
+        if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne ($current | ConvertTo-Json -Depth 4 -Compress)) {
+            throw 'The current worktree differs from the Phase D build receipt'
+        }
+        $binary = Get-Content -Raw -LiteralPath (Join-Path $VerifyReceipt 'binary.json') | ConvertFrom-Json
+        if ((Get-FileHash -LiteralPath $binary.Path -Algorithm SHA256).Hash -ne $binary.Hash) {
+            throw 'The current executable differs from the Phase D build receipt'
+        }
+        $durableFailure = $null
+        if ($DurableCapture) {
+            $fixture = Join-Path $workspace ('target/issue-192-durable-release-' + [Guid]::NewGuid().ToString('N'))
+            $durableReceipt = "$fixture.json"
+            $durableLog = "$fixture.log"
+            $durable = [ordered]@{
+                Status = 'pending'
+                FocusedReceipt = (Resolve-Path -LiteralPath $VerifyReceipt).Path
+                Binary = $binary
+                CaptureDirectory = $DurableCapture
+                Fixture = $fixture
+                Log = $durableLog
+                LifecycleReceipt = (Join-Path $fixture 'lifecycle/receipt.json')
+                ExitCode = $null
+            }
+            Write-Host "Phase D durable release receipt: $durableReceipt"
+            try {
+                $ownerProfile = (Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json').Path
+                & (Join-Path $PSScriptRoot 'Prepare-PhaseCHttpFixture.ps1') -CaptureRoot $DurableCapture -OutputRoot $fixture
+                python (Join-Path $PSScriptRoot 'verify_http_lifecycle.py') --binary $binary.Path `
+                    --binary-sha256 $binary.Hash --fixture $fixture --owner-profile $ownerProfile --knowledge-release 2>&1 |
+                    Tee-Object -FilePath $durableLog | Out-Host
+                $durable.ExitCode = $LASTEXITCODE
+                if ($durable.ExitCode -ne 0) { throw "Phase D durable release verification failed. See $durableLog" }
+                $durable.Status = 'pass'
+            } catch {
+                $durable.Status = 'failed'
+                $durableFailure = $_.Exception.Message
+                $durable['Failure'] = $durableFailure
+                Write-Host $durableFailure
+            } finally {
+                $durable | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $durableReceipt -Encoding utf8NoBOM
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during durable release verification'
+            }
+        }
+        if ($JvmFixture) {
+            $jvmLog = Join-Path $workspace ('target/issue-192-jvm-lifecycle-' + [Guid]::NewGuid().ToString('N') + '.log')
+            $ownerProfile = (Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json').Path
+            python (Join-Path $PSScriptRoot 'verify_http_lifecycle.py') --binary $binary.Path `
+                --binary-sha256 $binary.Hash --fixture $JvmFixture --owner-profile $ownerProfile `
+                --jvm-inventory $JvmInventory 2>&1 | Tee-Object -FilePath $jvmLog | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                $durableFailure = (@($durableFailure, "Phase D JVM lifecycle verification failed. See $jvmLog") -ne $null) -join "`n"
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during JVM lifecycle verification'
+            }
+        }
+        if ($RunSpring) {
+            $javaEvidence = Join-Path $PSScriptRoot 'java-annotation-evidence'
+            $javaFixture = Join-Path $javaEvidence 'spring-fixture'
+            $runId = [Guid]::NewGuid().ToString('N')
+            $targetDir = (Resolve-Path -LiteralPath target).Path
+            $capture = if ($SpringCapture) { $SpringCapture } else { Join-Path $targetDir "issue-192-spring-$runId" }
+            $shadow = Join-Path $targetDir "issue-192-spring-shadow-$runId"
+            $runReceipt = Join-Path $targetDir "issue-192-spring-$runId.json"
+            $captureLog = Join-Path $targetDir "issue-192-spring-$runId.capture.log"
+            $collectorControl = Join-Path $targetDir "issue-192-javac-control-$runId"
+            $collectorLog = "$collectorControl.log"
+            $shadowLog = Join-Path $targetDir "issue-192-spring-$runId.shadow.log"
+            $registration = Join-Path $targetDir "issue-192-spring-registration-$runId"
+            $receipt = [ordered]@{
+                Status = 'pending'
+                FocusedReceipt = (Resolve-Path -LiteralPath $VerifyReceipt).Path
+                Source = $recorded
+                BuildSource = $buildSource
+                Binary = $binary
+                CaptureDirectory = $capture
+                CaptureReused = [bool]$SpringCapture
+                CaptureLog = if ($SpringCapture) { $null } else { $captureLog }
+                CaptureExitCode = $null
+                CollectorControlReceipt = if ($SpringCapture) { $null } else { Join-Path $collectorControl 'receipt.json' }
+                CollectorControlLog = if ($SpringCapture) { $null } else { $collectorLog }
+                CollectorControlExitCode = $null
+                ShadowLog = $shadowLog
+                ShadowExitCode = $null
+                SpringReceipt = (Join-Path $shadow 'receipt.json')
+                RegistrationReceipt = if ($RunSpringRegistration) { Join-Path $registration 'receipt.json' } else { $SpringRegistrationReceipt }
+                RegistrationReused = [bool]$SpringRegistrationReceipt
+                RegistrationLog = if ($RunSpringRegistration) { "$registration.log" }
+                RegistrationExitCode = $null
+            }
+            Write-Host "Spring verification receipt: $runReceipt"
+            try {
+                if (-not $SpringCapture) {
+                    python (Join-Path $javaEvidence 'verify_capture.py') --output $collectorControl 2>&1 |
+                        Tee-Object -FilePath $collectorLog | Out-Host
+                    $receipt.CollectorControlExitCode = $LASTEXITCODE
+                    if ($receipt.CollectorControlExitCode -ne 0) { throw "Java collector control failed. See $collectorLog" }
+                    $testedCollector = Get-Content -Raw -LiteralPath $receipt.CollectorControlReceipt | ConvertFrom-Json
+                    python (Join-Path $javaEvidence 'capture_maven.py') `
+                        --pom (Join-Path $javaFixture 'pom.xml') `
+                        --source (Join-Path $javaFixture 'OrdersController.java') `
+                        --demands (Join-Path $javaFixture 'demands.txt') `
+                        --evaluated-main-sources --collector-sha256 $testedCollector.collector_sha256 --output $capture 2>&1 |
+                        Tee-Object -FilePath $captureLog | Out-Host
+                    $receipt.CaptureExitCode = $LASTEXITCODE
+                    if ($receipt.CaptureExitCode -ne 0) { throw "Spring compiler capture failed. See $captureLog" }
+                }
+                if ((Get-FileHash -LiteralPath $binary.Path -Algorithm SHA256).Hash -ne $binary.Hash) {
+                    throw 'The executable changed during Spring compiler capture'
+                }
+                if ($RunSpringRegistration) {
+                    python (Join-Path $javaEvidence 'verify_spring_registration.py') `
+                        --capture $capture --output $registration 2>&1 |
+                        Tee-Object -FilePath $receipt.RegistrationLog | Out-Host
+                    $receipt.RegistrationExitCode = $LASTEXITCODE
+                    if ($receipt.RegistrationExitCode -ne 0) {
+                        throw "Spring registration control failed. See $($receipt.RegistrationLog)"
+                    }
+                    $registry = Get-Content -Raw -LiteralPath $receipt.RegistrationReceipt | ConvertFrom-Json
+                    if ($registry.status -cne 'pass' -or $registry.scope -cne 'controlled-spring-mvc-registration') {
+                        throw "Invalid Spring registration receipt: $($receipt.RegistrationReceipt)"
+                    }
+                }
+                $registrationArgs = @()
+                if ($receipt.RegistrationReceipt) {
+                    $registrationArgs = @('--registration-receipt', $receipt.RegistrationReceipt)
+                }
+                python (Join-Path $javaEvidence 'verify_spring_shadow.py') `
+                    --binary $binary.Path --binary-sha256 $binary.Hash --capture $capture --output $shadow @registrationArgs 2>&1 |
+                    Tee-Object -FilePath $shadowLog | Out-Host
+                $receipt.ShadowExitCode = $LASTEXITCODE
+                if ($receipt.ShadowExitCode -ne 0) { throw "Spring production verification failed. See $shadowLog" }
+                $result = Get-Content -Raw -LiteralPath $receipt.SpringReceipt | ConvertFrom-Json
+                if ($result.status -cne 'pass' -or $result.binary_sha256 -ne $binary.Hash) {
+                    throw "Spring receipt did not verify the focused build: $($receipt.SpringReceipt)"
+                }
+                $receipt['SourceAfter'] = Get-PhaseDSourceIdentity
+                if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                    ($receipt.SourceAfter | ConvertTo-Json -Depth 4 -Compress)) {
+                    throw 'Source identity changed during Spring production verification'
+                }
+                $receipt.Status = 'pass'
+            } catch {
+                $receipt.Status = 'failed'
+                $receipt['Failure'] = $_.Exception.Message
+                throw
+            } finally {
+                $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $runReceipt -Encoding utf8NoBOM
+            }
+            if ($durableFailure) { throw $durableFailure }
+            return $runReceipt
+        }
+        if ($durableFailure) { throw $durableFailure }
+        return $binary.Path
+    }
+    $phaseDEvidence = Join-Path $workspace ('target/issue-192-phase-d-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($phaseDEvidence) | Out-Null
+    $phaseDStart = Get-PhaseDSourceIdentity
+    $phaseDStart | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'source-before.json') -Encoding utf8NoBOM
+    $phaseDResults = foreach ($check in $phaseDChecks.GetEnumerator()) {
+        $log = Join-Path $phaseDEvidence "$($check.Key).txt"
+        cargo test --all-features --lib $check.Key 2>&1 | Tee-Object -FilePath $log | Out-Host
+        $exitCode = $LASTEXITCODE
+        $summary = @(Select-String -LiteralPath $log -Pattern '^test result: ok\. ([0-9]+) passed; 0 failed;')
+        $passedTests = if ($summary.Count -eq 1) { [int]$summary[0].Matches[0].Groups[1].Value }
+        $passed = $passedTests -eq $check.Value
+        $diagnostic = if ($exitCode -ne 0 -or -not $passed) {
+            $failure = Select-String -LiteralPath $log -Pattern '^error(?:\[|:)|^thread .* panicked at' -Context 0, 3 |
+                Select-Object -First 1
+            if ($failure) {
+                (@($failure.Line) + $failure.Context.PostContext) -join "`n"
+            } else {
+                Select-String -LiteralPath $log -Pattern '^test result:' |
+                    Select-Object -First 1 -ExpandProperty Line
+            }
+        }
+        [pscustomobject]@{
+            Check = $check.Key
+            ExitCode = $exitCode
+            ExpectedResult = $passed
+            PassedTests = $passedTests
+            Log = $log
+            Diagnostic = $diagnostic
+        }
+        if ($exitCode -ne 0 -and -not (Select-String -LiteralPath $log -Pattern '^test result:' -Quiet)) {
+            break
+        }
+    }
+    if (@($phaseDResults).Count -eq $phaseDChecks.Count) {
+        cargo clippy --all-targets --all-features -- -D warnings 2>&1 |
+            Tee-Object -FilePath (Join-Path $phaseDEvidence 'clippy.txt') | Out-Host
+        $lintExitCode = $LASTEXITCODE
+        $phaseDResults = @($phaseDResults) + [pscustomobject]@{
+            Check = 'clippy'
+            ExitCode = $lintExitCode
+            ExpectedResult = $lintExitCode -eq 0
+        }
+    }
+    $phaseDBinary = $null
+    if (@($phaseDResults).Count -eq ($phaseDChecks.Count + 1) -and
+        -not ($phaseDResults | Where-Object { $_.ExitCode -ne 0 -or -not $_.ExpectedResult })) {
+        $buildLog = Join-Path $phaseDEvidence 'build.jsonl'
+        cargo build --all-features --bin clean-ctx --message-format=json-render-diagnostics |
+            Set-Content -LiteralPath $buildLog -Encoding utf8NoBOM
+        $buildExitCode = $LASTEXITCODE
+        $artifacts = @(Get-Content -LiteralPath $buildLog | ForEach-Object {
+            $entry = ConvertFrom-Json -InputObject $_
+            if ($entry.reason -eq 'compiler-artifact' -and $entry.target.name -eq 'clean-ctx' -and $entry.executable) {
+                $entry.executable
+            }
+        })
+        if ($buildExitCode -eq 0 -and $artifacts.Count -eq 1 -and
+            (Test-Path -LiteralPath $artifacts[0] -PathType Leaf)) {
+            $phaseDBinary = Get-FileHash -LiteralPath $artifacts[0] -Algorithm SHA256 |
+                Select-Object Path, Hash
+        }
+        $phaseDResults = @($phaseDResults) + [pscustomobject]@{
+            Check = 'build'
+            ExitCode = $buildExitCode
+            ExpectedResult = $null -ne $phaseDBinary
+        }
+    }
+    ConvertTo-Json -InputObject @($phaseDResults) | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'results.json') -Encoding utf8NoBOM
+    $phaseDEnd = Get-PhaseDSourceIdentity
+    $phaseDEnd | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'source-after.json') -Encoding utf8NoBOM
+    Write-Host "Phase D focused receipt: $(Join-Path $phaseDEvidence 'results.json')"
+    if (($phaseDStart | ConvertTo-Json -Depth 4 -Compress) -cne ($phaseDEnd | ConvertTo-Json -Depth 4 -Compress)) {
+        throw 'Source identity changed during Phase D verification'
+    }
+    if (@($phaseDResults).Count -ne ($phaseDChecks.Count + 2) -or ($phaseDResults | Where-Object { $_.ExitCode -ne 0 -or -not $_.ExpectedResult })) {
+        throw 'Phase D focused verification is incomplete or failed'
+    }
+    $phaseDBinary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'binary.json') -Encoding utf8NoBOM
+    Write-Host "Phase D verified build: $($phaseDBinary.Path)"
+    if ($RunSpring -or $DurableCapture -or $JvmFixture) {
+        & $PSCommandPath -VerifyReceipt $phaseDEvidence -RunSpring:$RunSpring `
+            -SpringCapture $SpringCapture -DurableCapture $DurableCapture -RunSpringRegistration:$RunSpringRegistration `
+            -SpringRegistrationReceipt $SpringRegistrationReceipt -JvmFixture $JvmFixture -JvmInventory $JvmInventory
+    } else {
+        Write-Output $phaseDEvidence
+    }
+} finally {
+    Pop-Location
+}

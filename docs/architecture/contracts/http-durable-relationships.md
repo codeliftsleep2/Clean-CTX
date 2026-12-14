@@ -10,6 +10,8 @@ The invocation source owns the relationship. Its identity consists of the admitt
 
 An established occurrence requires exact native evidence for both endpoints, a current authorized service and evaluated project binding, and independent registration evidence linking the deployed operation and compiled image to that declaration. Method and route compatibility qualify the candidate separately. An ambiguous, incomplete, unsupported, saturated or stale comparison supplies no established relationship.
 
+For a JVM destination, bind the canonical source declaration and byte span to the compiler-attributed binary owner, method name and full JVM descriptor for the exact evaluated target. Require complete current source membership for that target, including applicable generated sources, and an independent current service registration for that operation in the loaded image. Retain the image and runtime configuration revisions and the authorized service-to-target binding. Qualify registrations with unrepresented conditions as incomplete. Keep existing CLR registration witness decoding and restore behavior compatible. Apply the same source-owned publication, partition subscription and restore checks to both native witness forms.
+
 ## Publication and retirement
 
 Persist provenance with the existing source-owned semantic snapshot. Retain descriptor and domain revisions, the contributing catalog rule origins, the binding revision and the native authority witnesses. Keep native capture compatibility independent of knowledge projection compatibility.

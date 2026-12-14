@@ -93,13 +93,6 @@ pub(crate) fn compile_source_artifact_in_operation(
                 .get("angular")
                 .is_none_or(|layer| layer.enabled)
             {
-                if operation.is_none() {
-                    return crate::ir::typescript_resolution::TypeScriptAuthority::capture_with_demands(
-                        path, request.source, request.authorized_roots, request.typescript_project,
-                        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
-                        crate::angular_meta::bootstrap_references::DEMANDED_APIS,
-                    );
-                }
                 return crate::ir::typescript_resolution::TypeScriptAuthority::capture_in_operation(
                     path,
                     request.source,
@@ -107,13 +100,13 @@ pub(crate) fn compile_source_artifact_in_operation(
                     request.typescript_project,
                     (crate::angular_meta::module_metadata::DECLARATION_FIELDS,
                     crate::angular_meta::bootstrap_references::DEMANDED_APIS),
-                    operation,
+                    operation.clone(),
                 );
             }
             if operation.is_some() {
                 return crate::ir::typescript_resolution::TypeScriptAuthority::capture_in_operation(
                     path, request.source, request.authorized_roots,
-                    request.typescript_project, (&[], &[]), operation,
+                    request.typescript_project, (&[], &[]), operation.clone(),
                 );
             }
             if let Some(project) = request.typescript_project {
@@ -150,6 +143,16 @@ pub(crate) fn compile_source_artifact_in_operation(
     compiler.add_pattern_recognizer(Box::new(
         crate::ir::patterns::CompressingPatternRecognizer::new(),
     ));
+    #[cfg(feature = "angular")]
+    let shadow = compiler.typescript_authority.as_ref().and_then(|authority| {
+        crate::semantic_intelligence::catalog::shadow::CompilationShadow::pin(
+            authority,
+            request.canonical_owner,
+            request.authorized_roots,
+            request.typescript_project,
+            operation,
+        )
+    });
     let mut compiled = compiler.compile_focused(
         request.source,
         request.path_alias,
@@ -175,7 +178,7 @@ pub(crate) fn compile_source_artifact_in_operation(
         path,
         request.config,
         extension,
-        request.authorized_roots,
-        request.typescript_project,
+        #[cfg(feature = "angular")]
+        shadow,
     )
 }

@@ -38,6 +38,61 @@ pub(crate) fn decode_request_recipe(claim: &str) -> Option<RequestRecipe> {
         .compile()
 }
 
+/// Endpoint claims may select versioned annotation members as independent
+/// written route evidence. A bare method token carries no route selection.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EndpointRecipe {
+    pub(crate) method: Method,
+    pub(crate) path_members: Vec<String>,
+    #[serde(default)]
+    pub(crate) target: EndpointRecipeTarget,
+    #[serde(default)]
+    pub(crate) empty_default_path: bool,
+    #[serde(default)]
+    pub(crate) allow_equal_path_aliases: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EndpointRecipeTarget {
+    #[default]
+    Method,
+    TypePrefix,
+}
+
+impl EndpointRecipe {
+    #[cfg(all(feature = "csharp", any(feature = "angular", feature = "dotnet")))]
+    pub(crate) fn method_only(&self) -> Option<Method> {
+        (self.target == EndpointRecipeTarget::Method
+            && self.path_members.is_empty()
+            && !self.empty_default_path
+            && !self.allow_equal_path_aliases)
+            .then_some(self.method)
+    }
+
+    pub(crate) fn decode(claim: &str) -> Option<Self> {
+        if let Some(method) = Method::from_token(claim) {
+            return Some(Self {
+                method,
+                path_members: Vec::new(),
+                target: EndpointRecipeTarget::Method,
+                empty_default_path: false,
+                allow_equal_path_aliases: false,
+            });
+        }
+        let recipe: Self = serde_json::from_str(claim).ok()?;
+        let members: std::collections::BTreeSet<_> = recipe.path_members.iter().collect();
+        if members.is_empty()
+            || members.len() != recipe.path_members.len()
+            || members.iter().any(|member| member.trim().is_empty())
+        {
+            return None;
+        }
+        Some(recipe)
+    }
+}
+
 /// Compile embedded compatibility definitions in declaration order so existing
 /// native identity registration keeps its ordering.
 pub(crate) fn compile_reference<'a, Row: serde::Deserialize<'a>, Value>(
@@ -95,15 +150,10 @@ impl RequestRecipe {
         is_expanding: impl Fn(&T) -> bool,
         method_token: impl FnOnce(&T) -> Option<Method>,
     ) -> (Option<Method>, Option<&'a T>) {
-        let select = |index| {
-            crate::ir::invocation_evidence::exact_positional_argument(
-                arguments,
-                index,
-                &is_expanding,
-            )
-        };
-        let method = self.project_method(|index| select(index).and_then(method_token));
-        (method, select(self.path_argument))
+        let mut positions =
+            crate::ir::invocation_evidence::PositionalArguments::new(arguments, is_expanding);
+        let method = self.project_method(|index| positions.get(index).and_then(method_token));
+        (method, positions.get(self.path_argument))
     }
 
     pub(crate) fn project_method(
@@ -233,6 +283,17 @@ impl<'a> RouteShape<'a> {
         match self {
             Self::Fixed(parts) => Some(parts.len()),
             Self::Unqualified => None,
+        }
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    pub(crate) fn prefixed(self, prefix: Self) -> Self {
+        match (prefix, self) {
+            (Self::Fixed(mut prefix), Self::Fixed(suffix)) => {
+                prefix.extend(suffix);
+                Self::Fixed(prefix)
+            }
+            _ => Self::Unqualified,
         }
     }
 

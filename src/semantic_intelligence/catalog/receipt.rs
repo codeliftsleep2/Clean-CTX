@@ -53,6 +53,20 @@ impl CatalogClaimReceipt {
         &self.origins
     }
 
+    /// Identify removal of this exact dispatch slot by an admitted successor.
+    /// An unavailable native witness or a missing namespace cannot prove removal.
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(super) fn removed_by(&self, current: &super::store::Snapshot<String>) -> bool {
+        !self.origins.is_empty()
+            && self.origins.iter().all(|origin| {
+                current.revisions.iter().any(|revision| {
+                    revision.namespace == origin.namespace && revision.revision > origin.revision
+                })
+            })
+            && (current.plan.outputs.get(&self.slot) != Some(&self.output)
+                || !current.plan.contains_slot(&self.package, &self.export, &self.slot))
+    }
+
     #[cfg(feature = "csharp")]
     pub(super) fn reproved_by(&self, current: &Self) -> bool {
         self.package == current.package

@@ -20,12 +20,26 @@ class Orders {
     Object service() { return null; }
 }
 "#;
-    let layer = SpringBootMetaLayer::new();
+    let (language, query) = crate::compression::language::language_for_extension("java").unwrap();
+    let mut compiler = crate::ir::compiler::IRCompiler::new();
     crate::work_observations_af_perf_002::reset();
-    let edges = layer.extract_semantic_edges(source, &[source.into()], Fidelity::High, None);
+    compiler
+        .compile_focused(
+            source,
+            "orders",
+            Some("Orders.java"),
+            language,
+            query,
+            Fidelity::High,
+            None,
+            None,
+        )
+        .unwrap();
     assert_eq!(
-        edges
+        compiler
+            .semantic_edges
             .iter()
+            .filter(|edge| edge.layer == "spring")
             .map(|edge| (edge.relation, edge.object.name.as_str()))
             .collect::<Vec<_>>(),
         [
@@ -33,10 +47,10 @@ class Orders {
             (SemanticRelation::BeanProduces, "service"),
         ]
     );
-    assert_eq!(
-        crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls,
-        1
-    );
+    // Both projections consume the same captured method annotations.
+    let observed = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(observed.spring_method_scan_calls, 1);
+    assert_eq!(observed.spring_method_route_decodes, 1);
 }
 
 // ── Controller → EndpointMapsTo ──────────────────────────────────────

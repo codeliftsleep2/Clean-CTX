@@ -35,6 +35,39 @@ fn semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision() {
         plan.http_endpoint_slots("NativeVerb").collect::<Vec<_>>(),
         [("@scope/server", "example:endpoint", output)],
     );
+    #[cfg(all(feature = "csharp", feature = "java"))]
+    {
+        use crate::layers::meta::http::EndpointRecipeTarget::{Method, TypePrefix};
+        assert_eq!(
+            plan.http_endpoint_demands(4, "@scope/server")
+                .map(|(export, slots)| (export, slots.collect::<Vec<_>>()))
+                .collect::<Vec<_>>(),
+            [("NativeVerb", vec!["example:endpoint"])],
+        );
+        assert_eq!(plan.http_endpoint_demands(5, "@scope/server").count(), 0);
+        assert_eq!(plan.http_endpoint_demands(4, "@scope/other").count(), 0);
+        assert_eq!(
+            plan.http_endpoint_slots_in_domain(4, "@scope/server", "NativeVerb", Method)
+                .collect::<Vec<_>>(),
+            [("example:endpoint", output)],
+        );
+        assert_eq!(
+            plan.http_endpoint_slots_in_domain(4, "@scope/server", "NativeVerb", TypePrefix)
+                .count(),
+            0,
+        );
+        for (domain, package, export) in [
+            (5, "@scope/server", "NativeVerb"),
+            (4, "@scope/other", "NativeVerb"),
+            (4, "@scope/server", "ForeignVerb"),
+        ] {
+            assert_eq!(
+                plan.http_endpoint_slots_in_domain(domain, package, export, Method)
+                    .count(),
+                0,
+            );
+        }
+    }
     let resolve = |output, evidence| {
         plan.resolve(
             "@scope/server",
@@ -61,6 +94,57 @@ fn semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision() {
         ),
         Err(Refusal::MissingProof),
     );
+    #[cfg(feature = "csharp")]
+    {
+        use crate::layers::meta::http::EndpointRecipeTarget;
+
+        let mut split_package = package.clone();
+        let mut prefix = split_package.descriptors[0].clone();
+        prefix.name = "example:prefix".into();
+        let mut prefix_rule = split_package.rules[0].clone();
+        prefix_rule.id = "prefix".into();
+        prefix_rule.descriptor.clone_from(&prefix.name);
+        prefix_rule.claim =
+            r#"{"method":"GET","path_members":["path"],"target":"type_prefix"}"#.into();
+        split_package.descriptors.push(prefix);
+        split_package.rules.push(prefix_rule);
+        let split = Plan::compile(
+            [split_package, http_domain_fixture(4)],
+            limit(2),
+            limit(1),
+            decode_claim,
+        )
+        .unwrap();
+        assert_eq!(
+            split
+                .http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method)
+                .collect::<Vec<_>>(),
+            [("@scope/server", "example:endpoint", output)],
+        );
+        assert_eq!(
+            split
+                .http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::TypePrefix)
+                .collect::<Vec<_>>(),
+            [("@scope/server", "example:prefix", output)],
+        );
+
+        let mut member_package = package.clone();
+        let claim = r#"{"method":"GET","path_members":["path"]}"#;
+        member_package.rules[0].claim = claim.into();
+        let typed = Plan::compile(
+            [member_package, http_domain_fixture(4)],
+            limit(1),
+            limit(1),
+            decode_claim,
+        )
+        .unwrap();
+        assert_eq!(typed.http_endpoint_method(claim), None);
+        #[cfg(feature = "java")]
+        assert_eq!(
+            typed.http_endpoint_recipe(claim).unwrap().method,
+            Method::Get
+        );
+    }
     package.rules[0].claim = "get".into();
     // The HTTP descriptor itself rejects bad method tokens even when a generic
     // compatibility caller accepts arbitrary claim text.
@@ -103,6 +187,13 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
         package.rules[0].descriptor = "example:http-consumer".into();
         package.rules[0].native_package = "@angular/common".into();
         package.rules[0].export = "HttpClient.request".into();
+        package.rules[0].recognition[0].insert(
+            0,
+            Condition {
+                atom: Atom::PackageExport,
+                negated: false,
+            },
+        );
         if revision == 1 {
             let mut removed = package.rules[0].clone();
             removed.id = "get".into();
@@ -114,6 +205,11 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
             alias.id = "sendRequest".into();
             alias.export = "HttpClient.sendRequest".into();
             package.rules.push(alias);
+            let mut compatible = package.rules[0].clone();
+            compatible.id = "request-v20".into();
+            compatible.claim = r#"{"method":0,"path_argument":1}"#.into();
+            compatible.recognition[0][1].atom = Atom::ExactVersion("20.0.0".into());
+            package.rules.push(compatible);
         }
         (pin, serde_json::to_vec(&package).unwrap())
     };
@@ -139,8 +235,9 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
     let limits = Limits {
         packages: limit(2),
         package_bytes: limit(16_384),
-        candidates: limit(1),
-        expression: limit(2),
+        candidates: limit(2),
+        // One clause containing package/export proof and exact-version applicability.
+        expression: limit(3),
     };
     let mut db = Connection::open_in_memory().unwrap();
     initialize(&mut db).unwrap();
@@ -335,13 +432,13 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
         [
             expected.clone(),
             Some((None, Some("/orders".into()))),
-            expected,
+            expected.clone(),
             None,
         ]
     );
     assert_eq!(
         project(&restored.plan, &old_artifact, &legacy),
-        [None, None]
+        [expected, None]
     );
     assert_eq!(
         project(&first.plan, &new_artifact, &modern),

@@ -3,9 +3,9 @@
 use crate::compression::Fidelity;
 use crate::config::CleanCtxConfig;
 use crate::layers::meta::semantic::SemanticEdge;
-
 #[derive(Default)]
 pub(super) struct ProjectionEvidence<'a> {
+    typescript_tree: Option<&'a tree_sitter::Tree>,
     #[cfg(feature = "typescript")]
     typescript_authority: Option<&'a crate::ir::typescript_resolution::TypeScriptAuthority>,
     resolver_registrations:
@@ -31,7 +31,9 @@ pub(super) fn extract_non_testing_edges(
     let meta_config = config.and_then(|value| value.meta_layers.get("angular"));
     let mut edges = Vec::new();
     let mut module_dependencies = evidence.module_dependencies;
-
+    let mut roles = evidence.typescript_authority.map(|authority| {
+        crate::angular_meta::class_role_authority::RoleDecisions::new(source, authority)
+    });
     if evidence
         .is_angular
         .unwrap_or_else(|| crate::angular_meta::detect::is_angular_file(source))
@@ -66,33 +68,27 @@ pub(super) fn extract_non_testing_edges(
                 .collect(),
         };
         for (owner, raw_class, tokens, start) in classes {
-            let entries = crate::angular_meta::decorators::extract_graph_entries(raw_class);
-            #[cfg(feature = "typescript")]
-            let entries = if let Some(authority) = evidence.typescript_authority {
-                match start.and_then(|start| {
-                    crate::angular_meta::class_role_authority::class_role(
-                        source, raw_class, start, authority,
-                    )
-                }) {
+            let has_native_roles = roles.is_some();
+            let (native_role, target_roles) = roles
+                .as_mut()
+                .and_then(|roles| start.and_then(|start| roles.role_with_targets(start, raw_class)))
+                .map_or((None, None), |(role, targets)| (Some(role), Some(targets)));
+            let entries = if has_native_roles {
+                match native_role {
                     Some(role) => owner.map(|owner| {
                         (
                             owner.to_string(),
                             role.kind,
-                            role.selector,
-                            crate::angular_meta::constructor_injects::extract_constructor_injects(
-                                raw_class,
-                            )
-                            .unwrap_or_default(),
-                            role.pipe_name,
+                            role.selector.clone(),
+                            Vec::new(),
+                            role.pipe_name.clone(),
                         )
                     }),
                     None => None,
                 }
             } else {
-                entries
+                crate::angular_meta::decorators::extract_graph_entries(raw_class)
             };
-            #[cfg(not(feature = "typescript"))]
-            let _ = start;
             if let Some((class_name, kind, selector, mut injects, pipe_name)) = entries {
                 let class_name = owner.unwrap_or(&class_name);
                 injects.extend(tokens);
@@ -122,15 +118,16 @@ pub(super) fn extract_non_testing_edges(
                 ) {
                     #[cfg(feature = "typescript")]
                     let canonical = evidence.typescript_authority.map(|authority| {
-                        start
-                            .map(|start| {
-                                crate::angular_meta::module_metadata::project_authoritative(
-                                    authority,
-                                    start,
-                                    start + raw_class.len(),
-                                )
-                            })
-                            .unwrap_or_default()
+                        native_role.map_or_else(Default::default, |role| {
+                            crate::angular_meta::module_metadata::canonical::project_selected(
+                                authority,
+                                role.owner,
+                                role.decorator,
+                                role.kind,
+                                target_roles,
+                                |id| (id == &role.declaration).then_some(role.kind),
+                            )
+                        })
                     });
                     #[cfg(not(feature = "typescript"))]
                     let canonical: Option<
@@ -154,12 +151,14 @@ pub(super) fn extract_non_testing_edges(
                     .map(|path| path.to_string_lossy())
                     .unwrap_or_else(|| std::borrow::Cow::Borrowed("<memory>"));
                 edges.extend(
-                    crate::angular_meta::provider_semantics::project_with_authority(
+                    crate::angular_meta::provider_semantics::project_with_role(
                         &source_id,
                         source,
                         class_name,
                         kind,
                         evidence.typescript_authority,
+                        native_role,
+                        evidence.typescript_tree,
                     ),
                 );
                 if let Some(path) = declaring_path
@@ -174,24 +173,28 @@ pub(super) fn extract_non_testing_edges(
     }
 
     #[cfg(feature = "typescript")]
-    if let (Some(authority), Some(classes)) = (evidence.typescript_authority, evidence.initializers)
-    {
+    if let (Some(authority), Some(classes), Some(roles)) = (
+        evidence.typescript_authority,
+        evidence.initializers,
+        roles.as_mut(),
+    ) {
         edges.extend(crate::angular_meta::constructor_authority::project(
-            source, authority, classes,
+            source, authority, classes, roles,
         ));
     }
 
     #[cfg(feature = "typescript")]
-    if let (Some(authority), Some(classes), Some(invocations)) = (
+    if let (Some(authority), Some(classes), Some(invocations), Some(roles)) = (
         evidence.typescript_authority,
         evidence.initializers,
         evidence.invocations,
+        roles.as_mut(),
     ) {
-        edges.extend(crate::angular_meta::inject_authority::project(
-            source,
+        edges.extend(crate::angular_meta::inject_authority::project_with_roles(
             authority,
             classes,
             invocations,
+            roles,
         ));
     }
 
@@ -205,6 +208,7 @@ pub(super) fn extract_non_testing_edges(
                 source,
                 invocations,
                 evidence.typescript_authority,
+                roles.as_mut(),
             ),
         );
     }
@@ -506,6 +510,7 @@ pub(super) fn evaluate_owned(
         context.config,
         Some(context.path),
         ProjectionEvidence {
+            typescript_tree: context.typescript_tree,
             #[cfg(feature = "typescript")]
             typescript_authority: context.typescript_authority,
             resolver_registrations: Some(&mut resolver_registrations),

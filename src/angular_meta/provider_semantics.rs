@@ -19,6 +19,7 @@ struct ProviderBinding {
     token: String,
     strategy: ProviderStrategy,
     endpoint: String,
+    factory_declaration: bool,
 }
 
 #[cfg(test)]
@@ -31,6 +32,7 @@ pub(crate) fn project(
     project_with_authority(source_id, source, owner_name, owner_kind, None)
 }
 
+#[cfg(test)]
 pub(crate) fn project_with_authority(
     source_id: &str,
     source: &str,
@@ -38,12 +40,91 @@ pub(crate) fn project_with_authority(
     owner_kind: ClassKind,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
 ) -> Vec<SemanticEdge> {
+    project_with_role(source_id, source, owner_name, owner_kind, authority, None, None)
+}
+
+pub(crate) fn project_with_role(
+    source_id: &str,
+    source: &str,
+    owner_name: &str,
+    owner_kind: ClassKind,
+    authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
+    role: Option<&super::class_role_authority::ClassRole<'_>>,
+    tree: Option<&tree_sitter::Tree>,
+) -> Vec<SemanticEdge> {
     use super::provider_position::Position;
+    if !Position::Ordinary.admits(owner_kind) {
+        return Vec::new();
+    }
+    if let Some(role) = role {
+        let owner = &role.declaration;
+        let exact_owner = owner.name == owner_name
+            && role.kind == owner_kind
+            && authority.is_some_and(|authority| {
+                owner.source == authority.source
+                    && owner.source_hash == authority.source_hash
+                    && !authority.declaration_facets.iter().any(|facet| {
+                        facet.declaration.source == owner.source
+                            && facet.declaration.name == owner_name
+                            && facet.declaration != *owner
+                    })
+            });
+        if !exact_owner {
+            return Vec::new();
+        }
+    }
+    let parsed;
+    let tree = if let Some(tree) = tree {
+        tree
+    } else {
+        let Some(language) = crate::compression::language::safe_typescript_language() else {
+            return Vec::new();
+        };
+        let mut parser = tree_sitter::Parser::new();
+        if parser.set_language(&language).is_err() {
+            return Vec::new();
+        }
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| {
+            work.angular_provider_fallback_parses += 1
+        });
+        parsed = parser.parse(source, None);
+        let Some(tree) = parsed.as_ref() else {
+            return Vec::new();
+        };
+        tree
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        return Vec::new();
+    }
+    let class = match role {
+        Some(role) => {
+            let owner = &role.declaration;
+            root.descendant_for_byte_range(owner.start, owner.end)
+                .filter(|node| {
+                    node.kind() == "class_declaration"
+                        && node.start_byte() == owner.start
+                        && node.end_byte() == owner.end
+                })
+        }
+        None => find_named_class(root, owner_name, source.as_bytes()),
+    };
+    let Some(class) = class else {
+        return Vec::new();
+    };
     [Position::Ordinary, Position::View]
         .into_iter()
+        .filter(|position| position.admits(owner_kind))
         .flat_map(|position| {
             project_at(
-                source_id, source, owner_name, owner_kind, authority, position,
+                source_id,
+                source,
+                owner_name,
+                owner_kind,
+                authority,
+                position,
+                (root, class, role),
             )
         })
         .collect()
@@ -56,50 +137,37 @@ fn project_at(
     owner_kind: ClassKind,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
     position: super::provider_position::Position,
+    selected: (
+        tree_sitter::Node<'_>,
+        tree_sitter::Node<'_>,
+        Option<&super::class_role_authority::ClassRole<'_>>,
+    ),
 ) -> Vec<SemanticEdge> {
     use super::provider_position::Position;
-    if !position.admits(owner_kind) {
-        return Vec::new();
-    }
-    if !matches!(
-        owner_kind,
-        ClassKind::Component | ClassKind::Module | ClassKind::Directive
-    ) {
-        return Vec::new();
-    }
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return Vec::new();
-    };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
-    else {
-        return Vec::new();
-    };
-    let Some(class) = find_named_class(tree.root_node(), owner_name, source.as_bytes()) else {
-        return Vec::new();
-    };
-    let retained = authority.and_then(|authority| {
-        super::string_token_authority::provider_array_at(authority, owner_name, position)
+    let (root, class, role) = selected;
+    let retained = authority.and_then(|authority| match role {
+        Some(role) => super::string_token_authority::provider_array_for_role(role, position),
+        None => super::string_token_authority::provider_array_at(authority, owner_name, position),
     });
+    let owner_type = match owner_kind {
+        ClassKind::Module => "Module",
+        ClassKind::Directive => "Directive",
+        _ => "Component",
+    };
+    let native_type = authority
+        .zip(retained)
+        .and_then(|(authority, (owner, _))| match role {
+            Some(_) => Some(owner_type),
+            None => position.owner_type(authority, owner),
+        });
     // Directive ownership is admitted only through exact retained native role proof.
     if (owner_kind == ClassKind::Directive || position == Position::View)
-        && !retained.is_some_and(|(id, _)| {
-            authority.is_some_and(|authority| {
-                id.source_hash == authority.source_hash
-                    && super::class_role_authority::declaration_role(authority, id)
-                        == Some(owner_kind)
-            })
-        })
+        && native_type != Some(owner_type)
     {
         return Vec::new();
     }
     let array = retained.and_then(|(_, expression)| {
-        tree.root_node()
+        root
             .descendant_for_byte_range(expression.start, expression.end)
             .filter(|node| {
                 node.kind() == "array"
@@ -107,17 +175,30 @@ fn project_at(
                     && node.end_byte() == expression.end
             })
     });
-    let native_owner = authority
-        .zip(retained)
-        .is_some_and(|(authority, (owner, _))| position.owner_type(authority, owner).is_some());
+    let native_owner = native_type.is_some();
+    let strict_registration = position == Position::View
+        || (native_owner
+            && retained.is_some_and(|(_, root)| super::provider_composition::composed_root(root)));
+    use crate::ir::typescript_resolution::declaration_facets::ExpressionFacet;
+    let retained_entries = authority.zip(retained).map(|(authority, (_, array))| {
+        super::provider_composition::entries(authority, array, true)
+    });
+    let fields = retained_entries.as_deref().map(super::string_token_authority::ProviderFields::new);
+    let mut native_entries = std::collections::HashMap::<_, Option<&ExpressionFacet>>::new();
     let entries: Vec<_> = if native_owner {
-        let (authority, (_, expression)) = authority
-            .zip(retained)
-            .expect("proved native provider owner");
-        super::provider_composition::entries(authority, expression, true)
-            .into_iter()
+        retained_entries.as_deref().expect("proved native provider owner")
+            .iter()
+            .copied()
             .filter_map(|entry| {
-                tree.root_node()
+                native_entries
+                    .entry((entry.start, entry.end))
+                    .and_modify(|prior| {
+                        if prior.is_some_and(|prior| !std::ptr::eq(prior, entry)) {
+                            *prior = None;
+                        }
+                    })
+                    .or_insert(Some(entry));
+                root
                     .descendant_for_byte_range(entry.start, entry.end)
                     .filter(|node| node.start_byte() == entry.start && node.end_byte() == entry.end)
             })
@@ -133,42 +214,70 @@ fn project_at(
         let mut cursor = provider_array.walk();
         provider_array.named_children(&mut cursor).collect()
     };
-    let owner_type = match owner_kind {
-        ClassKind::Module => "Module",
-        ClassKind::Directive => "Directive",
-        _ => "Component",
-    };
     let owner = EntityRef::new("angular", owner_type, owner_name);
-    let composed = native_owner
-        && authority.is_some_and(|authority| {
-            super::provider_composition::has_composition(authority, owner_name)
-        });
+    let selected_entry = |entry: tree_sitter::Node<'_>| {
+        let (authority, (owner, array)) = authority.zip(retained)?;
+        if array.end > owner.end {
+            return None;
+        }
+        let facet = native_entries
+            .get(&(entry.start_byte(), entry.end_byte()))
+            .copied()
+            .flatten()?;
+        Some((
+            authority,
+            owner,
+            array,
+            super::provider_composition::Entry {
+                source: &authority.source,
+                hash: &authority.source_hash,
+                facet,
+                crossed: false,
+            },
+        ))
+    };
+    let pair = |entry: tree_sitter::Node<'_>, strategy| {
+        use super::provider_pair_authority::{pair_at, pair_entry};
+        if !native_owner {
+            return pair_at(
+                authority?,
+                owner_name,
+                entry.start_byte(),
+                entry.end_byte(),
+                strategy,
+                position,
+            );
+        }
+        let (authority, owner, array, occurrence) = selected_entry(entry)?;
+        if array.start >= array.end {
+            return None;
+        }
+        pair_entry(
+            authority,
+            (&owner.source, &owner.source_hash),
+            occurrence,
+            strategy,
+        )
+    };
     let mut edges = Vec::new();
     for entry in entries {
-        if (position == Position::View || composed)
-            && !authority.is_some_and(|authority| {
-                super::provider_position::registration_token(
-                    authority,
-                    owner_name,
-                    entry.start_byte(),
-                    entry.end_byte(),
-                    position,
-                )
-                .is_some()
-            })
+        if strict_registration
+            && selected_entry(entry)
+                .and_then(|(authority, owner, _, occurrence)| {
+                    super::provider_position::registration_entry(
+                        authority,
+                        (&owner.source, &owner.source_hash),
+                        occurrence,
+                    )
+                })
+                .is_none()
         {
             continue;
         }
         if pair_value(entry, "useExisting", source.as_bytes()).is_some() {
-            if let (Some(authority), Some((id, _))) = (authority, retained)
-                && let Some((token, target)) = super::provider_pair_authority::pair_at(
-                    authority,
-                    owner_name,
-                    entry.start_byte(),
-                    entry.end_byte(),
-                    super::provider_pair_authority::Strategy::Existing,
-                    position,
-                )
+            if let Some((id, _)) = retained
+                && let Some((token, target)) =
+                    pair(entry, super::provider_pair_authority::Strategy::Existing)
             {
                 edges.push(SemanticEdge {
                     relation: position.relation(),
@@ -188,21 +297,24 @@ fn project_at(
             continue;
         }
         let mut canonical = None;
+        let provide_node = pair_value(entry, "provide", source.as_bytes());
+        let token_node = provide_node.or_else(|| {
+            matches!(entry.kind(), "identifier" | "member_expression").then_some(entry)
+        });
+        let token_proof = retained.zip(fields.as_ref()).and_then(|((id, _), fields)| {
+            let node = token_node?;
+            fields.get("provide", node.start_byte(), node.end_byte())
+                .map(|expression| (id, expression))
+        });
         if let Some(authority) = authority
-            && let Some(token_node) = pair_value(entry, "provide", source.as_bytes())
+            && let Some(token_node) = provide_node
             && matches!(
                 token_node.kind(),
                 "string" | "identifier" | "member_expression"
             )
         {
-            canonical = retained.and_then(|(id, array)| {
-                super::string_token_authority::provider_literal(
-                    authority,
-                    array,
-                    token_node.start_byte(),
-                    token_node.end_byte(),
-                )
-                .map(|(expression, units)| {
+            canonical = token_proof.and_then(|(id, expression)| {
+                authority.string_value(expression).map(|units| {
                     (
                         super::string_token_authority::owner(id, owner_type),
                         super::string_token_authority::token(
@@ -219,17 +331,7 @@ fn project_at(
             }
         }
         if canonical.is_none()
-            && let (Some(authority), Some((id, array))) = (authority, retained)
-            && let Some(token_node) =
-                pair_value(entry, "provide", source.as_bytes()).or_else(|| {
-                    matches!(entry.kind(), "identifier" | "member_expression").then_some(entry)
-                })
-            && let Some(expression) = super::string_token_authority::provider_value(
-                authority,
-                array,
-                token_node.start_byte(),
-                token_node.end_byte(),
-            )
+            && let Some((id, expression)) = token_proof
             && let crate::ir::typescript_resolution::declaration_facets::ExpressionValue::Reference(
                 crate::ir::typescript_resolution::Resolution::Resolved(token_id),
             ) = &expression.value
@@ -263,10 +365,10 @@ fn project_at(
         let Some(binding) = parse_provider(
             source_id,
             source,
-            tree.root_node(),
+            root,
             entry,
             token_label,
-            retained.and_then(|(_, array)| authority.map(|authority| (authority, array))),
+            authority.zip(fields.as_ref()),
         ) else {
             continue;
         };
@@ -288,15 +390,9 @@ fn project_at(
             ProviderStrategy::Factory => (SemanticRelation::ProviderUsesFactory, "ProviderFactory"),
             ProviderStrategy::Value => (SemanticRelation::ProviderUsesValue, "ProviderValue"),
         };
-        let factory_declaration = retained.and_then(|(_, array)| {
-            let node = pair_value(entry, "useFactory", source.as_bytes())?;
-            super::string_token_authority::provider_field(authority?, array, "useFactory", node.start_byte(), node.end_byte())
-        }).is_some_and(|expression| matches!(&expression.value,
-            crate::ir::typescript_resolution::declaration_facets::ExpressionValue::Reference(
-                crate::ir::typescript_resolution::Resolution::Resolved(id)) if id.kind == "function_declaration"));
         if (matches!(binding.strategy, ProviderStrategy::Class)
-            || (matches!(binding.strategy, ProviderStrategy::Factory) && factory_declaration))
-            && let Some(authority) = authority
+            || binding.factory_declaration)
+            && authority.is_some()
             && retained.is_some()
         {
             let strategy = if matches!(binding.strategy, ProviderStrategy::Class) {
@@ -304,14 +400,7 @@ fn project_at(
             } else {
                 super::provider_pair_authority::Strategy::Factory
             };
-            if let Some((subject, object)) = super::provider_pair_authority::pair_at(
-                authority,
-                owner_name,
-                entry.start_byte(),
-                entry.end_byte(),
-                strategy,
-                position,
-            ) {
+            if let Some((subject, object)) = pair(entry, strategy) {
                 edges.push(SemanticEdge {
                     relation,
                     subject,
@@ -334,9 +423,11 @@ fn project_at(
             call_evidence: None,
         });
     }
-    if native_owner && let Some(authority) = authority {
-        edges.extend(super::provider_imported::project(
-            authority, owner_name, position,
+    if let (Some(owner_type), Some(authority), Some((owner, array))) =
+        (native_type, authority, retained)
+    {
+        edges.extend(super::provider_imported::project_selected(
+            authority, owner, array, owner_type, position,
         ));
     }
     edges

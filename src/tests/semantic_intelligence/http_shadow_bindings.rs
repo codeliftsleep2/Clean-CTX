@@ -267,7 +267,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     assert!(!evidence.symbols.as_ref().unwrap().compilation_current(
         identity,
         &expected_sources,
-        &evidence.inputs,
+        evidence.inputs.iter().chain(&evidence.runtime_inputs),
         &mut HashMap::new(),
         &mut None,
     ));
@@ -306,9 +306,80 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
             &mut checked,
         )
         .unwrap();
-    let restored: DeploymentProof =
-        serde_json::from_slice(&serde_json::to_vec(&proof).unwrap()).unwrap();
+    let legacy = match &proof {
+        DeploymentProof::Clr(legacy) => legacy,
+        #[cfg(feature = "java")]
+        DeploymentProof::Jvm(_) => panic!("the CLR capture must produce the legacy proof"),
+    };
+    let legacy_bytes = serde_json::to_vec(legacy).unwrap();
+    assert_eq!(serde_json::to_vec(&proof).unwrap(), legacy_bytes);
+    let restored: DeploymentProof = serde_json::from_slice(&legacy_bytes).unwrap();
     assert_eq!(restored, proof);
+    #[cfg(feature = "java")]
+    {
+        let image = crate::layers::meta::semantic::SemanticDependency {
+            file_path: "Orders.class".into(),
+            source_hash: Some("a".repeat(64)),
+        };
+        let jvm = DeploymentProof::Jvm(Box::new(JvmDeploymentProof {
+            jvm_registration: JvmRegistration {
+                declaration: binding.destination.clone(),
+                binary_owner: "Orders".into(),
+                method_name: "read".into(),
+                descriptor: "(I)Ljava/lang/String;".into(),
+                method: Method::Get,
+                route_template: "/orders/{id}".into(),
+                image: image.clone(),
+                runtime_configuration: image,
+            },
+            endpoint_claims: legacy.endpoint_claims.clone(),
+            authority_inputs: vec![crate::layers::meta::semantic::SemanticDependency {
+                file_path: "runtime-classpath.txt".into(),
+                source_hash: Some("c".repeat(64)),
+            }],
+        }));
+        let serialized = serde_json::to_value(&jvm).unwrap();
+        let restored: DeploymentProof = serde_json::from_value(serialized.clone()).unwrap();
+        assert!(jvm.reproved_by(&restored));
+        assert!(!jvm.reproved_by(&proof));
+        for field in ["image", "runtime_configuration"] {
+            let mut stale = serialized.clone();
+            stale["jvm_registration"][field]["source_hash"] = serde_json::json!("b".repeat(64));
+            let stale = serde_json::from_value(stale).unwrap();
+            assert!(!jvm.reproved_by(&stale), "{field} revision changed");
+        }
+        let mut stale_classpath = serialized.clone();
+        stale_classpath["authority_inputs"][0]["source_hash"] = serde_json::json!("d".repeat(64));
+        let stale_classpath = serde_json::from_value(stale_classpath).unwrap();
+        assert!(!jvm.reproved_by(&stale_classpath));
+        let mut ambiguous = serialized;
+        ambiguous["registration"] = serde_json::to_value(&legacy.registration).unwrap();
+        assert!(serde_json::from_value::<DeploymentProof>(ambiguous).is_err());
+    }
+    let mut member_recipe = revised.clone();
+    member_recipe.rules[0].claim = r#"{"method":"GET","path_members":["path"]}"#.into();
+    let member_plan = crate::semantic_intelligence::catalog::Plan::compile(
+        [
+            member_recipe,
+            crate::semantic_intelligence::catalog::http_domain_fixture(1),
+        ],
+        limit,
+        limit,
+        |claim| Some(claim.to_owned()),
+    )
+    .unwrap();
+    assert!(
+        evidence
+            .deployment_matches(
+                &member_plan,
+                &binding,
+                fact,
+                (Method::Get, &["orders", "42"]),
+                &mut verified,
+                &mut checked,
+            )
+            .is_none()
+    );
     let revised_plan = crate::semantic_intelligence::catalog::Plan::compile(
         [
             revised,
@@ -407,6 +478,16 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     std::fs::write(peer, b"class Peer {}").unwrap();
     std::fs::write(&evidence_file, "superseded capture").unwrap();
     assert!(evidence.bind(owner, fact, &mut HashMap::new()).is_some());
+    assert!(
+        evidence
+            .complete_partition_witnesses(
+                &binding,
+                evaluated_project,
+                &mut HashMap::new(),
+                &mut None,
+            )
+            .is_none()
+    );
     assert!(
         evidence
             .deployment_matches(

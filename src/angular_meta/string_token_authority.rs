@@ -79,28 +79,36 @@ pub(super) fn provider_array_at<'a>(
         facet.declaration.source == authority.source && facet.declaration.name == name
     });
     let facet = owners.next()?;
-    if !position.admits(roles::declaration_role(authority, &facet.declaration)?) {
-        return None;
-    }
     if owners.next().is_some()
-        || !matches!(
-            roles::declaration_role(authority, &facet.declaration),
-            Some(ClassKind::Component | ClassKind::Module | ClassKind::Directive)
-        )
+        || !position.admits(roles::declaration_role(authority, &facet.declaration)?)
     {
         return None;
     }
-    let mut arrays = Vec::new();
-    for decorator in &facet.decorators {
+    let decorators = facet.decorators.iter().filter(|decorator| {
         let ExpressionValue::Reference(callee) = &decorator.callee.value else {
-            continue;
+            return false;
         };
-        if !matches!(
+        matches!(
             roles::decorator_role(authority, callee),
             Some(ClassKind::Component | ClassKind::Module | ClassKind::Directive)
-        ) {
-            continue;
-        }
+        )
+    });
+    provider_array(decorators, position).map(|array| (&facet.declaration, array))
+}
+
+pub(super) fn provider_array_for_role<'a>(
+    role: &super::class_role_authority::ClassRole<'a>,
+    position: super::provider_position::Position,
+) -> Option<(&'a DeclarationId, &'a ExpressionFacet)> {
+    provider_array([role.decorator], position).map(|array| (&role.owner.declaration, array))
+}
+
+fn provider_array<'a>(
+    decorators: impl IntoIterator<Item = &'a crate::ir::typescript_resolution::declaration_facets::DecoratorFacet>,
+    position: super::provider_position::Position,
+) -> Option<&'a ExpressionFacet> {
+    let mut arrays = Vec::new();
+    for decorator in decorators {
         for argument in &decorator.arguments {
             if let ExpressionValue::Object(fields) = &argument.value {
                 if fields.iter().any(|(key, _)| key.is_empty()) {
@@ -118,64 +126,54 @@ pub(super) fn provider_array_at<'a>(
     let [array] = arrays.as_slice() else {
         return None;
     };
-    Some((&facet.declaration, array))
+    Some(array)
 }
 
-pub(super) fn provider_literal<'a>(
-    authority: &'a TypeScriptAuthority,
-    array: &'a ExpressionFacet,
-    start: usize,
-    end: usize,
-) -> Option<(&'a ExpressionFacet, Vec<u16>)> {
-    let value = provider_value(authority, array, start, end)?;
-    authority.string_value(value).map(|units| (value, units))
-}
+type FieldOccurrences<'a> = std::collections::HashMap<(usize, usize), Option<&'a ExpressionFacet>>;
 
-/// Exact provider-position evidence is shared by string and declaration tokens.
-pub(super) fn provider_value<'a>(
-    authority: &'a TypeScriptAuthority,
-    array: &'a ExpressionFacet,
-    start: usize,
-    end: usize,
-) -> Option<&'a ExpressionFacet> {
-    provider_field(authority, array, "provide", start, end)
-}
+/// Exact field evidence for one retained provider array.
+#[derive(Default)]
+pub(super) struct ProviderFields<'a>(std::collections::HashMap<&'a str, FieldOccurrences<'a>>);
 
-/// One exact retained provider field; duplicate fields never supply proof.
-pub(super) fn provider_field<'a>(
-    authority: &'a TypeScriptAuthority,
-    array: &'a ExpressionFacet,
-    field: &str,
-    start: usize,
-    end: usize,
-) -> Option<&'a ExpressionFacet> {
-    let mut candidates = Vec::new();
-    for entry in super::provider_composition::entries(authority, array, true) {
-        if field == "provide"
-            && entry.start == start
-            && entry.end == end
-            && matches!(entry.value, ExpressionValue::Reference(_))
-        {
-            candidates.push(entry);
-            continue;
+impl<'a> ProviderFields<'a> {
+    pub(super) fn new(entries: &[&'a ExpressionFacet]) -> Self {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| {
+            work.angular_provider_field_indexes += 1
+        });
+        let mut selected = Self::default();
+        for &entry in entries {
+            match &entry.value {
+                ExpressionValue::Reference(_) => selected.insert("provide", entry),
+                ExpressionValue::Object(fields) if fields.iter().all(|(name, _)| !name.is_empty()) => {
+                    let mut unique = std::collections::HashMap::new();
+                    for (name, value) in fields {
+                        unique.entry(name.as_str()).and_modify(|slot| *slot = None)
+                            .or_insert(Some(value));
+                    }
+                    for (name, value) in unique {
+                        if let Some(value) = value {
+                            selected.insert(name, value);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
-        let ExpressionValue::Object(fields) = &entry.value else {
-            continue;
-        };
-        if fields.iter().any(|(key, _)| key.is_empty()) {
-            continue;
-        }
-        let mut tokens = fields.iter().filter(|(key, _)| key == field);
-        let Some((_, value)) = tokens.next() else {
-            continue;
-        };
-        if tokens.next().is_none() && value.start == start && value.end == end {
-            candidates.push(value);
-        }
+        selected
     }
-    let first = candidates.first().copied()?;
-    candidates
-        .iter()
-        .all(|candidate| std::ptr::eq(*candidate, first))
-        .then_some(first)
+
+    fn insert(&mut self, name: &'a str, facet: &'a ExpressionFacet) {
+        self.0.entry(name).or_default().entry((facet.start, facet.end))
+            .and_modify(|prior| {
+                if prior.is_some_and(|prior| !std::ptr::eq(prior, facet)) {
+                    *prior = None;
+                }
+            })
+            .or_insert(Some(facet));
+    }
+
+    pub(super) fn get(&self, field: &str, start: usize, end: usize) -> Option<&'a ExpressionFacet> {
+        self.0.get(field)?.get(&(start, end)).copied().flatten()
+    }
 }

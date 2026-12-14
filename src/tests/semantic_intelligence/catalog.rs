@@ -324,8 +324,14 @@ fn semantic_catalog_native_versions_coexist_in_one_workspace() {
 #[cfg(feature = "angular")]
 #[test]
 fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_versions() {
+    use crate::angular_meta::class_role_authority::{
+        RolePackages, resolve_facet_role, resolve_written_role,
+    };
+    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
+    use crate::ir::typescript_resolution::Resolution;
     use crate::ir::typescript_resolution::TypeScriptAuthority;
-    use crate::semantic_intelligence::typescript::{Operation, package_applicability};
+    use crate::semantic_intelligence::Refusal;
+    use crate::semantic_intelligence::typescript::Operation;
 
     let make_package = |revision, entries: &[(&str, &str, &str)]| {
         let roles: Vec<_> = entries
@@ -396,41 +402,154 @@ fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_version
     };
     let legacy = capture("19.0.0");
     let current = capture("20.0.0");
+    let mut missing_packages = current.clone();
+    missing_packages.package_exports.clear();
+    assert!(current.same_decorator_bindings(&current));
+    assert!(!current.same_decorator_bindings(&missing_packages));
     let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
     let classify = |plan: &Plan<String>, authority: &TypeScriptAuthority, api: &str| {
         let operation = Operation::open(authority, source, generation, None).unwrap();
-        let endpoint = authority
-            .package_exports
+        let owner_name = match api {
+            "Component" => "Panel",
+            "Directive" => "Behavior",
+            _ => unreachable!("unsupported fixture role"),
+        };
+        let (facet_index, owner) = authority
+            .declaration_facets
             .iter()
-            .find(|proof| proof.declaration.name == api)
-            .map(|proof| &proof.declaration)
+            .enumerate()
+            .find(|(_, facet)| facet.declaration.name == owner_name)
             .unwrap();
-        let mut evidence = package_applicability(operation.authority(), endpoint, "@angular/core");
-        plan.classify(
-            "@angular/core",
-            api,
-            "angular:class-role",
-            |atom| match atom {
-                Atom::PackageExport => evidence(None),
-                Atom::ExactVersion(version) => evidence(Some(version)),
-                Atom::WrittenBoolean { .. } => Evidence::Unknown,
-            },
+        let [decorator] = owner.decorators.as_slice() else {
+            panic!("expected one written decorator on {owner_name}");
+        };
+        let ExpressionValue::Reference(Resolution::Resolved(endpoint)) = &decorator.callee.value
+        else {
+            panic!("expected resolved decorator on {owner_name}");
+        };
+        assert_eq!(endpoint.name, api);
+        resolve_facet_role(
+            plan,
+            &mut RolePackages::new(&operation),
+            (facet_index, owner),
+            0,
+            |_, _| panic!("version-only rules must not demand written properties"),
         )
-        .ok()
         .map(|resolved| resolved.into_parts().0.clone())
     };
     let mut db = Connection::open_in_memory().unwrap();
     initialize(&mut db).unwrap();
     install(&mut db, &old_bytes, &trust, limits).unwrap();
     let first = activate(&mut db, None, &[old], &trust, limits, decode_claim).unwrap();
+    let role_slot = crate::angular_meta::class_role_authority::SLOT;
+    let first_revision = first.plan.classification_revision(role_slot).unwrap();
+    assert_eq!(first_revision.package, 1);
+    let mut reordered: crate::semantic_intelligence::catalog::Package =
+        serde_json::from_slice(&old_bytes).unwrap();
+    reordered.rules.reverse();
+    let reordered_plan = crate::semantic_intelligence::catalog::Plan::compile(
+        [reordered],
+        limits.candidates,
+        limits.expression,
+        decode_claim,
+    )
+    .unwrap();
+    assert_eq!(
+        reordered_plan.classification_revision(role_slot),
+        Some(first_revision)
+    );
+    let operation = Operation::open(&current, source, generation, None).unwrap();
+    let owner = &current
+        .declaration_facets
+        .iter()
+        .find(|facet| facet.declaration.name == "Panel")
+        .unwrap()
+        .declaration;
+    let mut wrong_revision = owner.clone();
+    wrong_revision.source_hash.push_str("-stale");
+    let mut wrong_span = owner.clone();
+    wrong_span.start += 1;
+    let mut competing = current.clone();
+    let mut conflicting_export = current
+        .package_exports
+        .iter()
+        .find(|proof| proof.name == "@angular/core" && proof.declaration.name == "Component")
+        .unwrap()
+        .clone();
+    conflicting_export.version = Some("99.0.0".into());
+    competing.package_exports.push(conflicting_export);
+    let competing_operation = Operation::open(&competing, source, generation, None).unwrap();
+    assert_eq!(
+        resolve_written_role(
+            &first.plan,
+            &mut RolePackages::new(&competing_operation),
+            owner,
+            0,
+            |_, _| panic!("competing package proofs must stop property acquisition"),
+        )
+        .err(),
+        Some(Refusal::CompetingProof),
+    );
+    let mut packages = RolePackages::new(&operation);
+    for (owner, refusal) in [
+        (wrong_revision, Refusal::DifferentIdentity),
+        (wrong_span, Refusal::MissingProof),
+    ] {
+        assert_eq!(
+            resolve_written_role(
+                &first.plan,
+                &mut packages,
+                &owner,
+                0,
+                |_, _| panic!("an incompatible owner must not request property proof"),
+            )
+            .err(),
+            Some(refusal),
+        );
+    }
+    assert_eq!(packages.observation_count(), 0);
+    let (facet_index, facet) = current
+        .declaration_facets
+        .iter()
+        .enumerate()
+        .find(|(_, facet)| &facet.declaration == owner)
+        .unwrap();
+    let detached_facet = facet.clone();
+    let other_facet_index = current
+        .declaration_facets
+        .iter()
+        .position(|candidate| candidate.declaration.name == "Behavior")
+        .unwrap();
+    assert_ne!(facet_index, other_facet_index);
+    for capture in [(facet_index, &detached_facet), (other_facet_index, facet)] {
+        assert_eq!(
+            resolve_facet_role(&first.plan, &mut packages, capture, 0, |_, _| {
+                panic!("a mismatched facet must not request property proof")
+            })
+            .err(),
+            Some(Refusal::MissingProof),
+        );
+    }
+    assert_eq!(
+        resolve_facet_role(
+            &first.plan,
+            &mut packages,
+            (facet_index, facet),
+            facet.decorators.len(),
+            |_, _| panic!("an absent decorator must not request property proof"),
+        )
+        .err(),
+        Some(Refusal::MissingProof),
+    );
+    assert_eq!(packages.observation_count(), 0);
     assert_eq!(
         classify(&first.plan, &legacy, "Component").as_deref(),
-        Some("Component")
+        Ok("Component")
     );
-    assert_eq!(classify(&first.plan, &current, "Directive"), None);
+    assert_eq!(classify(&first.plan, &current, "Directive"), Err(Refusal::NoApplicableRule));
     assert_eq!(
         classify(&first.plan, &current, "Component").as_deref(),
-        Some("Component")
+        Ok("Component")
     );
     install(&mut db, &new_bytes, &trust, limits).unwrap();
     let second = activate(
@@ -442,19 +561,27 @@ fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_version
         decode_claim,
     )
     .unwrap();
+    let second_revision = second.plan.classification_revision(role_slot).unwrap();
+    assert_eq!(second_revision.package, 2);
+    assert_eq!(second_revision.descriptor, first_revision.descriptor);
+    assert_ne!(second_revision.digest, first_revision.digest);
+    assert_eq!(
+        first.plan.classification_revision(role_slot),
+        Some(first_revision)
+    );
     assert_eq!(
         classify(&second.plan, &legacy, "Component").as_deref(),
-        Some("Component")
+        Ok("Component")
     );
-    assert_eq!(classify(&second.plan, &legacy, "Directive"), None);
-    assert_eq!(classify(&second.plan, &current, "Component"), None);
+    assert_eq!(classify(&second.plan, &legacy, "Directive"), Err(Refusal::NoApplicableRule));
+    assert_eq!(classify(&second.plan, &current, "Component"), Err(Refusal::NoApplicableRule));
     assert_eq!(
         classify(&second.plan, &current, "Directive").as_deref(),
-        Some("Directive")
+        Ok("Directive")
     );
-    assert_eq!(classify(&first.plan, &current, "Directive"), None);
+    assert_eq!(classify(&first.plan, &current, "Directive"), Err(Refusal::NoApplicableRule));
     assert_eq!(
         classify(&first.plan, &current, "Component").as_deref(),
-        Some("Component")
+        Ok("Component")
     );
 }

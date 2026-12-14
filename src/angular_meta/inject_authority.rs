@@ -13,12 +13,27 @@ use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::layers::meta::canonical_endpoint::CanonicalEndpoint;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
-#[cfg(feature = "angular")]
+#[cfg(all(feature = "angular", test))]
 pub(crate) fn project(
     source: &str,
     authority: &TypeScriptAuthority,
     classes: &[ClassInitializerEvidence],
     invocations: &InvocationEvidenceView<'_>,
+) -> Vec<SemanticEdge> {
+    project_with_roles(
+        authority,
+        classes,
+        invocations,
+        &mut roles::RoleDecisions::new(source, authority),
+    )
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn project_with_roles(
+    authority: &TypeScriptAuthority,
+    classes: &[ClassInitializerEvidence],
+    invocations: &InvocationEvidenceView<'_>,
+    decisions: &mut roles::RoleDecisions<'_, '_>,
 ) -> Vec<SemanticEdge> {
     let mut edges = Vec::new();
     for class in classes {
@@ -29,7 +44,7 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let Some(role) = roles::class_role(source, &class.raw_class, start, authority) else {
+        let Some(role) = decisions.role(start, &class.raw_class) else {
             continue;
         };
         let owner_type = match role.kind {
@@ -38,19 +53,10 @@ pub(crate) fn project(
             ClassKind::Directive => "Directive",
             _ => continue,
         };
-        let owners: Vec<_> = authority
-            .declaration_facets
-            .iter()
-            .filter(|facet| {
-                facet.declaration.source == authority.source
-                    && facet.declaration.name == class.consumer
-                    && facet.declaration.start >= start
-                    && facet.declaration.end == class.class_span.end_byte()
-            })
-            .collect();
-        let [owner] = owners.as_slice() else {
+        let owner = &role.declaration;
+        if owner.name != class.consumer {
             continue;
-        };
+        }
         for field in &class.fields {
             if field.receiver.is_empty()
                 || field.optional_call
@@ -111,8 +117,8 @@ pub(crate) fn project(
                     // inventing a declaration endpoint or canonical annotation.
                     edges.push(SemanticEdge {
                         relation: SemanticRelation::Injects,
-                        subject: EntityRef::new("angular", owner_type, &owner.declaration.name)
-                            .with_file(owner.declaration.source.to_string_lossy().into_owned()),
+                        subject: EntityRef::new("angular", owner_type, &owner.name)
+                            .with_file(owner.source.to_string_lossy().into_owned()),
                         object: EntityRef::new("angular", "Service", name),
                         layer: "angular",
                         call_evidence: None,
@@ -120,7 +126,7 @@ pub(crate) fn project(
                 }
                 continue;
             };
-            edges.push(canonical_edge(&owner.declaration, owner_type, token));
+            edges.push(canonical_edge(owner, owner_type, token));
         }
     }
     edges

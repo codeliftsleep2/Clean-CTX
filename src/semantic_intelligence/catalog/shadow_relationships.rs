@@ -14,20 +14,6 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-fn angular_role(role: &str) -> Option<ClassKind> {
-    match role {
-        "Component" => Some(ClassKind::Component),
-        "Directive" => Some(ClassKind::Directive),
-        "Module" => Some(ClassKind::Module),
-        "Pipe" => Some(ClassKind::Pipe),
-        _ => None,
-    }
-}
-
-pub(super) fn composition_owner(role: &str) -> Option<ClassKind> {
-    angular_role(role).filter(|kind| matches!(kind, ClassKind::Component | ClassKind::Module))
-}
-
 #[derive(Default)]
 pub(super) struct Difference {
     pub(super) agreed: usize,
@@ -70,16 +56,17 @@ fn fact(edge: &SemanticEdge) -> Option<Fact<'_>> {
 pub(super) fn compare<'a>(
     authority: &TypeScriptAuthority,
     edges: &[SemanticEdge],
-    roles: &HashMap<CanonicalDeclaration, &str>,
+    roles: &HashMap<CanonicalDeclaration, ClassKind>,
     uncertain_roles: &HashSet<CanonicalDeclaration>,
+    absent_roles: &HashSet<CanonicalDeclaration>,
     owners: impl IntoIterator<Item = (&'a DeclarationFacet, &'a DecoratorFacet, ClassKind)>,
 ) -> Difference {
     let mut eligible = HashSet::new();
     let mut projected = Vec::new();
     for (owner, decorator, role) in owners {
-        let projection = project_selected(authority, owner, decorator, role, |id| {
+        let projection = project_selected(authority, owner, decorator, role, None, |id| {
             if id.source == authority.source {
-                roles.get(&id.into()).and_then(|role| angular_role(role))
+                roles.get(&id.into()).copied()
             } else {
                 declaration_role(authority, id)
             }
@@ -98,6 +85,15 @@ pub(super) fn compare<'a>(
         if declaration.source != authority.source
             || declaration.source_hash != authority.source_hash
         {
+            continue;
+        }
+        // A proved role removal rules out these role-dependent facts even
+        // when the other endpoint or the written projection is uncertain.
+        if absent_roles.contains(declaration)
+            || matches!(fact.object, CanonicalEndpoint::Declaration { declaration, .. }
+                if absent_roles.contains(declaration))
+        {
+            actual.insert(fact);
             continue;
         }
         if !eligible.contains(declaration)

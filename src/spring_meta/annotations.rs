@@ -13,8 +13,10 @@ use crate::spring_meta::markers::{
     build_request_mapping_line, build_rest_controller_line, build_service_line, build_value_line,
 };
 
+mod capture;
 mod fields;
-pub(crate) use fields::collect_field_annotations;
+pub(crate) use capture::{Capture, MethodAnnotation};
+use fields::{AnnotatedField, collect_field_annotations};
 
 /// Result of [`extract_annotations`]: the Φ marker lines.
 pub struct AnnotationsResult {
@@ -38,11 +40,14 @@ pub struct AnnotationsResult {
 /// - `High`   → emit everything including field-level `@Autowired`
 ///   and `@Value` / `@ConfigurationProperties` markers.
 pub fn extract_annotations(raw_class: &str, fidelity: Fidelity) -> Option<AnnotationsResult> {
-    let head_end = find_class_head_end(raw_class)?;
-    let head = &raw_class[..head_end];
+    project_annotations(&Capture::new(raw_class)?, fidelity)
+}
 
-    let class_name = extract_class_name(raw_class).unwrap_or_else(|| "?".to_string());
-    let annotations = collect_annotations(head);
+pub(crate) fn project_annotations(
+    capture: &Capture<'_>,
+    fidelity: Fidelity,
+) -> Option<AnnotationsResult> {
+    let class_name = capture.name.clone().unwrap_or_else(|| "?".to_string());
 
     let mut lines: Vec<String> = Vec::new();
     let mut request_mappings: Vec<RequestMappingMapping> = Vec::new();
@@ -52,7 +57,7 @@ pub fn extract_annotations(raw_class: &str, fidelity: Fidelity) -> Option<Annota
     let mut config_props_class: Option<String> = None;
     let mut class_kind: Option<AnnotationKind> = None; // Track class-level annotation
 
-    for anno in &annotations {
+    for anno in &capture.annotations {
         match anno.kind {
             AnnotationKind::RestController => {
                 request_mappings.extend(parse_request_mappings(&anno.arg));
@@ -113,33 +118,13 @@ pub fn extract_annotations(raw_class: &str, fidelity: Fidelity) -> Option<Annota
     }
 
     // Method-level markers: scan the class body for @Bean, @GetMapping, etc.
-    if fidelity != Fidelity::Low
-        && let Some(class_body_start) = find_class_body_open(raw_class)
-        && let Some(body_end) =
-            crate::meta_util::find_matching_brace(&raw_class[class_body_start..], '{')
-    {
-        let body = &raw_class[class_body_start..];
-        let body_inner = &body[..=body_end.min(body.len().saturating_sub(1))];
-        for (method_name, anno_kind, arg) in collect_method_annotations(body_inner) {
-            match anno_kind {
-                AnnotationKind::Bean => {
-                    bean_methods.push(method_name.clone());
+    if fidelity != Fidelity::Low {
+        for annotation in capture.methods() {
+            match annotation {
+                MethodAnnotation::Bean(name) => bean_methods.push(name.clone()),
+                MethodAnnotation::Mapping { .. } => {
+                    request_mappings.extend_from_slice(annotation.mappings())
                 }
-                AnnotationKind::GetMapping
-                | AnnotationKind::PostMapping
-                | AnnotationKind::PutMapping
-                | AnnotationKind::DeleteMapping
-                | AnnotationKind::PatchMapping => {
-                    let method = annotation_kind_to_http_method(anno_kind);
-                    let paths = parse_mapping_paths(&arg);
-                    for path in paths {
-                        request_mappings.push(RequestMappingMapping {
-                            method: Some(method.clone()),
-                            path,
-                        });
-                    }
-                }
-                _ => {}
             }
         }
     }
@@ -169,20 +154,14 @@ pub fn extract_annotations(raw_class: &str, fidelity: Fidelity) -> Option<Annota
     }
 
     // Field-level markers: scan the class body for @Autowired and @Value
-    if fidelity == Fidelity::High
-        && let Some(class_body_start) = find_class_body_open(raw_class)
-        && let Some(body_end) =
-            crate::meta_util::find_matching_brace(&raw_class[class_body_start..], '{')
-    {
-        let body = &raw_class[class_body_start..];
-        let body_inner = &body[..=body_end.min(body.len().saturating_sub(1))];
-        for field in collect_field_annotations(body_inner) {
+    if fidelity == Fidelity::High {
+        for field in capture.fields() {
             match field.kind {
                 AnnotationKind::Autowired => {
-                    autowired_fields.push(field.name);
+                    autowired_fields.push(field.name.clone());
                 }
                 AnnotationKind::Value => {
-                    value_fields.push(field.name);
+                    value_fields.push(field.name.clone());
                 }
                 _ => {}
             }

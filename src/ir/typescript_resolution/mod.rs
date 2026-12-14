@@ -92,6 +92,8 @@ mod version_value;
 pub(crate) use capture::TypeScriptAuthority;
 pub(crate) use host::{DeclarationId, Host, Namespace, Witness};
 pub(crate) use project_config::OptionValue as CompilerOption;
+#[cfg(feature = "angular")]
+pub(crate) use project_membership::Ownership as ProjectOwnership;
 pub(crate) use resolver::{Resolution, Resolver};
 
 #[cfg(test)]

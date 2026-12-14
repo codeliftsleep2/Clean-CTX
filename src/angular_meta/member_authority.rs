@@ -34,12 +34,16 @@ pub(super) fn api<'a>(
 }
 
 pub(super) fn owner(
-    authority: &TypeScriptAuthority,
+    decisions: &mut roles::RoleDecisions<'_, '_>,
     source: &str,
     class: tree_sitter::Node<'_>,
+    expected: &crate::ir::typescript_resolution::DeclarationId,
 ) -> Option<&'static str> {
     let raw = source.get(class.start_byte()..class.end_byte())?;
-    let role = roles::class_role(source, raw, class.start_byte(), authority)?;
+    let role = decisions.role(class.start_byte(), raw)?;
+    if role.declaration != *expected {
+        return None;
+    }
     match role.kind {
         ClassKind::Component => Some("Component"),
         ClassKind::Directive => Some("Directive"),

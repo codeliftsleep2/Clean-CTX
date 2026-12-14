@@ -31,7 +31,7 @@ fn artifact(compiler: &mut IRCompiler, source: &str, file: &str) -> SemanticComp
         Path::new(file),
         &crate::tests::test_config(),
         "cs",
-        &[],
+        #[cfg(feature = "angular")]
         None,
     )
     .unwrap()

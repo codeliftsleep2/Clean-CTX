@@ -1,5 +1,8 @@
 //! Embedded ASP.NET verb mappings shared by compatibility projection and resolution.
-use crate::{ir::csharp_resolution::CSharpResolvedAttribute, layers::meta::http::Method};
+use crate::{
+    ir::csharp_resolution::CSharpResolvedAttribute,
+    layers::meta::http::{EndpointRecipe, Method},
+};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
@@ -16,7 +19,10 @@ fn profile() -> &'static [(&'static str, Method)] {
         crate::layers::meta::http::compile_reference(
             include_str!("aspnet-http-reference.json"),
             |definition: Definition<'static>| {
-                Some((definition.identity, Method::from_token(definition.method)?))
+                Some((
+                    definition.identity,
+                    EndpointRecipe::decode(definition.method)?.method_only()?,
+                ))
             },
         )
         .expect("valid ASP.NET HTTP reference profile")
@@ -30,8 +36,9 @@ pub(super) fn identities() -> impl Iterator<Item = &'static str> {
 pub(super) fn resolved_method(
     attribute: &CSharpResolvedAttribute,
 ) -> Option<(&'static str, Method)> {
+    let observed = crate::semantic_intelligence::csharp::external_attribute_identity(attribute)?;
     profile()
         .iter()
         .copied()
-        .find(|&(identity, _)| super::resolved_attribute_is(attribute, identity))
+        .find(|&(identity, _)| identity == observed)
 }

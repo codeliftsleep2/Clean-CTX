@@ -16,7 +16,7 @@
 // pipeline already produced the class span, so an O(L) byte walk over the
 // bounded span is sufficient — no AST re-parse.
 
-use crate::angular_meta::decorator_args::parse_first_string_arg;
+use crate::angular_meta::{decorator_args::parse_first_string_arg, decorators::ClassKind};
 use crate::meta_util::consume_call_expression;
 
 /// A collected decorator token. `name` is populated for potential
@@ -31,11 +31,7 @@ pub(crate) struct Decorator {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DecoratorKind {
-    Component,
-    Injectable,
-    NgModule,
-    Directive,
-    Pipe,
+    Class(ClassKind),
     Input,
     Output,
     Other,
@@ -101,14 +97,10 @@ pub(crate) fn collect_decorators(head: &str) -> Vec<Decorator> {
 
 pub(crate) fn classify_decorator(name: &str) -> DecoratorKind {
     match name {
-        "Component" => DecoratorKind::Component,
-        "Injectable" => DecoratorKind::Injectable,
-        "NgModule" => DecoratorKind::NgModule,
-        "Directive" => DecoratorKind::Directive,
-        "Pipe" => DecoratorKind::Pipe,
         "Input" => DecoratorKind::Input,
         "Output" => DecoratorKind::Output,
-        _ => DecoratorKind::Other,
+        _ => super::class_role_reference::written_role(name)
+            .map_or(DecoratorKind::Other, DecoratorKind::Class),
     }
 }
 

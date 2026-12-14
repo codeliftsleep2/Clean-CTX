@@ -20,6 +20,16 @@ pub(super) fn project(
     let Some(owner_type) = position.owner_type(authority, owner) else {
         return Vec::new();
     };
+    project_selected(authority, owner, root, owner_type, position)
+}
+
+pub(super) fn project_selected(
+    authority: &TypeScriptAuthority,
+    owner: &crate::ir::typescript_resolution::DeclarationId,
+    root: &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
+    owner_type: &'static str,
+    position: Position,
+) -> Vec<SemanticEdge> {
     if root.start >= root.end || root.end > owner.end {
         return Vec::new();
     }

@@ -1,17 +1,20 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$CaptureRoot,
-    [Parameter(Mandatory)][string]$OutputRoot
+    [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$OutputRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Verify')][switch]$VerifyOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $capture = (Resolve-Path -LiteralPath $CaptureRoot).Path
-$output = [IO.Path]::GetFullPath($OutputRoot)
-$target = (Resolve-Path -LiteralPath (Join-Path $workspace 'target')).Path
-if (-not $output.StartsWith($target + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
-    (Test-Path -LiteralPath $output)) {
-    throw 'Select a fresh fixture directory under the repository target directory'
+if (-not $VerifyOnly) {
+    $output = [IO.Path]::GetFullPath($OutputRoot)
+    $target = (Resolve-Path -LiteralPath (Join-Path $workspace 'target')).Path
+    if (-not $output.StartsWith($target + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        (Test-Path -LiteralPath $output)) {
+        throw 'Select a fresh fixture directory under the repository target directory'
+    }
 }
 
 function Read-Json([string]$Path) {
@@ -47,6 +50,10 @@ if ($reference.Count -ne 1 -or $reference[0].FrameworkReferenceName -cne 'Micros
     $deployment.registrations[0].operation -cne $action.operation -or
     (Get-Sha256 $action.source) -cne $action.source_hash) {
     throw 'The compiler and deployment receipts no longer describe the expected fixture operation'
+}
+if ($VerifyOnly) {
+    Write-Host "Durable release capture pins are current: $capture"
+    return
 }
 
 $project = Join-Path $output 'client'

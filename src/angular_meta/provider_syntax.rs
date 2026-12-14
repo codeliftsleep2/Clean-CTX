@@ -1,5 +1,6 @@
 //! Existing syntax and compatibility provider interpretation.
 use super::{ProviderBinding, ProviderStrategy};
+use super::super::string_token_authority::ProviderFields;
 use crate::ir::invocation_evidence::SourceSpan;
 pub(super) fn find_named_class<'tree>(
     node: tree_sitter::Node<'tree>,
@@ -80,9 +81,9 @@ pub(super) fn parse_provider(
     root: tree_sitter::Node<'_>,
     entry: tree_sitter::Node<'_>,
     proved_token_label: Option<String>,
-    retained_array: Option<(
+    retained_fields: Option<(
         &crate::ir::typescript_resolution::TypeScriptAuthority,
-        &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
+        &ProviderFields<'_>,
     )>,
 ) -> Option<ProviderBinding> {
     if entry.kind() == "identifier"
@@ -94,6 +95,7 @@ pub(super) fn parse_provider(
             token: identity.clone(),
             strategy: ProviderStrategy::Class,
             endpoint: identity,
+            factory_declaration: false,
         });
     }
     if entry.kind() != "object" {
@@ -114,33 +116,35 @@ pub(super) fn parse_provider(
     if selected.next().is_some() {
         return None;
     }
+    let mut factory_declaration = false;
     let endpoint = match strategy {
         ProviderStrategy::Class | ProviderStrategy::Factory => {
-            if let Some((authority, array)) = retained_array {
+            if let Some((authority, fields)) = retained_fields {
                 let field = if matches!(strategy, ProviderStrategy::Class) {
                     "useClass"
                 } else {
                     "useFactory"
                 };
-                proved_reference(
+                let declaration = proved_field_reference(
                     authority,
-                    array,
+                    fields,
                     field,
                     SourceSpan::new(endpoint_node.start_byte(), endpoint_node.end_byte()).ok()?,
-                )?
-                .name
-                .clone()
+                )?;
+                factory_declaration = strategy == ProviderStrategy::Factory
+                    && declaration.kind == "function_declaration";
+                declaration.name.clone()
             } else {
                 reference_identity(source_id, source, root, endpoint_node)?
             }
         }
         ProviderStrategy::Value => {
-            if let Some((authority, array)) = retained_array
+            if let Some((authority, fields)) = retained_fields
                 && matches!(endpoint_node.kind(), "identifier" | "member_expression")
             {
-                proved_reference(
+                proved_field_reference(
                     authority,
-                    array,
+                    fields,
                     "useValue",
                     SourceSpan::new(endpoint_node.start_byte(), endpoint_node.end_byte()).ok()?,
                 )?
@@ -155,23 +159,29 @@ pub(super) fn parse_provider(
         token,
         strategy,
         endpoint,
+        factory_declaration,
     })
 }
 
 /// Retained provider fields and the exact native occurrence must agree.
+#[cfg(all(test, feature = "angular"))]
 pub(crate) fn proved_reference<'a>(
     authority: &'a crate::ir::typescript_resolution::TypeScriptAuthority,
     array: &'a crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
     field: &str,
     span: SourceSpan,
 ) -> Option<&'a crate::ir::typescript_resolution::DeclarationId> {
-    let expression = crate::angular_meta::string_token_authority::provider_field(
-        authority,
-        array,
-        field,
-        span.start_byte(),
-        span.end_byte(),
-    )?;
+    let fields = ProviderFields::new(&super::super::provider_composition::entries(authority, array, true));
+    proved_field_reference(authority, &fields, field, span)
+}
+
+fn proved_field_reference<'a>(
+    authority: &'a crate::ir::typescript_resolution::TypeScriptAuthority,
+    fields: &ProviderFields<'_>,
+    field: &str,
+    span: SourceSpan,
+) -> Option<&'a crate::ir::typescript_resolution::DeclarationId> {
+    let expression = fields.get(field, span.start_byte(), span.end_byte())?;
     let crate::ir::typescript_resolution::declaration_facets::ExpressionValue::Reference(
         crate::ir::typescript_resolution::Resolution::Resolved(id),
     ) = &expression.value

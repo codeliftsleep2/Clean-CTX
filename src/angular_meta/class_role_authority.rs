@@ -1,44 +1,144 @@
 //! Angular-owned role admission from exact neutral TypeScript endpoints.
-use super::decorators::ClassKind;
-use crate::ir::typescript_resolution::{Resolution, TypeScriptAuthority, Witness};
+pub(crate) use super::class_role_reference::CORE;
+#[cfg(feature = "angular")]
+pub(crate) use super::class_role_reference::SLOT;
+#[cfg(not(feature = "angular"))]
+use super::class_role_reference::SLOT;
+use super::{class_role_reference::native_plan, decorators::ClassKind};
+use crate::ir::typescript_resolution::declaration_facets::{DeclarationFacet, DecoratorFacet};
+use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority, Witness};
+use crate::semantic_intelligence::{
+    Refusal,
+    catalog::{Atom, Plan, Resolved},
+    recognition::Evidence,
+    typescript::Operation,
+};
 
-pub(crate) struct ClassRole {
+pub(crate) struct RoleDecisions<'source, 'a> {
+    source: &'source str,
+    operation: Option<Result<Operation<'a>, Refusal>>,
+    owners_by_end: Option<std::collections::HashMap<usize, Vec<&'a DeclarationFacet>>>,
+    decisions: std::collections::HashMap<(usize, usize), Result<Option<ClassRole<'a>>, Refusal>>,
+    embedded_roles: EmbeddedRoles<'a>,
+}
+
+#[path = "class_role_embedded.rs"]
+mod embedded;
+pub(crate) use embedded::EmbeddedRoles;
+
+impl<'source, 'a> RoleDecisions<'source, 'a> {
+    pub(crate) fn new(source: &'source str, authority: &'a TypeScriptAuthority) -> Self {
+        Self {
+            source,
+            operation: None,
+            owners_by_end: None,
+            decisions: Default::default(),
+            embedded_roles: EmbeddedRoles::new(authority),
+        }
+    }
+
+    pub(crate) fn role(&mut self, start: usize, raw: &str) -> Option<&ClassRole<'a>> {
+        let key = self.role_key(start, raw)?;
+        self.decisions.get(&key)?.as_ref().ok()?.as_ref()
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn role_with_targets(
+        &mut self,
+        start: usize,
+        raw: &str,
+    ) -> Option<(&ClassRole<'a>, &mut EmbeddedRoles<'a>)> {
+        let key = self.role_key(start, raw)?;
+        let role = self.decisions.get(&key)?.as_ref().ok()?.as_ref()?;
+        Some((role, &mut self.embedded_roles))
+    }
+
+    fn role_key(&mut self, start: usize, raw: &str) -> Option<(usize, usize)> {
+        match self.decision(start, raw) {
+            Ok(key) => Some(key),
+            Err(reason) => {
+                tracing::trace!(target: "clean_ctx::semantic_angular", start, ?reason,
+                    "Angular class role refused");
+                None
+            }
+        }
+    }
+
+    fn decision(&mut self, start: usize, raw: &str) -> Result<(usize, usize), Refusal> {
+        let end = start.checked_add(raw.len()).ok_or(Refusal::MissingProof)?;
+        if self.source.get(start..end) != Some(raw) {
+            return Err(Refusal::DifferentIdentity);
+        }
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| work.angular_role_requests += 1);
+        let authority = self
+            .operation
+            .get_or_insert_with(|| {
+                #[cfg(test)]
+                crate::work_observations_af_perf_002::update(|work| {
+                    work.angular_role_native_checks += 1
+                });
+                Operation::open(
+                    self.embedded_roles.authority,
+                    self.source,
+                    crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
+                    None,
+                )
+            })
+            .as_ref()
+            .map_err(|reason| *reason)?
+            .authority();
+        let owners = self.owners_by_end.get_or_insert_with(|| {
+            let mut by_end = std::collections::HashMap::<usize, Vec<_>>::new();
+            for facet in &authority.declaration_facets {
+                if facet.declaration.source == authority.source
+                    && facet.declaration.source_hash == authority.source_hash
+                {
+                    by_end.entry(facet.declaration.end).or_default().push(facet);
+                }
+            }
+            by_end
+        });
+        // Consumers can present different leading spans for the same class.
+        // Qualify each capture before sharing the exact declaration decision.
+        let mut candidates = owners
+            .get(&end)
+            .into_iter()
+            .flatten()
+            .filter(|facet| facet.declaration.start >= start);
+        let owner = *candidates.next().ok_or(Refusal::MissingProof)?;
+        if candidates.next().is_some() {
+            return Err(Refusal::CompetingProof);
+        }
+        let key = (owner.declaration.start, owner.declaration.end);
+        self.decisions
+            .entry(key)
+            .or_insert_with(|| {
+                #[cfg(test)]
+                crate::work_observations_af_perf_002::update(|work| {
+                    work.angular_role_evaluations += 1
+                });
+                tracing::trace!(target: "clean_ctx::semantic_angular", start, end,
+                "Evaluate embedded Angular class role");
+                let selected = self.embedded_roles.select(owner)?;
+                Ok(selected.map(|selection| class_role_metadata(self.source, owner, selection)))
+            })
+            .as_ref()
+            .map(|_| key)
+            .map_err(|reason| *reason)
+    }
+}
+
+#[cfg_attr(test, derive(Clone))]
+pub(crate) struct ClassRole<'a> {
     pub kind: ClassKind,
+    pub declaration: DeclarationId,
+    pub owner: &'a DeclarationFacet,
+    pub decorator: &'a DecoratorFacet,
     #[cfg(feature = "angular")]
     pub selector: Option<String>,
     #[cfg(feature = "angular")]
     pub pipe_name: Option<String>,
-}
-
-const ROLE_SLOT: &str = "angular:class-role";
-const CORE: &str = "@angular/core";
-
-fn role_index() -> &'static crate::semantic_intelligence::catalog::Plan<ClassKind> {
-    use crate::semantic_intelligence::catalog::{Plan, builtin_roles};
-    use std::{num::NonZeroUsize, sync::OnceLock};
-
-    static ROLES: OnceLock<Plan<ClassKind>> = OnceLock::new();
-    const MAPPINGS: [(&str, ClassKind); 5] = [
-        ("Component", ClassKind::Component),
-        ("Injectable", ClassKind::Service),
-        ("NgModule", ClassKind::Module),
-        ("Directive", ClassKind::Directive),
-        ("Pipe", ClassKind::Pipe),
-    ];
-    ROLES.get_or_init(|| {
-        let package = builtin_roles(
-            "angular",
-            CORE,
-            ROLE_SLOT,
-            &MAPPINGS.map(|(api, _)| (api, api)),
-        );
-        Plan::compile([package], NonZeroUsize::MIN, NonZeroUsize::MIN, |claim| {
-            MAPPINGS
-                .iter()
-                .find_map(|(api, kind)| (*api == claim).then_some(*kind))
-        })
-        .expect("valid built-in Angular roles")
-    })
 }
 
 pub(crate) fn public_api(
@@ -64,23 +164,97 @@ pub(crate) fn decorator_role(
     let Resolution::Resolved(endpoint) = callee else {
         return None;
     };
-    use crate::semantic_intelligence::catalog::Atom;
+    embedded_role_from_snapshot(authority, endpoint).ok()
+}
 
-    let mut applicable =
-        crate::semantic_intelligence::typescript::package_applicability(authority, endpoint, CORE);
-    let (role, _) = role_index()
-        .classify(CORE, &endpoint.name, ROLE_SLOT, |atom| {
-            applicable(match atom {
-                Atom::PackageExport => None,
-                Atom::ExactVersion(version) => Some(version.as_str()),
-                Atom::WrittenBoolean { .. } => {
-                    return crate::semantic_intelligence::recognition::Evidence::Unknown;
-                }
-            })
-        })
-        .ok()?
-        .into_parts();
-    Some(*role)
+fn embedded_role_from_snapshot(
+    authority: &TypeScriptAuthority,
+    endpoint: &DeclarationId,
+) -> Result<ClassKind, Refusal> {
+    embedded_role_proof(authority, endpoint).map(|(role, _)| role)
+}
+
+fn embedded_role_proof<'a>(
+    authority: &'a TypeScriptAuthority,
+    endpoint: &DeclarationId,
+) -> Result<
+    (
+        ClassKind,
+        crate::semantic_intelligence::typescript::PackageObservation<'a>,
+    ),
+    Refusal,
+> {
+    let proof =
+        crate::semantic_intelligence::typescript::package_observation(authority, endpoint, CORE)?;
+    let role = classify_embedded_role(endpoint, |version| proof.applies(endpoint, version))?;
+    Ok((role, proof))
+}
+
+pub(crate) fn is_embedded_dispatch(export: &str) -> bool {
+    native_plan().contains_slot(CORE, export, SLOT)
+}
+
+fn embedded_endpoint(resolution: &Resolution) -> Result<&DeclarationId, Refusal> {
+    match resolution {
+        Resolution::Resolved(endpoint) => Ok(endpoint),
+        Resolution::Ambiguous(candidates)
+            if candidates
+                .iter()
+                .any(|candidate| is_embedded_dispatch(&candidate.name)) =>
+        {
+            Err(Refusal::CompetingProof)
+        }
+        _ => Err(Refusal::MissingProof),
+    }
+}
+
+pub(crate) fn classify_embedded_role(
+    endpoint: &DeclarationId,
+    mut applicable: impl FnMut(Option<&str>) -> Evidence,
+) -> Result<ClassKind, Refusal> {
+    let (role, _) = resolve_role_claim(native_plan(), endpoint, |atom| {
+        role_evidence(atom, &mut applicable, |_| Evidence::Unknown)
+    })?
+    .into_parts();
+    Ok(*role)
+}
+
+fn role_evidence(
+    atom: &Atom,
+    mut package: impl FnMut(Option<&str>) -> Evidence,
+    mut written_boolean: impl FnMut(&str) -> Evidence,
+) -> Evidence {
+    match atom {
+        Atom::PackageExport => package(None),
+        Atom::ExactVersion(version) => package(Some(version)),
+        Atom::WrittenBoolean { property, value } => {
+            let observed = written_boolean(property);
+            if *value { observed } else { observed.negate() }
+        }
+    }
+}
+
+#[cfg(feature = "angular")]
+#[path = "class_role_catalog.rs"]
+mod catalog_roles;
+#[cfg(feature = "angular")]
+pub(crate) use catalog_roles::{RolePackages, reconcile_owner_roles, resolve_facet_role};
+#[cfg(all(feature = "angular", test))]
+pub(crate) use catalog_roles::resolve_written_role;
+
+pub(crate) fn resolve_role_claim<'a, Claim: Eq>(
+    plan: &'a Plan<Claim>,
+    endpoint: &crate::ir::typescript_resolution::DeclarationId,
+    mut evidence: impl FnMut(&Atom) -> Evidence,
+) -> Result<Resolved<'a, Claim>, Refusal> {
+    if plan.declares_classification(SLOT) && !plan.contains_slot(CORE, &endpoint.name, SLOT) {
+        return Err(match evidence(&Atom::PackageExport) {
+            Evidence::Proved => Refusal::NoApplicableRule,
+            Evidence::Disproved => Refusal::DifferentIdentity,
+            Evidence::Unknown => Refusal::MissingProof,
+        });
+    }
+    plan.classify(CORE, &endpoint.name, SLOT, evidence)
 }
 
 /// A subpath claim requires consumed entry proof in addition to ownership.
@@ -140,29 +314,42 @@ pub(crate) fn declaration_role(
     authority: &TypeScriptAuthority,
     id: &crate::ir::typescript_resolution::DeclarationId,
 ) -> Option<ClassKind> {
-    let facet = authority
-        .declaration_facets
-        .iter()
-        .find(|facet| facet.declaration == *id)?;
-    declaration_facet_role(authority, facet)
+    let facet = authority.declaration_facet(id)?;
+    declaration_facet_role(facet, |endpoint| {
+        embedded_role_from_snapshot(authority, endpoint)
+    })
 }
 
-pub(crate) fn declaration_facet_role(
-    authority: &TypeScriptAuthority,
-    facet: &crate::ir::typescript_resolution::declaration_facets::DeclarationFacet,
+pub(crate) fn declaration_facet_role<'a>(
+    facet: &'a crate::ir::typescript_resolution::declaration_facets::DeclarationFacet,
+    mut role_for: impl FnMut(&'a DeclarationId) -> Result<ClassKind, Refusal>,
 ) -> Option<ClassKind> {
     use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 
-    let mut roles = facet.decorators.iter().filter_map(|decorator| {
-        if let ExpressionValue::Reference(callee) = &decorator.callee.value {
-            decorator_role(authority, callee)
-        } else {
-            None
+    let mut role = None;
+    for decorator in &facet.decorators {
+        let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
+            continue;
+        };
+        match embedded_endpoint(resolution).and_then(&mut role_for) {
+            Ok(kind) if role.is_none_or(|previous| previous == kind) => role = Some(kind),
+            Ok(_) | Err(Refusal::CompetingProof) => return None,
+            Err(_) => {}
         }
-    });
-    let role = roles.next()?;
-    // Conflicting framework decorators cannot supply a unique class role.
-    roles.all(|other| other == role).then_some(role)
+    }
+    role
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn unique_decorator_role<'a>(
+    authority: &TypeScriptAuthority,
+    facet: &'a DeclarationFacet,
+) -> Option<(&'a DecoratorFacet, ClassKind)> {
+    select_class_decorator(facet, |_, resolution| {
+        embedded_role_from_snapshot(authority, embedded_endpoint(resolution)?)
+    })
+    .ok()
+    .flatten()
 }
 
 /// Conservative producer applicability only; this grants no framework role.
@@ -190,18 +377,6 @@ pub(crate) fn has_decorated_class(source: &str) -> bool {
         {
             return true;
         }
-        if matches!(
-            node.kind(),
-            "class_declaration" | "abstract_class_declaration"
-        ) {
-            let mut cursor = node.walk();
-            if node
-                .named_children(&mut cursor)
-                .any(|child| child.kind() == "decorator")
-            {
-                return true;
-            }
-        }
         let mut cursor = node.walk();
         pending.extend(node.named_children(&mut cursor));
     }
@@ -211,62 +386,36 @@ pub(crate) fn has_decorated_class(source: &str) -> bool {
 #[cfg(feature = "angular")]
 pub(crate) fn has_class_role(authority: &TypeScriptAuthority) -> bool {
     authority.package_exports.iter().any(|package| {
-        package.name == "@angular/core"
-            && role_index().contains(CORE, package.declaration.name.as_str())
+        package.name == CORE
+            && native_plan().contains_slot(CORE, package.declaration.name.as_str(), SLOT)
             && package
                 .version
                 .as_ref()
                 .is_some_and(|version| !version.is_empty())
-            && package.public_export == Resolution::Resolved(package.declaration.clone())
+            && matches!(&package.public_export, Resolution::Resolved(id) if id == &package.declaration)
     })
 }
 
 /// `start` is owned by the parser's class capture, never found by text search.
-pub(crate) fn class_role(
+#[cfg(test)]
+pub(crate) fn class_role<'a>(
     source: &str,
     raw_class: &str,
     start: usize,
-    authority: &TypeScriptAuthority,
-) -> Option<ClassRole> {
-    let operation = crate::semantic_intelligence::typescript::Operation::open(
-        authority,
-        source,
-        crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
-        None,
-    )
-    .ok()?;
-    let authority = operation.authority();
-    if source.get(start..start.checked_add(raw_class.len())?) != Some(raw_class) {
-        return None;
-    }
-    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
-    let end = start.checked_add(raw_class.len())?;
-    let owners: Vec<_> = authority
-        .declaration_facets
-        .iter()
-        .filter(|facet| {
-            facet.declaration.source == authority.source
-                && facet.declaration.start >= start
-                && facet.declaration.end == end
-        })
-        .collect();
-    let [owner] = owners.as_slice() else {
-        return None;
-    };
-    let kind = declaration_role(authority, &owner.declaration)?;
-    let decorators: Vec<_> = owner
-        .decorators
-        .iter()
-        .filter(|decorator| {
-            matches!(&decorator.callee.value, ExpressionValue::Reference(resolution)
-            if decorator_role(authority, resolution) == Some(kind))
-        })
-        .collect();
-    if decorators.len() != 1 {
-        return None;
-    }
-    #[cfg(feature = "angular")]
-    let decorator = decorators[0];
+    authority: &'a TypeScriptAuthority,
+) -> Option<ClassRole<'a>> {
+    RoleDecisions::new(source, authority)
+        .role(start, raw_class)
+        .cloned()
+}
+
+fn class_role_metadata<'a>(
+    source: &str,
+    owner: &'a DeclarationFacet,
+    (decorator, kind): (&'a DecoratorFacet, ClassKind),
+) -> ClassRole<'a> {
+    #[cfg(not(feature = "angular"))]
+    let _ = source;
     #[cfg(feature = "angular")]
     let argument = decorator
         .arguments
@@ -281,11 +430,50 @@ pub(crate) fn class_role(
     let pipe_name = (kind == ClassKind::Pipe)
         .then(|| super::decorator_args::parse_pipe_fields(argument).0)
         .flatten();
-    Some(ClassRole {
+    ClassRole {
         kind,
+        declaration: owner.declaration.clone(),
+        owner,
+        decorator,
         #[cfg(feature = "angular")]
         selector,
         #[cfg(feature = "angular")]
         pipe_name,
-    })
+    }
+}
+
+fn select_class_decorator(
+    owner: &DeclarationFacet,
+    mut role_for: impl FnMut(usize, &Resolution) -> Result<ClassKind, Refusal>,
+) -> Result<Option<(&DecoratorFacet, ClassKind)>, Refusal> {
+    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
+
+    let mut refusal = None;
+    let mut recognized = owner.decorators.iter().enumerate().filter_map(|(index, decorator)| {
+        let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
+            refusal.get_or_insert(Refusal::MissingProof);
+            return None;
+        };
+        match role_for(index, resolution) {
+            Ok(kind) => Some((decorator, kind)),
+            Err(Refusal::NoApplicableRule | Refusal::DifferentIdentity) => None,
+            Err(reason) => {
+                if refusal.is_none() || reason == Refusal::CompetingProof {
+                    refusal = Some(reason);
+                }
+                None
+            }
+        }
+    });
+    let Some((decorator, kind)) = recognized.next() else {
+        return refusal.map_or(Ok(None), Err);
+    };
+    // Metadata belongs to one written occurrence, even if roles agree.
+    if recognized.next().is_some() {
+        return Err(Refusal::CompetingProof);
+    }
+    if refusal == Some(Refusal::CompetingProof) {
+        return Err(Refusal::CompetingProof);
+    }
+    Ok(Some((decorator, kind)))
 }

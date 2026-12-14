@@ -37,24 +37,46 @@ impl<Key: Ord, Value> BoundedBuckets<Key, Value> {
             .expect("a scoped overflow remains local to its partition")
     }
 
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    pub(crate) fn empty() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    pub(crate) fn insert_scoped(&mut self, key: Key, value: Value, per_key: NonZeroUsize) {
+        self.insert(key, value, per_key, true)
+            .expect("a scoped overflow remains local to its partition");
+    }
+
     fn compile_buckets(
         values: impl IntoIterator<Item = (Key, Value)>,
         per_key: NonZeroUsize,
         isolate_overflow: bool,
     ) -> Result<Self, Refusal> {
-        let mut buckets = BTreeMap::<_, Option<Vec<_>>>::new();
+        let mut buckets = Self(BTreeMap::new());
         for (key, value) in values {
-            let slot = buckets.entry(key).or_insert_with(|| Some(Vec::new()));
-            let Some(bucket) = slot else { continue };
-            if bucket.len() < per_key.get() {
-                bucket.push(value);
-            } else if isolate_overflow {
-                *slot = None;
-            } else {
-                return Err(Refusal::CandidateLimit);
-            }
+            buckets.insert(key, value, per_key, isolate_overflow)?;
         }
-        Ok(Self(buckets))
+        Ok(buckets)
+    }
+
+    fn insert(
+        &mut self,
+        key: Key,
+        value: Value,
+        per_key: NonZeroUsize,
+        isolate_overflow: bool,
+    ) -> Result<(), Refusal> {
+        let slot = self.0.entry(key).or_insert_with(|| Some(Vec::new()));
+        let Some(bucket) = slot else { return Ok(()) };
+        if bucket.len() < per_key.get() {
+            bucket.push(value);
+        } else if isolate_overflow {
+            *slot = None;
+        } else {
+            return Err(Refusal::CandidateLimit);
+        }
+        Ok(())
     }
 
     pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&[Value]>
@@ -89,14 +111,6 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
         Ok(Self {
             rules: BoundedBuckets::compile(rules, candidates_per_key)?,
         })
-    }
-
-    #[cfg(feature = "angular")]
-    pub(crate) fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
-    where
-        Key: Borrow<Q>,
-    {
-        self.rules.get(key).is_some()
     }
 
     #[cfg(feature = "angular")]

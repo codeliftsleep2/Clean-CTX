@@ -234,28 +234,28 @@ pub(crate) fn handle_restore_context(id: &Value, params: &Value, state: &McpStat
             &canonical.source_hash,
             &http_observations,
         );
-        if let Some(sources) = sources
-            && super::super::hydration::revalidate_module_owners(
-                state,
-                &sources,
-                workspace_root,
-                super::super::hydration::HydrationRequirement::Semantic(
-                    crate::workspace::index::SemanticFidelity::High,
-                ),
-            )
-            .is_ok()
-            && state.prepare_exact_csharp_calls().is_ok()
-        {
-            let result = crate::mcp::tool_helpers::compile_file_ir_candidate(
-                &durable_path,
-                canonical.fidelity,
-                state,
-                workspace_root,
+        if let Some(sources) = sources {
+            let clr_sources = &sources.clr;
+            let clr_current = clr_sources.is_empty()
+                || (super::super::hydration::revalidate_module_owners(
+                    state,
+                    clr_sources,
+                    workspace_root,
+                    super::super::hydration::HydrationRequirement::Semantic(
+                        crate::workspace::index::SemanticFidelity::High,
+                    ),
+                )
+                .is_ok() && state.prepare_exact_csharp_calls().is_ok());
+            let compile = |path: &str| crate::mcp::tool_helpers::compile_file_ir_candidate(
+                path, canonical.fidelity, state, workspace_root,
             );
-            if let Ok(artifact) = result
-                && let Some(http) = http::prepare_artifact(state, &artifact)
-            {
-                http.reprove_and_commit(state, &owner, &http_observations);
+            if let Ok(consumer) = compile(&durable_path) {
+                // Failed JVM acquisitions stay absent from the target index.
+                let peers: Vec<_> = sources.jvm.iter().filter_map(|source| compile(source).ok()).collect();
+                let batch = http::prepare_restore_artifacts(state, &consumer, &peers, clr_current, sources);
+                if let Some(batch) = batch {
+                    batch.reprove_and_commit(state, &owner, &http_observations);
+                }
             }
         }
     }

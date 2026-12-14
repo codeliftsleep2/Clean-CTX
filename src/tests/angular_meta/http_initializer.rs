@@ -23,7 +23,7 @@ fn semantic_http_reference_compiler_refuses_invalid_or_duplicate_mappings() {
 #[cfg(feature = "angular")]
 #[test]
 fn semantic_http_positional_selection_keeps_proof_before_spread() {
-    use crate::ir::invocation_evidence::exact_positional_argument;
+    use crate::ir::invocation_evidence::{PositionalArguments, exact_positional_argument};
 
     let arguments = ["POST", "/orders", "...options"];
     let selects = |index| {
@@ -34,6 +34,20 @@ fn semantic_http_positional_selection_keeps_proof_before_spread() {
     assert_eq!(selects(1), Some("/orders"));
     assert_eq!(selects(2), None);
     assert_eq!(selects(3), None);
+    let checked = std::cell::Cell::new(0);
+    let mut shared = PositionalArguments::new(&arguments, |argument| {
+        checked.set(checked.get() + 1);
+        argument.starts_with("...")
+    });
+    assert_eq!(shared.get(usize::MAX), None);
+    assert_eq!(checked.get(), 0);
+    assert_eq!(shared.get(1).copied(), Some("/orders"));
+    assert_eq!(shared.get(0).copied(), Some("POST"));
+    assert_eq!(checked.get(), 2);
+    assert_eq!(shared.get(2), None);
+    assert_eq!(shared.get(2), None);
+    assert_eq!(shared.get(1).copied(), Some("/orders"));
+    assert_eq!(checked.get(), 3);
 }
 
 #[test]

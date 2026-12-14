@@ -81,8 +81,9 @@ impl SemanticCompilationArtifact {
         path: &std::path::Path,
         config: &crate::config::CleanCtxConfig,
         extension: &str,
-        authorized_roots: &[std::path::PathBuf],
-        typescript_project: Option<&std::path::Path>,
+        #[cfg(feature = "angular")] shadow: Option<
+            crate::semantic_intelligence::catalog::shadow::CompilationShadow<'_>,
+        >,
     ) -> Result<Self, crate::error::CleanCtxError> {
         let producer_generations = ProducerGenerationFingerprint::current(source, path, config)
             .map_err(|error| crate::error::CleanCtxError::Ir(error.to_string()))?;
@@ -106,16 +107,17 @@ impl SemanticCompilationArtifact {
         #[cfg(not(feature = "csharp"))]
         let _ = extension;
         #[cfg(feature = "angular")]
-        if let Some(authority) = &compiler.typescript_authority {
-            crate::semantic_intelligence::catalog::shadow::compare_compilation(
-                authority,
+        if let (Some(shadow), Some(authority)) = (shadow, &compiler.typescript_authority) {
+            shadow.compare(authority, &canonical_owner, source, &semantic_edges);
+        }
+        #[cfg(all(feature = "angular", feature = "java"))]
+        if extension == "java" {
+            crate::semantic_intelligence::catalog::shadow::java::observe(
+                &canonical_owner,
+                &source_hash,
                 source,
-                authorized_roots,
-                typescript_project,
-                &semantic_edges,
             );
         }
-        let _ = (authorized_roots, typescript_project);
 
         Ok(Self {
             #[cfg(all(feature = "angular", feature = "csharp"))]

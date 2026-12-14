@@ -45,6 +45,36 @@ pub(crate) use evaluation_metrics::{
 
 use crate::compression::Fidelity;
 
+#[cfg(feature = "spring_boot")]
+pub(crate) fn evaluate_captures(
+    marker_captures: &[String],
+    semantic_captures: &[(String, String)],
+    fidelity: Fidelity,
+) -> (MetaBlock, Vec<crate::layers::meta::semantic::SemanticEdge>) {
+    let mut block = MetaBlock::default();
+    let mut edges = Vec::new();
+    if marker_captures
+        .iter()
+        .eq(semantic_captures.iter().map(|(_, text)| text))
+    {
+        for capture in marker_captures
+            .iter()
+            .filter_map(|text| annotations::Capture::new(text))
+        {
+            if let Some(result) = annotations::project_annotations(&capture, fidelity) {
+                block.lines.extend(result.lines);
+            }
+            edges.extend(semantic::project_edges(&capture, fidelity));
+        }
+    } else {
+        block = run_meta_layer_for_applicable_source(marker_captures, fidelity).unwrap_or_default();
+        for (_, text) in semantic_captures {
+            edges.extend(semantic::extract_spring_semantic_edges(text, fidelity));
+        }
+    }
+    (block, edges)
+}
+
 /// The Meta-Layer output for a single Java file.
 ///
 /// `None` means "not a Spring Boot file" — the caller should not emit any

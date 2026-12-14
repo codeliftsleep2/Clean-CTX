@@ -20,8 +20,36 @@ pub(crate) fn exact_positional_argument<T>(
     index: usize,
     is_expanding: impl FnMut(&T) -> bool,
 ) -> Option<&T> {
-    let prefix = arguments.get(..=index)?;
-    (!prefix.iter().any(is_expanding)).then_some(&prefix[index])
+    PositionalArguments::new(arguments, is_expanding).get(index)
+}
+
+/// Incrementally prove the written prefix shared by positional demands for
+/// one invocation. The first expanding argument blocks later positions.
+#[cfg(feature = "angular")]
+pub(crate) struct PositionalArguments<'a, T, Expands> {
+    arguments: &'a [T],
+    expands: Expands,
+    confirmed: usize,
+    blocked: bool,
+}
+
+#[cfg(feature = "angular")]
+impl<'a, T, Expands: FnMut(&T) -> bool> PositionalArguments<'a, T, Expands> {
+    pub(crate) fn new(arguments: &'a [T], expands: Expands) -> Self {
+        Self { arguments, expands, confirmed: 0, blocked: false }
+    }
+
+    pub(crate) fn get(&mut self, index: usize) -> Option<&'a T> {
+        let argument = self.arguments.get(index)?;
+        while !self.blocked && self.confirmed <= index {
+            if (self.expands)(&self.arguments[self.confirmed]) {
+                self.blocked = true;
+            } else {
+                self.confirmed += 1;
+            }
+        }
+        (index < self.confirmed).then_some(argument)
+    }
 }
 
 /// A zero-based, half-open UTF-8 byte range: `[start_byte, end_byte)`.

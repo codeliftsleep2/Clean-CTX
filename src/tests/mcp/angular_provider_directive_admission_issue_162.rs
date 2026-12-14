@@ -181,4 +181,33 @@ fn issue_162_provider_directive_owner_refusals_and_strategy_preservation() {
         )
         .is_empty()
     );
+
+    let component_source = source.replace("Directive", "Component");
+    let component = capture(&component_source);
+    let authority = component.authority.typescript_authority.as_ref().unwrap();
+    let start = component_source.find("@Component").unwrap();
+    let role = crate::angular_meta::class_role_authority::class_role(
+        &component_source,
+        &component_source[start..],
+        start,
+        authority,
+    )
+    .expect("exact Component role");
+    let mut competing = authority.clone();
+    let mut second_owner = role.owner.clone();
+    second_owner.declaration.start += 1;
+    competing.declaration_facets.push(second_owner);
+    assert!(
+        provider_semantics::project_with_role(
+            &path,
+            &component_source,
+            "ProviderHost",
+            ClassKind::Component,
+            Some(&competing),
+            Some(&role),
+            None,
+        )
+        .is_empty(),
+        "an exact role must not recover lexical registrations for a competing owner",
+    );
 }

@@ -2,7 +2,6 @@ use super::*;
 use crate::semantic_intelligence::catalog::builtin_roles;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-
 #[test]
 fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles() {
     let home = tempfile::tempdir().unwrap();
@@ -57,11 +56,6 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
     let ticket = home.path().join("ticket");
     std::fs::write(&ticket, "1").unwrap();
     let reader = reload::Reader::open(&profile, Some(ticket.clone())).unwrap();
-    let owner_file = workspace.join("app.ts");
-    let owner = owner_file.to_str().unwrap();
-    let pinned = reader.pin(owner).unwrap();
-    assert_eq!(pinned.active.epoch, 1);
-
     let enrolled = enrollment(&profile).unwrap();
     let source = "import {Component} from '@angular/core'; @Component({}) export class Panel {}";
     let capture = |root: &Path| {
@@ -71,6 +65,9 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
         TypeScriptAuthority::capture(&file, source, &[root.into()])
     };
     let inside = capture(&workspace);
+    let owner = inside.source.to_str().unwrap();
+    let roots = [workspace.clone()];
+    let pinned = CompilationShadow::pin_with_reader(&reader, &inside, &roots, None, None).unwrap();
     use crate::layers::meta::semantic::{EntityRef, SemanticRelation};
 
     let declared = &inside
@@ -120,6 +117,40 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
         (1, 0, 0)
     );
     let foreign = capture(&outside);
+    assert!(!pinned.matches(&foreign));
+    let mut changed = inside.clone();
+    changed.source_hash.push_str("-different");
+    assert!(!pinned.matches(&changed));
+    let mut changed_compiler = inside.clone();
+    changed_compiler.compiler_version = match inside.compiler_version {
+        Some(_) => None,
+        None => Some("different-compiler".into()),
+    };
+    assert!(!pinned.matches(&changed_compiler));
+    let mut changed_scope = inside.clone();
+    changed_scope.source_only = !inside.source_only;
+    assert!(!pinned.matches(&changed_scope));
+    let mut changed_options = inside.clone();
+    changed_options.compiler_options.insert(
+        "issue192FixtureOption".into(),
+        crate::ir::typescript_resolution::CompilerOption {
+            value: json!(true),
+            directory: inside.source.parent().unwrap().to_path_buf(),
+        },
+    );
+    assert!(!pinned.matches(&changed_options));
+    let mut changed_ownership = inside.clone();
+    changed_ownership.project_ownership = if inside.project_ownership.is_some() {
+        None
+    } else {
+        Some(crate::ir::typescript_resolution::ProjectOwnership {
+            selected_explicitly: true,
+            configurations: Vec::new(),
+            root_candidates: Vec::new(),
+            root_member: true,
+        })
+    };
+    assert!(!pinned.matches(&changed_ownership));
     assert_eq!(
         enrolled.compare(&foreign, source, &[]).err(),
         Some(Refusal::OutsideScope)
@@ -127,8 +158,6 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
     config["expected_epoch"] = json!(installed + 1);
     write(&config);
     assert!(enrollment(&profile).is_none());
-    config["expected_epoch"] = json!(installed + 1);
-    write(&config);
     let next = activate(Command {
         profile: profile.clone(),
         initialize: false,
@@ -141,7 +170,7 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
     assert_eq!(reader.pin(owner).unwrap().active.epoch, 1);
     std::fs::write(&ticket, "2").unwrap();
     assert_eq!(reader.pin(owner).unwrap().active.epoch, 2);
-    assert_eq!(pinned.active.epoch, 1);
+    assert_eq!(pinned.epoch(), 1);
 
     config["revoked"] = json!([&revision]);
     write(&config);
@@ -162,7 +191,7 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
     .unwrap();
     std::fs::write(&ticket, "4").unwrap();
     assert_eq!(reader.pin(owner).unwrap().active.epoch, 3);
-    assert_eq!(pinned.active.epoch, 1);
+    assert_eq!(pinned.epoch(), 1);
 }
 
 #[test]
@@ -247,286 +276,30 @@ fn semantic_catalog_delegation_is_scoped_and_root_revocation_wins() {
 #[test]
 fn semantic_catalog_shadow_owner_roles_coalesce_or_refuse() {
     assert_eq!(
-        reconcile_owner_roles([Ok("Component"), Ok("Component")]),
-        Ok(Some("Component"))
+        reconcile_owner_roles([Err(Refusal::NoApplicableRule)]),
+        Ok(None)
     );
     assert_eq!(
-        reconcile_owner_roles([Ok("Component"), Ok("Directive")]),
+        reconcile_owner_roles([Err(Refusal::NoApplicableRule), Err(Refusal::MissingProof)]),
+        Err(Refusal::UndeterminedApplicability)
+    );
+    assert_eq!(
+        reconcile_owner_roles([Ok(ClassKind::Component), Ok(ClassKind::Component)]),
+        Ok(Some(ClassKind::Component))
+    );
+    assert_eq!(
+        reconcile_owner_roles([Ok(ClassKind::Component), Ok(ClassKind::Directive)]),
         Err(Refusal::CompetingProof)
     );
     assert_eq!(
-        reconcile_owner_roles([Ok("Component"), Err(Refusal::MissingProof)]),
+        reconcile_owner_roles([Ok(ClassKind::Component), Err(Refusal::MissingProof)]),
         Err(Refusal::UndeterminedApplicability)
     );
+    assert_eq!(
+        reconcile_owner_roles([Ok(ClassKind::Component), Err(Refusal::DifferentIdentity)]),
+        Err(Refusal::DifferentIdentity)
+    );
 }
 
-#[test]
-fn semantic_catalog_shadow_compares_the_angular_class_role_family_at_artifact_boundary() {
-    use crate::{
-        compression::Fidelity,
-        mcp::semantic_compilation::compile::{CompilationRequest, compile_source_artifact},
-    };
-
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path();
-    crate::tests::angular_authority_fixture::install(root);
-    let package_type = root.join("node_modules/@angular/core/index.d.ts");
-    let mut exports = std::fs::read_to_string(&package_type).unwrap();
-    exports.push_str(
-        "\nexport declare function Directive(metadata?: unknown): any;
-         export declare function NgModule(metadata?: unknown): any;
-         export declare function Pipe(metadata?: unknown): any;\n",
-    );
-    std::fs::write(package_type, exports).unwrap();
-    std::fs::write(
-        root.join("foreign.ts"),
-        "export function Component(_: unknown) {}",
-    )
-    .unwrap();
-    let file = root.join("app.ts");
-    let source = "
-import {Component as Mark, Directive, Injectable, NgModule, Pipe} from '@angular/core';
-import {Component as Foreign} from './foreign';
-@Mark({standalone: true, uncapturedProfileField: true}) export class Panel {}
-@Mark({standalone: false, uncapturedProfileField: false}) export class AnotherPanel {}
-@Directive({}) export class Behavior {}
-@Injectable() export class Service {}
-@NgModule({declarations: [Panel, AnotherPanel, Behavior], exports: [Panel]}) export class Module {}
-@Pipe({name: 'label'}) export class Label {}
-@Mark({standalone: true, uncapturedProfileField: true}) @Directive({}) export class Contested {}
-@Foreign({}) export class Lookalike {}
-";
-    std::fs::write(&file, source).unwrap();
-    let scopes = [root.to_path_buf()];
-    let canonical = file.to_str().unwrap();
-    let config = crate::tests::test_config();
-    let artifact = compile_source_artifact(CompilationRequest {
-        file_path: canonical,
-        source,
-        fidelity: Fidelity::High,
-        config: &config,
-        authorized_roots: &scopes,
-        typescript_project: None,
-        focus: None,
-        skip_set: None,
-        path_alias: canonical,
-        previous_version: 0,
-        canonical_owner: canonical,
-        #[cfg(feature = "csharp")]
-        csharp_authority: None,
-    })
-    .unwrap();
-
-    let package = builtin_roles(
-        "angular",
-        "@angular/core",
-        "angular:class-role",
-        &[
-            ("Component", "Component"),
-            ("Directive", "Directive"),
-            ("Injectable", "Service"),
-            ("NgModule", "Module"),
-            ("Pipe", "Pipe"),
-        ],
-    );
-    let compile = |package| {
-        // One recognition clause plus its optional written-boolean term.
-        let expression_bound = NonZeroUsize::new(2).unwrap();
-        let candidate_bound = NonZeroUsize::new(2).unwrap();
-        super::super::Plan::compile([package], candidate_bound, expression_bound, |claim| {
-            Some(claim.to_owned())
-        })
-        .unwrap()
-    };
-    let mut shadow = Shadow {
-        http_bindings: Default::default(),
-        #[cfg(feature = "csharp")]
-        evaluated_references: None,
-        #[cfg(feature = "csharp")]
-        http_candidates: std::num::NonZeroUsize::MIN,
-        workspace: root.to_path_buf(),
-        database: root.join("unused-in-memory-plan.sqlite"),
-        scope: WorkspaceScope::new(root.to_str(), &[]).unwrap(),
-        active: Snapshot {
-            epoch: 1,
-            revisions: Vec::new(),
-            plan: Arc::new(compile(package.clone())),
-        },
-    };
-    let results = shadow
-        .compare(
-            artifact.typescript_authority(),
-            source,
-            artifact.semantic_edges(),
-        )
-        .unwrap();
-    assert_eq!(results.agreed, 6);
-    assert_eq!(results.different, 0);
-    assert_eq!(results.competing, 1);
-    assert_eq!(results.unresolved, 1);
-    assert_eq!(results.package_observations, 6);
-    assert_eq!(
-        (
-            results.relationships.agreed,
-            results.relationships.missing,
-            results.relationships.extra
-        ),
-        (4, 0, 0)
-    );
-    assert_eq!(
-        (results.role_occurrence_proofs, results.role_rule_origins),
-        (6, 6)
-    );
-    let mut shifted = artifact.semantic_edges().to_vec();
-    let site = shifted
-        .iter_mut()
-        .filter(|edge| {
-            edge.relation == crate::layers::meta::semantic::SemanticRelation::ExportsFromModule
-        })
-        .find_map(|edge| match &mut edge.subject.canonical {
-            Some(CanonicalEndpoint::Declaration { site, .. }) => site.as_mut(),
-            _ => None,
-        })
-        .unwrap();
-    site.0 += 1;
-    let shifted = shadow
-        .compare(artifact.typescript_authority(), source, &shifted)
-        .unwrap();
-    assert_eq!(
-        (
-            shifted.relationships.agreed,
-            shifted.relationships.missing,
-            shifted.relationships.extra
-        ),
-        (3, 1, 1)
-    );
-
-    let mut qualified = package;
-    let component = qualified
-        .rules
-        .iter_mut()
-        .find(|rule| rule.export == "Component")
-        .unwrap();
-    for clause in &mut component.recognition {
-        clause.push(super::super::model::Condition {
-            atom: Atom::WrittenBoolean {
-                property: "standalone".into(),
-                value: true,
-            },
-            negated: false,
-        });
-    }
-    let mut equivalent = component.clone();
-    equivalent.id.push_str("-equivalent");
-    equivalent.recognition = vec![vec![super::super::model::Condition {
-        atom: Atom::WrittenBoolean {
-            property: "standalone".into(),
-            value: false,
-        },
-        negated: true,
-    }]];
-    qualified.rules.push(equivalent);
-    shadow.active.plan = Arc::new(compile(qualified.clone()));
-    let qualified_result = shadow
-        .compare_with_acquisition(
-            artifact.typescript_authority(),
-            source,
-            artifact.semantic_edges(),
-            |_| panic!("covered evidence must be reused"),
-        )
-        .unwrap();
-    assert_eq!(qualified_result.agreed, 5);
-    assert_eq!(qualified_result.different, 0);
-    assert_eq!(qualified_result.competing, 1);
-    assert_eq!(qualified_result.unresolved, 2);
-    assert_eq!(
-        qualified_result.package_observations,
-        results.package_observations
-    );
-    assert_eq!(results.boolean_observations, 0);
-    assert_eq!(qualified_result.boolean_observations, 3);
-    assert_eq!(qualified_result.uncovered_boolean_demands, 0);
-    assert_eq!(
-        (
-            qualified_result.relationships.agreed,
-            qualified_result.relationships.missing,
-            qualified_result.relationships.extra
-        ),
-        (3, 1, 0)
-    );
-    assert_eq!(
-        (
-            qualified_result.role_occurrence_proofs,
-            qualified_result.role_rule_origins
-        ),
-        (5, 6)
-    );
-
-    for condition in qualified
-        .rules
-        .iter_mut()
-        .flat_map(|rule| rule.recognition.iter_mut().flatten())
-    {
-        if let Atom::WrittenBoolean { property, .. } = &mut condition.atom {
-            *property = "uncapturedProfileField".into();
-        }
-    }
-    let mut irrelevant = qualified.rules[0].clone();
-    irrelevant.id = "unused-dispatch".into();
-    irrelevant.export = "UnusedDecorator".into();
-    irrelevant.recognition = vec![vec![super::super::model::Condition {
-        atom: Atom::WrittenBoolean {
-            property: "mustNotBeAcquired".into(),
-            value: true,
-        },
-        negated: false,
-    }]];
-    qualified.rules.push(irrelevant);
-    shadow.active.plan = Arc::new(compile(qualified));
-    let uncovered = shadow
-        .compare(
-            artifact.typescript_authority(),
-            source,
-            artifact.semantic_edges(),
-        )
-        .unwrap();
-    assert_eq!(uncovered.agreed, 4);
-    assert_eq!(uncovered.unresolved, 4);
-    assert_eq!(uncovered.boolean_observations, 3);
-    assert_eq!(uncovered.uncovered_boolean_demands, 3);
-    assert_eq!(uncovered.relationships.agreed, 1);
-    assert_eq!(uncovered.relationships.unresolved, 3);
-    assert_eq!(uncovered.relationships.missing, 0);
-    let authority = artifact.typescript_authority();
-    let recapture = |fields: &BTreeSet<String>| {
-        assert_eq!(
-            fields.iter().map(String::as_str).collect::<Vec<_>>(),
-            ["uncapturedProfileField"]
-        );
-        authority.recapture_with_fields(source, &scopes, None, fields)
-    };
-    let admitted = shadow
-        .compare_with_acquisition(authority, source, artifact.semantic_edges(), recapture)
-        .unwrap();
-    assert!(admitted.recapture_attempted && admitted.recapture_admitted);
-    assert_eq!(
-        (admitted.agreed, admitted.competing, admitted.unresolved),
-        (5, 1, 2)
-    );
-    assert_eq!(admitted.uncovered_boolean_demands, 0);
-    assert!(!authority.covers_acquisition(
-        crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
-        &["uncapturedProfileField"],
-        &[],
-    ));
-
-    let refused = shadow
-        .compare_with_acquisition(authority, source, artifact.semantic_edges(), |fields| {
-            let mut extended = recapture(fields)?;
-            extended.source_hash.push_str("-incompatible");
-            Some(extended)
-        })
-        .unwrap();
-    assert!(refused.recapture_attempted && !refused.recapture_admitted);
-    assert_eq!(refused.uncovered_boolean_demands, 3);
-}
+#[path = "shadow_angular_roles.rs"]
+mod angular_roles;

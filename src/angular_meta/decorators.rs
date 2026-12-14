@@ -109,7 +109,7 @@ pub(crate) fn extract_decorators_with_inject_tokens(
 
     for dec in &decorators {
         match dec.kind {
-            DecoratorKind::Component => {
+            DecoratorKind::Class(ClassKind::Component) => {
                 let fields = parse_object_literal(&dec.arg);
                 // Capture inline template for later shape extraction.
                 // Only use when there's no templateUrl (the external
@@ -119,20 +119,20 @@ pub(crate) fn extract_decorators_with_inject_tokens(
                 }
                 component_emit = Some(build_component_line(&class_name, &fields));
             }
-            DecoratorKind::Injectable => {
+            DecoratorKind::Class(ClassKind::Service) => {
                 let provided_in = parse_provided_in(&dec.arg);
                 service_emit = Some(build_service_line(&class_name, provided_in.as_deref()));
             }
-            DecoratorKind::NgModule => {
+            DecoratorKind::Class(ClassKind::Module) => {
                 let (decl, imp, exp) = parse_module_fields(&dec.arg);
                 module_emit = Some(build_module_line(&class_name, &decl, &imp, &exp));
             }
-            DecoratorKind::Directive => {
+            DecoratorKind::Class(ClassKind::Directive) => {
                 let fields = parse_object_literal(&dec.arg);
                 let selector = fields.selector.clone();
                 directive_emit = Some(build_directive_line(&class_name, selector.as_deref()));
             }
-            DecoratorKind::Pipe => {
+            DecoratorKind::Class(ClassKind::Pipe) => {
                 let (name, _pure) = parse_pipe_fields(&dec.arg);
                 pipe_emit = Some(build_pipe_line(&class_name, name.as_deref()));
             }
@@ -344,7 +344,7 @@ pub(crate) fn extract_module_declarations(
     let decorators = collect_decorators(head);
 
     for dec in &decorators {
-        if dec.kind == DecoratorKind::NgModule {
+        if dec.kind == DecoratorKind::Class(ClassKind::Module) {
             return parse_module_fields(&dec.arg);
         }
     }
@@ -361,7 +361,7 @@ pub(crate) fn extract_component_template_url(raw_class: &str) -> Option<String> 
     let head_end = find_class_head_end(raw_class)?;
     let decorators = collect_decorators(&raw_class[..head_end]);
     decorators.into_iter().find_map(|decorator| {
-        (decorator.kind == DecoratorKind::Component)
+        (decorator.kind == DecoratorKind::Class(ClassKind::Component))
             .then(|| parse_object_literal(&decorator.arg).template_url)
             .flatten()
             .filter(|url| !url.trim().is_empty())
@@ -403,29 +403,20 @@ pub fn extract_graph_entries(
     let mut pipe_name: Option<String> = None;
 
     for dec in &decorators {
-        match dec.kind {
-            DecoratorKind::Component => {
-                kind = Some(ClassKind::Component);
+        let DecoratorKind::Class(role) = dec.kind else {
+            continue;
+        };
+        kind = Some(role);
+        match role {
+            ClassKind::Component | ClassKind::Directive => {
                 let fields = parse_object_literal(&dec.arg);
                 selector = fields.selector;
             }
-            DecoratorKind::Injectable => {
-                kind = Some(ClassKind::Service);
-            }
-            DecoratorKind::NgModule => {
-                kind = Some(ClassKind::Module);
-            }
-            DecoratorKind::Directive => {
-                kind = Some(ClassKind::Directive);
-                let fields = parse_object_literal(&dec.arg);
-                selector = fields.selector;
-            }
-            DecoratorKind::Pipe => {
-                kind = Some(ClassKind::Pipe);
+            ClassKind::Pipe => {
                 let (name, _) = parse_pipe_fields(&dec.arg);
                 pipe_name = name;
             }
-            _ => {}
+            ClassKind::Service | ClassKind::Module => {}
         }
     }
 

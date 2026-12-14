@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "operator_abi": 1,
+  "namespace": "angular",
+  "revision": 1,
+  "descriptors": [
+    {
+      "name": "angular:class-role",
+      "revision": 1,
+      "output": "classification",
+      "subject": "declaration",
+      "cardinality": "unique_per_slot"
+    }
+  ],
+  "rules": [
+    {"id":"Component","native_package":"@angular/core","export":"Component","descriptor":"angular:class-role","descriptor_revision":1,"claim":"Component","recognition":[[]]},
+    {"id":"Injectable","native_package":"@angular/core","export":"Injectable","descriptor":"angular:class-role","descriptor_revision":1,"claim":"Service","recognition":[[]]},
+    {"id":"NgModule","native_package":"@angular/core","export":"NgModule","descriptor":"angular:class-role","descriptor_revision":1,"claim":"Module","recognition":[[]]},
+    {"id":"Directive","native_package":"@angular/core","export":"Directive","descriptor":"angular:class-role","descriptor_revision":1,"claim":"Directive","recognition":[[]]},
+    {"id":"Pipe","native_package":"@angular/core","export":"Pipe","descriptor":"angular:class-role","descriptor_revision":1,"claim":"Pipe","recognition":[[]]}
+  ]
+}

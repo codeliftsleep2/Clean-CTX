@@ -12,9 +12,7 @@
 use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::spring_meta::annotations::{
-    AnnotationKind, annotation_kind_to_http_method, collect_annotations, collect_field_annotations,
-    collect_method_annotations, extract_class_name, find_class_body_open, find_class_head_end,
-    parse_mapping_paths, parse_request_mappings,
+    AnnotationKind, Capture, MethodAnnotation, parse_request_mappings,
 };
 use crate::spring_meta::markers::RequestMappingMapping;
 
@@ -22,18 +20,15 @@ use crate::spring_meta::markers::RequestMappingMapping;
 /// Reuses the same string-scanning patterns as the existing Spring
 /// annotations extractor.
 pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec<SemanticEdge> {
+    Capture::new(raw_class).map_or_else(Vec::new, |capture| project_edges(&capture, fidelity))
+}
+
+pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<SemanticEdge> {
     let mut edges: Vec<SemanticEdge> = Vec::new();
-    let class_name = match extract_class_name(raw_class) {
+    let class_name = match capture.class_name() {
         Some(n) => n,
         None => return edges,
     };
-
-    let head_end = match find_class_head_end(raw_class) {
-        Some(e) => e,
-        None => return edges,
-    };
-    let head = &raw_class[..head_end];
-    let annotations = collect_annotations(head);
 
     let mut is_controller = false;
     let mut is_configuration = false;
@@ -41,7 +36,7 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
     let mut bean_methods: Vec<String> = Vec::new();
     let mut has_config_props = false;
 
-    for anno in &annotations {
+    for anno in capture.annotations() {
         match anno.kind {
             AnnotationKind::RestController | AnnotationKind::Controller => {
                 is_controller = true;
@@ -71,31 +66,12 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
 
     let maps_endpoints = is_controller && fidelity != Fidelity::Low;
     let mut body_beans = Vec::new();
-    let body = (maps_endpoints || is_configuration)
-        .then(|| {
-            let body = &raw_class[find_class_body_open(raw_class)?..];
-            let end = crate::meta_util::find_matching_brace(body, '{')?;
-            body.get(..=end)
-        })
-        .flatten();
-    if let Some(body) = body {
-        for (name, kind, arg) in collect_method_annotations(body) {
-            match kind {
-                AnnotationKind::Bean if is_configuration => body_beans.push(name),
-                AnnotationKind::GetMapping
-                | AnnotationKind::PostMapping
-                | AnnotationKind::PutMapping
-                | AnnotationKind::DeleteMapping
-                | AnnotationKind::PatchMapping
-                    if maps_endpoints =>
-                {
-                    let method = annotation_kind_to_http_method(kind);
-                    request_mappings.extend(parse_mapping_paths(&arg).into_iter().map(|path| {
-                        RequestMappingMapping {
-                            method: Some(method.clone()),
-                            path,
-                        }
-                    }));
+    if maps_endpoints || is_configuration {
+        for annotation in capture.methods() {
+            match annotation {
+                MethodAnnotation::Bean(name) if is_configuration => body_beans.push(name),
+                MethodAnnotation::Mapping { .. } if maps_endpoints => {
+                    request_mappings.extend_from_slice(annotation.mappings())
                 }
                 _ => {}
             }
@@ -104,7 +80,7 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
 
     // Controller -> EndpointMapsTo -> handler
     if maps_endpoints {
-        let controller = EntityRef::new("spring", "Controller", &class_name);
+        let controller = EntityRef::new("spring", "Controller", class_name);
         for mapping in &request_mappings {
             let endpoint_str = if let Some(ref method) = mapping.method {
                 format!("{} {}", method, mapping.path)
@@ -123,27 +99,26 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
 
     // Controller -> Autowired -> Service
     if is_controller && fidelity == Fidelity::High {
-        if let Some(body) = body {
-            let controller = EntityRef::new("spring", "Controller", &class_name);
-            for field in collect_field_annotations(body)
-                .into_iter()
-                .filter(|field| field.kind == AnnotationKind::Autowired)
-            {
-                edges.push(SemanticEdge {
-                    relation: SemanticRelation::Autowired,
-                    subject: controller.clone(),
-                    object: EntityRef::new("spring", "Service", &field.type_name),
-                    layer: "spring",
-                    call_evidence: None,
-                });
-            }
+        let controller = EntityRef::new("spring", "Controller", class_name);
+        for field in capture
+            .fields()
+            .iter()
+            .filter(|field| field.kind == AnnotationKind::Autowired)
+        {
+            edges.push(SemanticEdge {
+                relation: SemanticRelation::Autowired,
+                subject: controller.clone(),
+                object: EntityRef::new("spring", "Service", &field.type_name),
+                layer: "spring",
+                call_evidence: None,
+            });
         }
     }
 
     // Configuration -> BeanProduces
     if is_configuration {
-        let config = EntityRef::new("spring", "Configuration", &class_name);
-        for method in body_beans.iter().chain(&bean_methods) {
+        let config = EntityRef::new("spring", "Configuration", class_name);
+        for method in body_beans.into_iter().chain(&bean_methods) {
             edges.push(SemanticEdge {
                 relation: SemanticRelation::BeanProduces,
                 subject: config.clone(),
@@ -158,8 +133,8 @@ pub fn extract_spring_semantic_edges(raw_class: &str, fidelity: Fidelity) -> Vec
     if has_config_props {
         edges.push(SemanticEdge {
             relation: SemanticRelation::ConfigurationProperties,
-            subject: EntityRef::new("spring", "Configuration", &class_name),
-            object: EntityRef::new("spring", "Properties", &class_name),
+            subject: EntityRef::new("spring", "Configuration", class_name),
+            object: EntityRef::new("spring", "Properties", class_name),
             layer: "spring",
             call_evidence: None,
         });

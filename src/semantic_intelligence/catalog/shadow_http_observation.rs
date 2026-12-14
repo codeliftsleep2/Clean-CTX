@@ -1,5 +1,5 @@
 //! Qualified HTTP observations and their protected persistence envelope.
-use super::{Binding, DeploymentProof, ProjectPartitionRevision};
+use super::{Binding, DeploymentProof, ProjectPartitionRevision, byte_range};
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +16,33 @@ pub(super) struct RelationshipObservation {
     pub(super) path_argument: (usize, usize),
     pub(super) deployment: DeploymentProof,
     pub(super) partitions: [ProjectPartitionRevision; 2],
+}
+
+impl RelationshipObservation {
+    pub(super) fn capture(
+        admitted: &super::super::AdmittedBinding,
+        claim: &super::super::CatalogClaimReceipt,
+        fact: &crate::angular_meta::rx::RequestFact,
+        method: Option<super::super::SourceSpan>,
+        path: super::super::SourceSpan,
+        proof: &DeploymentProof,
+        partitions: [&ProjectPartitionRevision; 2],
+    ) -> Self {
+        Self {
+            binding: admitted.binding.clone(),
+            binding_revision: admitted.revision.clone(),
+            consumer_claim: claim.clone(),
+            consumer_client_type: fact.client_type.clone(),
+            consumer_framework_version: fact.framework_version.clone(),
+            consumer_manifest: fact.package_manifest.clone(),
+            consumer_manifest_hash: fact.package_manifest_hash.clone(),
+            receiver: byte_range(fact.receiver_span),
+            method_argument: method.map(byte_range),
+            path_argument: byte_range(path),
+            deployment: proof.clone(),
+            partitions: partitions.map(Clone::clone),
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -89,26 +116,12 @@ impl DurableHttpObservation {
                 &observation.consumer_client_type.source,
                 observation.consumer_client_type.source_hash.as_str(),
             ),
-            (
-                &observation.deployment.image_path,
-                observation.deployment.registration.image_hash(),
-            ),
-            (
-                &observation.deployment.attribute.assembly,
-                observation.deployment.attribute.assembly_hash.as_str(),
-            ),
         ];
         let mut paths = paths
             .into_iter()
             .map(|(path, hash)| Some((path.to_str()?, Some(hash))))
             .collect::<Option<Vec<_>>>()?;
-        paths.extend(
-            observation
-                .deployment
-                .authority_inputs
-                .iter()
-                .map(|input| (input.file_path.as_str(), input.source_hash.as_deref())),
-        );
+        observation.deployment.append_source_witnesses(&mut paths)?;
         Some(paths)
     }
 }

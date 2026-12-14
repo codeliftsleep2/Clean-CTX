@@ -195,7 +195,7 @@ impl AttributeReferences {
         &'a self,
         assembly: &str,
         project_sources: &std::collections::BTreeSet<String>,
-        additional_inputs: &'a [crate::layers::meta::semantic::SemanticDependency],
+        additional_inputs: impl Iterator<Item = &'a crate::layers::meta::semantic::SemanticDependency>,
         verified: &mut HashMap<&'a str, Option<String>>,
         checked: &mut Option<bool>,
     ) -> bool {
@@ -219,7 +219,7 @@ impl AttributeReferences {
                         .chain(&compilation.references)
                         .map(|input| (input.path.as_str(), Some(input.hash.as_str())))
                         .chain(
-                            additional_inputs.iter().map(|input| {
+                            additional_inputs.map(|input| {
                                 (input.file_path.as_str(), input.source_hash.as_deref())
                             }),
                         )

@@ -1,7 +1,9 @@
 """Operator-only production stdio check using a prepared Issue #192 fixture."""
 
 import argparse
+from copy import deepcopy
 import hashlib
+from uuid import uuid4
 import json
 import os
 from pathlib import Path
@@ -21,12 +23,53 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2), encoding="utf-8")
 
 
+def file_sha256(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def sample_private_commit(process):
+    """Read Windows process-wide private commit at a response boundary."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in (
+                "peak_working_set", "working_set", "peak_paged", "paged",
+                "peak_nonpaged", "nonpaged", "pagefile", "peak_pagefile", "private_usage",
+            )
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD,
+    ]
+    handle = kernel.OpenProcess(0x1000 | 0x10, False, process.pid)
+    if not handle:
+        return None
+    try:
+        counters = Counters(size=ctypes.sizeof(Counters))
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.size):
+            return counters.private_usage
+        return None
+    finally:
+        kernel.CloseHandle(handle)
+
+
 @contextmanager
-def session(binary, launch, env, output, label):
+def session(binary, launch, env, output, label, timings=None):
     files = output / label
     files.mkdir()
     with (files / "stderr.txt").open("wb") as stderr:
         session_env = dict(env, CLEAN_CTX_STARTUP_TRACE_FILE=str(files / "startup.jsonl"))
+        launched_at = time.perf_counter_ns()
         process = subprocess.Popen(
             [str(binary)], cwd=launch, env=session_env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=stderr,
@@ -48,11 +91,14 @@ def session(binary, launch, env, output, label):
             if not notification:
                 request["id"] = sequence
             save(files / f"{sequence}.request.json", request)
+            sent_at = time.perf_counter_ns()
             process.stdin.write(json.dumps(request).encode("utf-8") + b"\n")
             process.stdin.flush()
             if notification:
                 return None
-            timeout = 120 if method == "initialize" else 40
+            timeout = 120 if method == "initialize" else int(
+                env.get("CLEAN_CTX_ISSUE_192_REQUEST_TIMEOUT_SECONDS", "40")
+            )
             deadline = time.monotonic() + timeout
             while True:
                 try:
@@ -65,6 +111,16 @@ def session(binary, launch, env, output, label):
                     raise RuntimeError(f"{label}: server closed stdout")
                 response = json.loads(line)
                 if response.get("id") == sequence:
+                    if timings is not None:
+                        received_at = time.perf_counter_ns()
+                        timings.append({
+                            "session": label,
+                            "operation": params.get("name", method),
+                            "duration_ns": received_at - sent_at,
+                            "process_private_commit_bytes": sample_private_commit(process),
+                            **({"launch_to_response_ns": received_at - launched_at}
+                               if method == "initialize" else {}),
+                        })
                     save(files / f"{sequence}.response.json", response)
                     if "error" in response or response.get("result", {}).get("isError"):
                         raise RuntimeError(f"{label}: request {sequence} failed")
@@ -132,23 +188,193 @@ def checkpoint(database, owner):
     return {"snapshot": json.loads(encoded), "subscriptions": subscriptions}
 
 
-def committed(output, label, owner):
+def trace_events(output, label):
     for line in (output / label / "stderr.txt").read_text(encoding="utf-8").splitlines():
-        if not line.startswith("{"):
-            continue
-        event = json.loads(line).get("fields", {})
-        if (event.get("message") == "Protected HTTP observations committed"
-                and event.get("committed") == 1
-                and Path(event["owner"]) == owner):
-            return True
-    return False
+        if line.startswith("{"):
+            yield json.loads(line).get("fields", {})
+
+
+def commit_count(output, label, owner):
+    return sum(
+        event.get("message") == "Protected HTTP observations committed"
+        and event.get("committed", 0) > 0
+        and Path(event["owner"]) == owner
+        for event in trace_events(output, label)
+    )
+
+
+def committed(output, label, owner):
+    return commit_count(output, label, owner) > 0
+
+
+def verify_knowledge_release(binary, launch, env, output, profile, enrollment,
+                             database, caller, endpoint, source, published, unrelated, timings):
+    """Activate a changed consumer rule and compare historical and fresh publication."""
+    revised = read_json(output.parent / "fixture-angular.json")
+    revised["revision"] += 1
+    revised["rules"][0]["id"] = "orders-read-v2"
+    equivalent = deepcopy(revised["rules"][0])
+    equivalent["id"] = "orders-read-equivalent"
+    irrelevant = deepcopy(revised["rules"][0])
+    irrelevant.update(id="unrelated-api", export="HttpClient.unrelated")
+    revised["rules"].extend([equivalent, irrelevant])
+    package = output / "fixture-angular-v2.json"
+    save(package, revised)
+    new_revision = {"namespace": revised["namespace"], "revision": revised["revision"]}
+    enrollment["expected_epoch"] += 1
+    enrollment["expected_packages"] = [
+        new_revision if item["namespace"] == revised["namespace"] else item
+        for item in enrollment["expected_packages"]
+    ]
+    enrollment["approved"].append({
+        "revision": new_revision,
+        "sha256": list(hashlib.sha256(package.read_bytes()).digest()),
+    })
+    ticket = output / "catalog-ticket"
+    ticket.write_text("1\n", encoding="utf-8")
+    live_env = dict(env, CLEAN_CTX_SEMANTIC_SHADOW_RELOAD_TICKET=str(ticket))
+    with session(binary, launch, live_env, output, "live-reload", timings) as call:
+        call("restore_context", source(caller))
+        if commit_count(output, "live-reload", caller) != 1:
+            raise RuntimeError("The live reader did not establish the original relationship")
+        save(profile, enrollment)
+        with (output / "catalog-v2.txt").open("wb") as log:
+            started_at = time.perf_counter_ns()
+            subprocess.run(
+                [str(binary), "semantic-shadow-catalog", "--profile", str(profile), "--package", str(package)],
+                cwd=launch, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=40, check=True,
+            )
+            timings.append({
+                "session": "catalog-v2", "operation": "install_and_activate",
+                "duration_ns": time.perf_counter_ns() - started_at,
+            })
+        next_ticket = ticket.with_suffix(".next")
+        next_ticket.write_text("2\n", encoding="utf-8")
+        next_ticket.replace(ticket)
+        call("restore_context", source(caller))
+    if not any(
+        event.get("message") == "HTTP hydration batch shadow comparison"
+        and event.get("catalog_epoch") == enrollment["expected_epoch"]
+        and event.get("outcome") == "CapturedDeploymentMatch"
+        for event in trace_events(output, "live-reload")
+    ):
+        raise RuntimeError("The live reader did not evaluate the changed catalog against current evidence")
+    if commit_count(output, "live-reload", caller) != 1 or checkpoint(database, caller) != published:
+        raise RuntimeError("The new release adopted obsolete live provenance or rewrote history")
+    with session(binary, launch, env, output, "publish-v2", timings) as call:
+        call("provide_code_context", dict(source(endpoint), fidelity="high"))
+        call("provide_code_context", dict(source(caller), fidelity="high"))
+    replacement = checkpoint(database, caller)
+    save(output / "published-v2.json", replacement)
+    if replacement is None or not committed(output, "publish-v2", caller):
+        raise RuntimeError("The second knowledge release did not publish")
+    observation, = replacement["snapshot"]["http_observations"]
+    origins = observation["observation"]["consumer_claim"]["origins"]
+    if {(origin["revision"], origin["rule"]) for origin in origins} != {
+        (revised["revision"], "orders-read-v2"),
+        (revised["revision"], "orders-read-equivalent"),
+    }:
+        raise RuntimeError("The second release did not publish its own provenance")
+    work_fields = (
+        "literal_selections", "literal_decodes", "invocation_slots", "comparisons",
+        "manifest_checks", "reference_checks", "indexes_built",
+    )
+
+    def composition_work(label, epoch):
+        return [
+            {field: event[field] for field in work_fields}
+            for event in trace_events(output, label)
+            if event.get("message") == "HTTP composition work"
+            and event.get("catalog_epoch") == epoch
+        ]
+
+    epoch = enrollment["expected_epoch"]
+    baseline = composition_work("publish", epoch - 1)
+    updated = composition_work("publish-v2", epoch)
+    save(output / "knowledge-release-work.json", {"baseline": baseline, "updated": updated})
+    if len(baseline) != 1 or baseline != updated:
+        raise RuntimeError(f"Equivalent and irrelevant rules changed HTTP work: {baseline!r} -> {updated!r}")
+    expected = {
+        "literal_selections": 1, "literal_decodes": 0, "invocation_slots": 1,
+        "comparisons": 1, "manifest_checks": 1, "indexes_built": 1,
+    }
+    if any(baseline[0][field] != count for field, count in expected.items()) or baseline[0]["reference_checks"] == 0:
+        raise RuntimeError(f"Unexpected baseline HTTP work: {baseline!r}")
+    if replacement["subscriptions"] != published["subscriptions"] or checkpoint(database, endpoint) != unrelated:
+        raise RuntimeError("Knowledge activation altered compatible partitions or unrelated state")
+
+    # A fresh caller publication against an admitted revision with the
+    # applicable rule removed must retire only that relationship.
+    revised["revision"] += 1
+    revised["rules"] = [irrelevant]
+    retired_package = output / "fixture-angular-v3.json"
+    save(retired_package, revised)
+    retired_revision = {"namespace": revised["namespace"], "revision": revised["revision"]}
+    enrollment["expected_epoch"] += 1
+    enrollment["expected_packages"] = [
+        retired_revision if item["namespace"] == revised["namespace"] else item
+        for item in enrollment["expected_packages"]
+    ]
+    enrollment["approved"].append({
+        "revision": retired_revision,
+        "sha256": list(hashlib.sha256(retired_package.read_bytes()).digest()),
+    })
+    save(profile, enrollment)
+    with (output / "catalog-v3.txt").open("wb") as log:
+        started_at = time.perf_counter_ns()
+        subprocess.run(
+            [str(binary), "semantic-shadow-catalog", "--profile", str(profile), "--package", str(retired_package)],
+            cwd=launch, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=40, check=True,
+        )
+        timings.append({
+            "session": "catalog-v3", "operation": "install_and_activate",
+            "duration_ns": time.perf_counter_ns() - started_at,
+        })
+    with session(binary, launch, env, output, "retire-rule", timings) as call:
+        call("provide_code_context", dict(source(endpoint), fidelity="high"))
+        call("provide_code_context", dict(source(caller), fidelity="high"))
+    retired = checkpoint(database, caller)
+    save(output / "retired-rule-checkpoint.json", retired)
+    retirement = {
+        "catalog_epoch": enrollment["expected_epoch"],
+        "caller_checkpoint_present": retired is not None,
+        "remaining_http_observations": (
+            len(retired["snapshot"].get("http_observations", [])) if retired is not None else None
+        ),
+        "remaining_reverse_subscriptions": len(retired["subscriptions"]) if retired is not None else None,
+        "unrelated_checkpoint_preserved": checkpoint(database, endpoint) == unrelated,
+        "prior_observation_and_subscriptions_retained": (
+            retired is not None
+            and retired["snapshot"].get("http_observations") == replacement["snapshot"].get("http_observations")
+            and retired["subscriptions"] == replacement["subscriptions"]
+        ),
+    }
+    retirement["passed"] = (
+        retirement["caller_checkpoint_present"]
+        and retirement["remaining_http_observations"] == 0
+        and retirement["remaining_reverse_subscriptions"] == 0
+        and retirement["unrelated_checkpoint_preserved"]
+    )
+    save(output / "catalog-retirement-result.json", retirement)
+    if not retirement["passed"]:
+        raise RuntimeError("Removing a rule must retire its HTTP observation and preserve both owners")
+
+    identity = file_sha256(binary)
+    if identity != read_json(output / "binary.json")["sha256"]:
+        raise RuntimeError("Clean-CTX executable changed during knowledge activation")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--binary-sha256")
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--owner-profile", type=Path, required=True)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--knowledge-release", action="store_true")
+    modes.add_argument("--measure-publication", choices=("phase-c", "phase-d"))
+    modes.add_argument("--jvm-inventory", type=Path,
+                       help="Disposable, enrolled JVM service inventory to stale during restore")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     owner_profile = args.owner_profile.resolve(strict=True)
@@ -161,23 +387,103 @@ def main():
     binding, = enrollment["http_bindings"]
     caller = Path(binding["consumer"]["source"]).resolve(strict=True)
     endpoint = Path(binding["destination"]["source"]).resolve(strict=True)
-    deployment = Path(enrollment["evaluated_references"]["deployment"]["path"])
-    if deployment.resolve(strict=True) != fixture / "deployment.json" or caller.parent != fixture / "client":
+    peers = []
+    if args.jvm_inventory:
+        deployment = args.jvm_inventory.resolve(strict=True)
+        if not deployment.is_relative_to(fixture):
+            raise RuntimeError("The JVM inventory must be a disposable file inside the fixture")
+        inventory = read_json(deployment)
+        if inventory["service"] != binding["service"]:
+            raise RuntimeError("JVM service inventory does not cover the enrolled binding")
+        captures = enrollment["java_capture"]
+        if not isinstance(captures, list) or len(captures) < 2 or any(
+            Path(read_json(Path(capture["deployment"]["path"]))["inventory"]["observation"]["file_path"])
+            .resolve(strict=True) != deployment for capture in captures
+        ):
+            raise RuntimeError("Every JVM capture must enroll the same service inventory")
+        build = read_json(Path(inventory["build_observation"]["file_path"]))
+        sources = {Path(row["file_path"]).resolve(strict=True) for row in build["sources"]}
+        if endpoint not in sources or len(sources) < 2 or any(
+            not path.is_relative_to(fixture) for path in sources
+        ):
+            raise RuntimeError("Expected a disposable multi-source JVM target including the endpoint")
+        peers = sorted(sources - {endpoint})
+        # Workspace hydration selects source owners by the queried written
+        # name. A fixture peer must participate in that same acquisition.
+        missing_peers = [path.name for path in peers if endpoint.stem not in path.read_text(encoding="utf-8")]
+        if missing_peers:
+            raise RuntimeError(f"JVM fixture peers lack the queried type reference: {', '.join(missing_peers)}")
+    else:
+        deployment = Path(enrollment["evaluated_references"]["deployment"]["path"]).resolve(strict=True)
+    if (not args.jvm_inventory and deployment != fixture / "deployment.json") or caller.parent != fixture / "client":
         raise RuntimeError("Expected disposable fixture client and runtime evidence")
-    output = fixture / "lifecycle"
+    output = fixture / ("jvm-lifecycle" if args.jvm_inventory else args.measure_publication or "lifecycle")
+    if args.jvm_inventory and output.exists():
+        output = fixture / f"jvm-lifecycle-{uuid4().hex}"
     output.mkdir()
+    if args.jvm_inventory:
+        enrollment["database"] = str(output / "catalog.sqlite")
+        profile = output / "semantic-shadow.json"
+        save(profile, enrollment)
     receipt = output / "receipt.json"
     checks = dict.fromkeys((
         "publication", "cold_restore", "stale_runtime_refusal",
         "owner_retirement", "unrelated_checkpoint_preservation",
     ), "pending")
+    if args.jvm_inventory:
+        checks["changed_source_membership_refusal"] = "pending"
+        checks["empty_partition_subscription"] = "pending"
+        checks["missing_peer_capture_refusal"] = "pending"
+    fixed_inputs = {}
+    if args.knowledge_release:
+        references = enrollment["evaluated_references"]
+        fixed_paths = [
+            caller, endpoint, deployment, owner_profile, profile,
+            *(Path(references[key]["path"]) for key in ("symbols", "compiled_image")),
+            Path(references["path"]),
+            *(Path(item["file_path"]) for item in references.get("build_inputs", [])),
+            *(fixture / (item["namespace"] + ".json") for item in enrollment["expected_packages"]),
+            *(caller.parent / relative for relative in (
+                "tsconfig.json", "node_modules/@angular/common/package.json",
+                "node_modules/@angular/common/http.d.ts", "node_modules/@angular/core/package.json",
+                "node_modules/@angular/core/index.d.ts",
+            )),
+        ]
+        fixed_inputs = {str(path): file_sha256(path) for path in dict.fromkeys(fixed_paths)}
+        save(output / "knowledge-release-inputs.json", fixed_inputs)
+    if args.measure_publication:
+        checks = {"publication": "pending"}
+        matched_inputs = [
+            caller, endpoint, deployment, owner_profile, profile,
+            *(fixture / (revision["namespace"] + ".json")
+              for revision in enrollment["expected_packages"]),
+            *(Path(pin["path"]) for pin in (
+                enrollment["evaluated_references"],
+                enrollment["evaluated_references"]["symbols"],
+                enrollment["evaluated_references"]["compiled_image"],
+            )),
+        ]
+        save(output / "publication-inputs.json", {
+            str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in matched_inputs
+        })
+        enrollment["database"] = str(output / "catalog.sqlite")
+        profile = output / "semantic-shadow.json"
+        save(profile, enrollment)
     save(receipt, checks)
     print(f"Lifecycle receipt: {receipt}", flush=True)
+    if args.knowledge_release:
+        checks["same_executable_knowledge_release"] = "pending"
+        # Both publication samples use the capacity needed by the revised plan.
+        enrollment["max_candidates_per_key"] = max(2, enrollment["max_candidates_per_key"])
+        profile = output / "semantic-shadow.json"
+        save(profile, enrollment)
+        save(receipt, checks)
     launch = output / "launch"
     launch.mkdir()
     database = launch / "contexts.sqlite"
     save(launch / ".clean-ctx.json", {
-        "additional_roots": [str(root)],
+        "additional_roots": [str(endpoint.parent), str(caller.parent)] if args.jvm_inventory else [str(root)],
         "cbm": {"enabled": False, "auto_launch": False},
         "proxy": {"auto_start": False},
         "cache": {"enabled": False},
@@ -188,32 +494,125 @@ def main():
                CLEAN_CTX_SEMANTIC_SHADOW_PROFILE=str(profile),
                CLEAN_CTX_LOG_FILTER="warn,clean_ctx::semantic_http=trace", CLEAN_CTX_LOG_FORMAT="json")
     env.pop("CLEAN_CTX_SEMANTIC_SHADOW_RELOAD_TICKET", None)
-    save(output / "binary.json", {"path": str(binary), "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()})
+    binary_hash = file_sha256(binary)
+    if args.binary_sha256 and binary_hash != args.binary_sha256.lower():
+        raise RuntimeError("Clean-CTX executable differs from the focused build receipt")
+    save(output / "binary.json", {"path": str(binary), "sha256": binary_hash})
     cli = [str(binary), "semantic-shadow-catalog", "--initialize", "--profile", str(profile)]
     for revision in enrollment["expected_packages"]:
         cli.extend(["--package", str(fixture / (revision["namespace"] + ".json"))])
+    timings = [] if args.knowledge_release or args.measure_publication or args.jvm_inventory else None
     with (output / "catalog.txt").open("wb") as log:
+        started_at = time.perf_counter_ns()
         subprocess.run(cli, cwd=launch, env=env, stdout=log, stderr=subprocess.STDOUT,
                        timeout=40, check=True)
+    if timings is not None:
+        timings.append({
+            "session": "catalog-v1", "operation": "initialize_install_and_activate",
+            "duration_ns": time.perf_counter_ns() - started_at,
+        })
 
     def source(path):
         return {"workspaceRoot": str(root), "filePath": str(path)}
 
-    with session(binary, launch, env, output, "publish") as call:
-        call("provide_code_context", dict(source(endpoint), fidelity="high"))
-        call("provide_code_context", dict(source(caller), fidelity="high"))
+    if args.jvm_inventory:
+        # Provide creates the durable owner checkpoints. A fresh workspace
+        # query then hydrates the complete target for relationship publication.
+        with session(binary, launch, env, output, "prepare-owners", timings) as call:
+            call("provide_code_context", {
+                "workspaceRoot": str(root),
+                "files": [
+                    {"id": str(index), "filePath": str(path), "fidelity": "high"}
+                    for index, path in enumerate([*peers, endpoint, caller])
+                ],
+            })
+        with session(binary, launch, env, output, "publish", timings) as call:
+            call("workspace_query", {
+                "workspaceRoot": str(caller.parent),
+                "type": "find_entities",
+                "name": endpoint.stem,
+            })
+    else:
+        with session(binary, launch, env, output, "publish", timings) as call:
+            call("provide_code_context", dict(source(endpoint), fidelity="high"))
+            call("provide_code_context", dict(source(caller), fidelity="high"))
+    if not committed(output, "publish", caller):
+        events = [
+            event for event in trace_events(output, "publish") if event.get("message") in {
+                "Java HTTP candidate work", "JVM target capture coverage",
+                "JVM service registration coverage", "HTTP publication authority unavailable",
+            }
+        ]
+        save(output / "publication-diagnostics.json", events)
+        raise RuntimeError(f"Protected HTTP publication did not commit. See {output / 'publication-diagnostics.json'}")
     published = checkpoint(database, caller)
     unrelated = checkpoint(database, endpoint)
+    peer_checkpoints = {peer: checkpoint(database, peer) for peer in peers}
     save(output / "published.json", published)
-    if published is None or unrelated is None or not committed(output, "publish", caller):
+    if (published is None or unrelated is None or any(
+        value is None for value in peer_checkpoints.values()
+    ) or not committed(output, "publish", caller)):
         raise RuntimeError("Expected a committed protected relationship and both canonical checkpoints")
-    observation, = published["snapshot"]["http_observations"]
-    if observation["observation"]["binding"] != binding or len(published["subscriptions"]) != 2:
+    observations = published["snapshot"]["http_observations"]
+    if (not observations or any(row["observation"]["binding"] != binding for row in observations)
+            or len(published["subscriptions"]) != 2):
         raise RuntimeError("Published proof or reverse dependencies differ from the fixture binding")
+    if not args.jvm_inventory and len(observations) != 1:
+        raise RuntimeError("Expected one CLR relationship observation")
+    observation = observations[0]
+    if args.jvm_inventory:
+        provenance = observation["observation"]
+        proof = provenance["deployment"]
+        if "jvm_registration" not in proof or not any(
+            Path(pin["file_path"]).resolve() == deployment
+            and pin["source_hash"] == file_sha256(deployment)
+            for pin in proof.get("authority_inputs", [])
+        ):
+            raise RuntimeError("Published JVM deployment proof did not pin the enrolled service inventory")
+        subscribed = [(json.loads(key), revision) for key, revision in published["subscriptions"]]
+        empty, = [stamp for stamp in provenance["partitions"] if stamp["key"]["arity"] is None]
+        empty_source_revision = hashlib.sha256(b"[]").hexdigest()
+        expected_empty_revision = hashlib.sha256(f"{empty_source_revision}:empty".encode()).hexdigest()
+        if (empty["key"]["jvm_target"] != build["target"]
+                or empty["revision"] != expected_empty_revision
+                or (["http", empty["key"]], empty["revision"]) not in subscribed):
+            raise RuntimeError("Published JVM proof did not subscribe to the empty unqualified partition")
+        checks["empty_partition_subscription"] = "pass"
+        work = [
+            {key: event[key] for key in (
+                "indexes_built", "target_coverage_checks", "service_inventory_checks", "capture_validations",
+            )}
+            for event in trace_events(output, "publish")
+            if event.get("message") == "Java HTTP candidate work" and event.get("service_inventory_checks")
+        ]
+        save(output / "jvm-publication-work.json", work)
+        if not work or any(row != dict(indexes_built=1, target_coverage_checks=1,
+                                       service_inventory_checks=1, capture_validations=len(peers) + 1)
+                           for row in work):
+            raise RuntimeError("Each JVM publication operation must share one target index and service inventory")
+        jvm_inputs = {
+            pin["file_path"]: pin["source_hash"]
+            for pin in proof["authority_inputs"]
+        }
+        client_inputs = [
+            caller, profile, owner_profile, launch / ".clean-ctx.json",
+            *(fixture / (revision["namespace"] + ".json")
+              for revision in enrollment["expected_packages"]),
+            *(caller.parent / relative for relative in (
+                "tsconfig.json", "node_modules/@angular/common/package.json",
+                "node_modules/@angular/common/http.d.ts", "node_modules/@angular/core/package.json",
+                "node_modules/@angular/core/index.d.ts",
+            )),
+        ]
+        jvm_inputs.update({str(path): file_sha256(path) for path in client_inputs})
+        save(output / "publication-inputs.json", jvm_inputs)
     checks["publication"] = "pass"
     save(receipt, checks)
+    if args.measure_publication:
+        save(output / "publication-timings.json", timings)
+        return
 
-    with session(binary, launch, env, output, "restore") as call:
+    with session(binary, launch, env, output, "restore", timings if args.jvm_inventory else None) as call:
         call("restore_context", source(caller))
     if not committed(output, "restore", caller) or checkpoint(database, caller) != published:
         raise RuntimeError("Cold restore did not independently reprove the protected relationship")
@@ -227,23 +626,86 @@ def main():
             call("restore_context", source(caller))
         if committed(output, "stale", caller):
             raise RuntimeError("Cold restore accepted a stale runtime witness")
-        if checkpoint(database, caller) != published or checkpoint(database, endpoint) != unrelated:
+        if (checkpoint(database, caller) != published or checkpoint(database, endpoint) != unrelated
+                or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())):
             raise RuntimeError("Refusing stale live authority changed historical or unrelated state")
         checks["stale_runtime_refusal"] = "pass"
         save(receipt, checks)
     finally:
         deployment.write_bytes(runtime_bytes)
 
+    if args.jvm_inventory:
+        omitted = next((capture for capture in enrollment["java_capture"]
+                        if not read_json(Path(capture["deployment"]["path"]))["registrations"]), None)
+        if omitted is None:
+            raise RuntimeError("Expected an enrolled JVM peer without HTTP registrations")
+        retained_captures = [capture for capture in enrollment["java_capture"] if capture is not omitted]
+        incomplete_profile = output / "incomplete-java-captures.json"
+        save(incomplete_profile, dict(enrollment, java_capture=retained_captures))
+        incomplete_env = dict(env, CLEAN_CTX_SEMANTIC_SHADOW_PROFILE=str(incomplete_profile))
+        with session(binary, launch, incomplete_env, output, "missing-peer-capture") as call:
+            call("restore_context", source(caller))
+        if committed(output, "missing-peer-capture", caller):
+            raise RuntimeError("Cold restore accepted a JVM inventory missing an enrolled source capture")
+        if (checkpoint(database, caller) != published or checkpoint(database, endpoint) != unrelated
+                or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())):
+            raise RuntimeError("Refusing incomplete JVM capture coverage modified a durable checkpoint")
+        checks["missing_peer_capture_refusal"] = "pass"
+        save(receipt, checks)
+
+        added = endpoint.with_name("Issue192AddedPeer.java")
+        with added.open("xb") as source_file:
+            source_file.write(b"final class Issue192AddedPeer {}\n")
+        try:
+            with session(binary, launch, env, output, "changed-membership") as call:
+                call("restore_context", source(caller))
+            if committed(output, "changed-membership", caller):
+                raise RuntimeError("Cold restore accepted a newly added, unobserved compile source")
+            if (checkpoint(database, caller) != published or checkpoint(database, endpoint) != unrelated
+                    or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())):
+                raise RuntimeError("Refusing changed JVM membership modified a durable checkpoint")
+            checks["changed_source_membership_refusal"] = "pass"
+            save(receipt, checks)
+        finally:
+            added.unlink()
+
+    if args.knowledge_release:
+        try:
+            verify_knowledge_release(binary, launch, env, output, profile, enrollment,
+                                     database, caller, endpoint, source, published, unrelated, timings)
+            for path, revision in fixed_inputs.items():
+                if file_sha256(Path(path)) != revision:
+                    raise RuntimeError(f"Fixed input changed during the knowledge release: {path}")
+        except Exception:
+            checks["same_executable_knowledge_release"] = "fail"
+            save(receipt, checks)
+            raise
+        finally:
+            save(output / "knowledge-release-timings.json", timings)
+        checks["same_executable_knowledge_release"] = "pass"
+        save(receipt, checks)
+
     with session(binary, launch, env, output, "retire") as call:
         call("restore_context", source(caller))
         call("delete_context", source(caller))
-    if checkpoint(database, caller) is not None or checkpoint(database, endpoint) != unrelated:
+    if args.jvm_inventory:
+        if not committed(output, "retire", caller):
+            raise RuntimeError("Restore did not recover after reinstating the original JVM evidence")
+        checks["restored_evidence_recovery"] = "pass"
+    if (checkpoint(database, caller) is not None or checkpoint(database, endpoint) != unrelated
+            or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())):
         raise RuntimeError("Owner retirement changed unrelated durable state")
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
         if connection.execute("SELECT COUNT(*) FROM semantic_partition_subscriptions").fetchone()[0]:
             raise RuntimeError("Retired relationship left stale reverse subscriptions")
     checks["owner_retirement"] = "pass"
     checks["unrelated_checkpoint_preservation"] = "pass"
+    if args.jvm_inventory:
+        if file_sha256(binary) != binary_hash or any(
+            file_sha256(Path(path)) != revision for path, revision in jvm_inputs.items()
+        ):
+            raise RuntimeError("JVM performance inputs changed across the lifecycle run")
+        save(output / "jvm-publication-timings.json", timings)
     save(receipt, checks)
 
 

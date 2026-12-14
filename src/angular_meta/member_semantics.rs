@@ -3,7 +3,16 @@
 use crate::ir::invocation_evidence::{
     DeclarationContextKind, InvocationEvidenceView, InvocationOccurrence, SourceSpan, WrittenCallee,
 };
+use crate::ir::typescript_resolution::member_declarations::MemberDeclaration;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+
+type SignalProjection<'a> = (
+    &'static str,
+    String,
+    String,
+    SignalApi,
+    Option<&'a MemberDeclaration>,
+);
 
 #[cfg(test)]
 pub(crate) fn project(
@@ -11,7 +20,7 @@ pub(crate) fn project(
     source: &str,
     evidence: &InvocationEvidenceView<'_>,
 ) -> Vec<SemanticEdge> {
-    project_with_authority(source_id, source, evidence, None)
+    project_with_authority(source_id, source, evidence, None, None)
 }
 
 pub(crate) fn project_with_authority(
@@ -19,6 +28,7 @@ pub(crate) fn project_with_authority(
     source: &str,
     evidence: &InvocationEvidenceView<'_>,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
+    mut decisions: Option<&mut super::class_role_authority::RoleDecisions<'_, '_>>,
 ) -> Vec<SemanticEdge> {
     let Some(language) = crate::compression::language::safe_typescript_language() else {
         return Vec::new();
@@ -35,23 +45,14 @@ pub(crate) fn project_with_authority(
     };
     let mut edges = Vec::new();
     for call in evidence.occurrences() {
-        if let Some((owner_type, owner, member, kind)) =
-            signal_call(source_id, source, tree.root_node(), call, authority)
-        {
-            let member_evidence = if let Some(authority) = authority {
-                let Some(context) = call.declaration_context() else {
-                    continue;
-                };
-                let Some(evidence) = authority.member_at(context.declaration(), call.span()) else {
-                    continue;
-                };
-                if evidence.owner.name != owner || evidence.member.name != member {
-                    continue;
-                }
-                Some(evidence)
-            } else {
-                None
-            };
+        if let Some((owner_type, owner, member, kind, member_evidence)) = signal_call(
+            source_id,
+            source,
+            tree.root_node(),
+            call,
+            authority,
+            decisions.as_deref_mut(),
+        ) {
             let first = edges.len();
             let subject = EntityRef::new("angular", owner_type, owner);
             if matches!(kind, SignalApi::Input | SignalApi::Model) {
@@ -116,13 +117,14 @@ enum SignalApi {
     Model,
 }
 
-fn signal_call(
+fn signal_call<'a>(
     source_id: &str,
     source: &str,
     root: tree_sitter::Node<'_>,
     call: &InvocationOccurrence,
-    authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
-) -> Option<(&'static str, String, String, SignalApi)> {
+    authority: Option<&'a crate::ir::typescript_resolution::TypeScriptAuthority>,
+    decisions: Option<&mut super::class_role_authority::RoleDecisions<'_, '_>>,
+) -> Option<SignalProjection<'a>> {
     if call.parent().is_some() {
         return None;
     }
@@ -189,11 +191,20 @@ fn signal_call(
         .utf8_text(source.as_bytes())
         .ok()?
         .to_owned();
-    let owner_type = match authority {
-        Some(authority) => super::member_authority::owner(authority, source, class)?,
-        None => angular_declaration_type(source_id, source, class)?,
+    let (owner_type, member_evidence) = match authority {
+        Some(authority) => {
+            let evidence = authority.member_at(context.declaration(), call.span())?;
+            if evidence.owner.name != owner || evidence.member.name != member {
+                return None;
+            }
+            (
+                super::member_authority::owner(decisions?, source, class, &evidence.owner)?,
+                Some(evidence),
+            )
+        }
+        None => (angular_declaration_type(source_id, source, class)?, None),
     };
-    Some((owner_type, owner, member, kind))
+    Some((owner_type, owner, member, kind, member_evidence))
 }
 
 fn functional_inject(

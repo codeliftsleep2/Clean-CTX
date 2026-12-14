@@ -6,54 +6,7 @@ use crate::ir::typescript_resolution::declaration_facets::{
 };
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
-use std::collections::BTreeSet;
-
-#[cfg(feature = "angular")]
-pub(super) fn project(
-    authority: &TypeScriptAuthority,
-    start: usize,
-    end: usize,
-) -> ModuleProjection {
-    if !authority.capture_current
-        || authority.disposition.is_some()
-        || !authority.witnesses.iter().all(|witness| witness.current())
-    {
-        return ModuleProjection::default();
-    }
-    let owners: Vec<_> = authority
-        .declaration_facets
-        .iter()
-        .filter(|facet| {
-            facet.declaration.source == authority.source
-                && facet.declaration.start >= start
-                && facet.declaration.end == end
-                && matches!(
-                    roles::declaration_role(authority, &facet.declaration),
-                    Some(ClassKind::Module | ClassKind::Component)
-                )
-        })
-        .collect();
-    let [owner] = owners.as_slice() else {
-        return ModuleProjection::default();
-    };
-    let Some(owner_kind) = roles::declaration_role(authority, &owner.declaration) else {
-        return ModuleProjection::default();
-    };
-    let decorators: Vec<_> = owner
-        .decorators
-        .iter()
-        .filter(|decorator| {
-            matches!(&decorator.callee.value, ExpressionValue::Reference(resolution)
-            if roles::decorator_role(authority, resolution) == Some(owner_kind))
-        })
-        .collect();
-    let [decorator] = decorators.as_slice() else {
-        return ModuleProjection::default();
-    };
-    project_selected(authority, owner, decorator, owner_kind, |id| {
-        roles::declaration_role(authority, id)
-    })
-}
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Project composition from an admitted operation and a selected written
 /// decorator. Both callers retain the same native composition algorithm.
@@ -62,7 +15,8 @@ pub(crate) fn project_selected(
     owner: &DeclarationFacet,
     decorator: &DecoratorFacet,
     owner_kind: ClassKind,
-    target_role: impl Fn(&DeclarationId) -> Option<ClassKind>,
+    mut embedded: Option<&mut roles::EmbeddedRoles<'_>>,
+    mut target_role: impl FnMut(&DeclarationId) -> Option<ClassKind>,
 ) -> ModuleProjection {
     let mut result = ModuleProjection::default();
     let component = match owner_kind {
@@ -70,15 +24,26 @@ pub(crate) fn project_selected(
         ClassKind::Module => false,
         _ => return result,
     };
-    if component && super::standalone::eligible(authority, &owner.declaration) != Some(true) {
-        return result;
-    }
     let [argument] = decorator.arguments.as_slice() else {
         return result;
     };
     let Some(fields) = object(authority, argument, &mut BTreeSet::new()) else {
         return result;
     };
+    if component
+        && super::standalone::eligible_fields(
+            authority,
+            &owner.declaration,
+            decorator,
+            fields,
+            embedded.as_deref_mut(),
+        ) != Some(true)
+    {
+        return result;
+    }
+    // A declaration may appear in both declarations and exports. Its exact
+    // role evidence is shared, while each written relationship is retained.
+    let mut target_roles = BTreeMap::new();
     for (field, relation) in [
         ("declarations", SemanticRelation::DeclaresInModule),
         ("imports", SemanticRelation::ImportsModule),
@@ -100,13 +65,26 @@ pub(crate) fn project_selected(
             &mut result.unresolved_spreads,
         );
         for id in leaves {
-            let kind = target_role(&id).or_else(|| {
-                roles::public_api(authority, &id, "@angular/router", "RouterModule")
-                    .then_some(ClassKind::Module)
+            let kind = *target_roles.entry(id.clone()).or_insert_with(|| {
+                #[cfg(test)]
+                crate::work_observations_af_perf_002::update(|work| {
+                    work.angular_composition_target_roles += 1
+                });
+                let role = match embedded.as_deref_mut() {
+                    Some(cache) if id != owner.declaration => cache.declaration(&id),
+                    _ => target_role(&id),
+                };
+                role.or_else(|| {
+                    roles::public_api(authority, &id, "@angular/router", "RouterModule")
+                        .then_some(ClassKind::Module)
+                })
             });
             if component
                 && kind != Some(ClassKind::Module)
-                && super::standalone::eligible(authority, &id) != Some(true)
+                && match embedded.as_deref_mut() {
+                    Some(cache) => cache.standalone(&id),
+                    None => super::standalone::eligible(authority, &id),
+                } != Some(true)
             {
                 continue;
             }
@@ -151,10 +129,7 @@ pub(super) fn object<'a>(
     match &expression.value {
         ExpressionValue::Object(fields) => Some(fields),
         ExpressionValue::Reference(Resolution::Resolved(id)) if active.insert(id.clone()) => {
-            let facet = authority
-                .declaration_facets
-                .iter()
-                .find(|facet| facet.declaration == *id)?;
+            let facet = authority.declaration_facet(id)?;
             object(authority, facet.initializer.as_ref()?, active)
         }
         _ => None,
@@ -182,9 +157,7 @@ fn collect(
                 return;
             }
             if let Some(initializer) = authority
-                .declaration_facets
-                .iter()
-                .find(|facet| facet.declaration == *id)
+                .declaration_facet(id)
                 .and_then(|facet| facet.initializer.as_ref())
             {
                 collect(authority, initializer, active, leaves, unresolved);

@@ -1,11 +1,16 @@
 //! Endpoint catalog comparison against compiler evidence.
 use super::{CapturedReference, Evidence, HashMap, ReferenceOwner, reader};
+use crate::layers::meta::http::EndpointRecipeTarget;
 
 pub(crate) fn observe_endpoints(
     owner: &str,
     facts: &[crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'_>],
 ) {
-    if facts.is_empty() {
+    // This comparison emits diagnostics only. Durable authorization obtains
+    // its own pinned evidence through the publication path.
+    if facts.is_empty()
+        || !tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE)
+    {
         return;
     }
     let Some(shadow) = reader().and_then(|reader| reader.pin(owner)) else {
@@ -18,7 +23,9 @@ pub(crate) fn observe_endpoints(
         if fact.action.source.to_str() != Some(owner) {
             continue;
         }
-        let mut slots = plan.http_endpoint_slots(fact.attribute_identity).peekable();
+        let mut slots = plan
+            .http_endpoint_slots_for_target(fact.attribute_identity, EndpointRecipeTarget::Method)
+            .peekable();
         if slots.peek().is_none() {
             continue;
         }

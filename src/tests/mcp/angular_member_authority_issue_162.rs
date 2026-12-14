@@ -596,3 +596,6 @@ function noise<T>(localModel:T) { return localModel; }
     }
     assert_eq!(std::fs::read_to_string(p.join("app.ts")).unwrap(), source);
 }
+
+#[path = "angular_class_role_reuse_issue_192.rs"]
+mod class_role_reuse;

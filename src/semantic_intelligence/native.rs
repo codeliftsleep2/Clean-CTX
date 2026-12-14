@@ -207,6 +207,11 @@ pub(crate) mod typescript {
     }
 
     impl<'a> PackageObservation<'a> {
+        #[cfg(feature = "angular")]
+        pub(crate) fn version(&self) -> &'a str {
+            self.version
+        }
+
         pub(crate) fn witness(&self) -> &'a Witness {
             self.witness
         }
@@ -276,6 +281,7 @@ pub(crate) mod typescript {
 
     /// Delay admission until dispatch selects a relevant key. Share the
     /// resulting native observation across every version operand in the slot.
+    #[cfg(test)]
     pub(crate) fn package_applicability<'a>(
         authority: &'a TypeScriptAuthority,
         endpoint: &'a DeclarationId,
@@ -317,5 +323,9 @@ pub(crate) mod csharp {
             }
             _ => Err(Refusal::MissingProof),
         }
+    }
+
+    pub(crate) fn external_attribute_identity(attribute: &CSharpResolvedAttribute) -> Option<&str> {
+        Some(external_attribute(attribute).ok()?.identity())
     }
 }

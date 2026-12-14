@@ -75,6 +75,45 @@ fn issue_162_standalone_authority_version_mutation_retracts_only_default_eligibi
     owner(p, "");
     leaf(p, "");
     version(p, "19.0.0");
+    let app = p.join("app.ts");
+    let shared = format!(
+        "{}\n@View({{selector:'x-summary',imports:[...SHARED]}}) export class Summary {{}}",
+        std::fs::read_to_string(&app).unwrap()
+    );
+    std::fs::write(&app, &shared).unwrap();
+    let file = app.to_str().unwrap();
+    crate::work_observations_af_perf_002::reset();
+    let artifact = crate::mcp::semantic_compilation::compile::compile_source_artifact(
+        crate::mcp::semantic_compilation::compile::CompilationRequest {
+            file_path: file,
+            source: &shared,
+            fidelity: crate::compression::Fidelity::High,
+            config: &crate::tests::test_config(),
+            authorized_roots: &[p.to_path_buf()],
+            typescript_project: None,
+            focus: None,
+            skip_set: None,
+            path_alias: file,
+            previous_version: 0,
+            canonical_owner: file,
+            #[cfg(feature = "csharp")]
+            csharp_authority: None,
+        },
+    )
+    .unwrap();
+    let owners: std::collections::BTreeSet<_> = artifact.semantic_edges().iter()
+        .filter(|edge| {
+            edge.relation == crate::layers::meta::semantic::SemanticRelation::ImportsModule
+                && edge.object.name == "Leaf"
+                && edge.object.canonical.is_some()
+        })
+        .map(|edge| edge.subject.name.as_str())
+        .collect();
+    assert_eq!(owners, std::collections::BTreeSet::from(["Dashboard", "Summary"]));
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().angular_standalone_target_evaluations,
+        1
+    );
     let source = std::fs::read(p.join("app.ts")).unwrap();
     let result = imports(&state, p);
     assert_eq!(

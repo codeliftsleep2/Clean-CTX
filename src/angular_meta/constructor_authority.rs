@@ -10,6 +10,7 @@ pub(crate) fn project(
     source: &str,
     authority: &TypeScriptAuthority,
     classes: &[ClassInitializerEvidence],
+    decisions: &mut roles::RoleDecisions<'_, '_>,
 ) -> Vec<SemanticEdge> {
     let mut edges = Vec::new();
     for class in classes {
@@ -20,9 +21,12 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let Some(role) = roles::class_role(source, &class.raw_class, start, authority) else {
+        let Some(role) = decisions.role(start, &class.raw_class) else {
             continue;
         };
+        if role.declaration.name != class.consumer {
+            continue;
+        }
         let owner_type = match role.kind {
             ClassKind::Component => "Component",
             ClassKind::Service => "Service",
@@ -30,12 +34,11 @@ pub(crate) fn project(
             ClassKind::Pipe => "Pipe",
             _ => continue,
         };
-        for parameter in authority.constructor_parameters.iter().filter(|parameter| {
-            parameter.owner.source == authority.source
-                && parameter.owner.name == class.consumer
-                && parameter.owner.start >= start
-                && parameter.owner.end == class.class_span.end_byte()
-        }) {
+        for parameter in authority
+            .constructor_parameters
+            .iter()
+            .filter(|parameter| parameter.owner == role.declaration)
+        {
             let mut overrides = Vec::new();
             let mut legacy = !matches!(
                 parameter.shape.as_str(),

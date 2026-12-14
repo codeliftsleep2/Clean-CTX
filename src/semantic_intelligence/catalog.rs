@@ -13,7 +13,10 @@ use crate::semantic_intelligence::{
     candidates::{CandidateIndex, EstablishedClaim, Rule},
     recognition::{Evidence, Recognition, Term},
 };
-pub(crate) use model::{Atom, Cardinality, Definition, Descriptor, Endpoint, Output, Package};
+pub(crate) use model::{Atom, Cardinality, Endpoint, Output, Package};
+#[cfg(test)]
+use model::{Definition, Descriptor};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroUsize,
@@ -28,19 +31,45 @@ pub(crate) struct Origin {
 }
 
 type Index<Claim> = CandidateIndex<String, String, Claim, Origin, Atom>;
-type Resolved<'a, Claim> = EstablishedClaim<'a, String, Claim, Origin, Atom>;
+pub(crate) type Resolved<'a, Claim> = EstablishedClaim<'a, String, Claim, Origin, Atom>;
+#[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+type DomainExports =
+    BTreeMap<String, BTreeMap<String, crate::layers::meta::http::EndpointRecipeTarget>>;
+#[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+type EndpointDemands = BTreeMap<u64, BTreeMap<String, DomainExports>>;
+#[cfg(all(feature = "angular", feature = "csharp"))]
+type EndpointSlots = BTreeMap<
+    crate::layers::meta::http::EndpointRecipeTarget,
+    BTreeMap<String, BTreeSet<(String, String)>>,
+>;
+
+#[derive(Default)]
+struct EndpointDefinitions {
+    recipes: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
+    targets: BTreeMap<String, crate::layers::meta::http::EndpointRecipeTarget>,
+}
 
 pub(crate) struct Plan<Claim> {
     packages: BTreeMap<String, Index<Claim>>,
     outputs: BTreeMap<String, Output>,
+    classification_revisions: BTreeMap<String, ClassificationRevision>,
     #[cfg(feature = "angular")]
     http_recipes: BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
-    http_endpoints: BTreeMap<String, BTreeSet<(String, String)>>,
+    http_endpoints: EndpointSlots,
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    http_endpoint_demands: EndpointDemands,
     #[cfg(all(feature = "angular", feature = "csharp"))]
-    http_methods: BTreeMap<String, crate::layers::meta::http::Method>,
+    http_methods: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_domains: BTreeMap<u64, model::HttpRoutePolicy>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ClassificationRevision {
+    pub(crate) package: u64,
+    pub(crate) descriptor: u64,
+    pub(crate) digest: [u8; 32],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -73,8 +102,9 @@ impl<Claim: Eq> Plan<Claim> {
         let mut by_package = BTreeMap::<String, Vec<_>>::new();
         let mut namespaces = BTreeSet::new();
         let mut outputs = BTreeMap::new();
+        let mut classification_revisions = BTreeMap::new();
         let mut http_recipes = BTreeMap::new();
-        let mut http_methods = BTreeMap::new();
+        let mut endpoints = EndpointDefinitions::default();
         let mut http_domains = BTreeMap::new();
         for package in packages {
             if package.schema != model::SCHEMA
@@ -93,6 +123,7 @@ impl<Claim: Eq> Plan<Claim> {
             {
                 return Err(Error::InvalidPackage);
             }
+            index_classification_revisions(&package, &mut classification_revisions)?;
             compile_package(
                 package,
                 expression_bound,
@@ -100,7 +131,7 @@ impl<Claim: Eq> Plan<Claim> {
                 &mut by_package,
                 &mut outputs,
                 &mut http_recipes,
-                &mut http_methods,
+                &mut endpoints,
             )?;
         }
         if outputs.values().any(|output| match output {
@@ -113,15 +144,31 @@ impl<Claim: Eq> Plan<Claim> {
             return Err(Error::InvalidDescriptor);
         }
         #[cfg(all(feature = "angular", feature = "csharp"))]
-        let mut http_endpoints: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+        let mut http_endpoints = EndpointSlots::new();
+        #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+        let mut http_endpoint_demands = EndpointDemands::new();
         #[cfg(all(feature = "angular", feature = "csharp"))]
         for (package, rules) in &by_package {
             for (export, rule) in rules {
                 if matches!(outputs.get(&rule.slot), Some(Output::HttpEndpoint { .. })) {
                     http_endpoints
+                        .entry(endpoints.targets[&rule.slot])
+                        .or_default()
                         .entry(export.clone())
                         .or_default()
                         .insert((package.clone(), rule.slot.clone()));
+                    #[cfg(feature = "java")]
+                    if let Some(Output::HttpEndpoint { domain_revision }) = outputs.get(&rule.slot)
+                    {
+                        http_endpoint_demands
+                            .entry(*domain_revision)
+                            .or_default()
+                            .entry(package.clone())
+                            .or_default()
+                            .entry(export.clone())
+                            .or_default()
+                            .insert(rule.slot.clone(), endpoints.targets[&rule.slot]);
+                    }
                 }
             }
         }
@@ -136,12 +183,15 @@ impl<Claim: Eq> Plan<Claim> {
         Ok(Self {
             packages,
             outputs,
+            classification_revisions,
             #[cfg(feature = "angular")]
             http_recipes,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_endpoints,
+            #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+            http_endpoint_demands,
             #[cfg(all(feature = "angular", feature = "csharp"))]
-            http_methods,
+            http_methods: endpoints.recipes,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_domains,
         })
@@ -154,26 +204,89 @@ impl<Claim: Eq> Plan<Claim> {
 
     #[cfg(all(feature = "angular", feature = "csharp"))]
     fn http_endpoint_method(&self, claim: &str) -> Option<crate::layers::meta::http::Method> {
-        self.http_methods.get(claim).copied()
+        self.http_methods
+            .get(claim)
+            .and_then(crate::layers::meta::http::EndpointRecipe::method_only)
     }
 
-    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    fn http_endpoint_recipe(
+        &self,
+        claim: &str,
+    ) -> Option<&crate::layers::meta::http::EndpointRecipe> {
+        self.http_methods.get(claim)
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp", test))]
     pub(crate) fn http_endpoint_slots(
         &self,
         export: &str,
     ) -> impl Iterator<Item = (&str, &str, Output)> {
         self.http_endpoints
-            .get(export)
+            .values()
+            .filter_map(move |slots| slots.get(export))
+            .flatten()
+            .map(|(package, slot)| (package.as_str(), slot.as_str(), self.outputs[slot]))
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    fn http_endpoint_slots_for_target(
+        &self,
+        export: &str,
+        target: crate::layers::meta::http::EndpointRecipeTarget,
+    ) -> impl Iterator<Item = (&str, &str, Output)> {
+        self.http_endpoints
+            .get(&target)
+            .and_then(|slots| slots.get(export))
             .into_iter()
             .flatten()
             .map(|(package, slot)| (package.as_str(), slot.as_str(), self.outputs[slot]))
     }
 
-    #[cfg(feature = "angular")]
-    pub(crate) fn contains(&self, package: &str, export: &str) -> bool {
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    fn http_endpoint_demands(
+        &self,
+        domain: u64,
+        package: &str,
+    ) -> impl Iterator<Item = (&str, impl Iterator<Item = &str>)> {
+        self.http_endpoint_demands
+            .get(&domain)
+            .and_then(|packages| packages.get(package))
+            .into_iter()
+            .flatten()
+            .map(|(export, slots)| (export.as_str(), slots.keys().map(String::as_str)))
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
+    fn http_endpoint_slots_in_domain<'a>(
+        &'a self,
+        domain: u64,
+        package: &str,
+        export: &str,
+        target: crate::layers::meta::http::EndpointRecipeTarget,
+    ) -> impl Iterator<Item = (&'a str, Output)> + use<'a, Claim> {
+        self.http_endpoint_demands
+            .get(&domain)
+            .and_then(|packages| packages.get(package))
+            .and_then(|exports| exports.get(export))
+            .into_iter()
+            .flatten()
+            .filter(move |(_, candidate)| **candidate == target)
+            .map(move |(slot, _)| (slot.as_str(), self.outputs[slot]))
+    }
+
+    pub(crate) fn contains_slot(&self, package: &str, export: &str, slot: &str) -> bool {
         self.packages
             .get(package)
-            .is_some_and(|index| index.contains_key(export))
+            .is_some_and(|index| index.contains_slot(export, slot))
+    }
+
+    pub(crate) fn declares_classification(&self, slot: &str) -> bool {
+        self.classification_revision(slot).is_some()
+    }
+
+    pub(crate) fn classification_revision(&self, slot: &str) -> Option<ClassificationRevision> {
+        self.classification_revisions.get(slot).copied()
     }
 
     pub(crate) fn classify(
@@ -235,6 +348,48 @@ impl<Claim: Eq> Plan<Claim> {
 
 type CompiledRule<Claim> = (String, Rule<String, Claim, Origin, Atom>);
 
+fn index_classification_revisions(
+    package: &Package,
+    revisions: &mut BTreeMap<String, ClassificationRevision>,
+) -> Result<(), Error> {
+    let mut rules: BTreeMap<_, _> = package
+        .descriptors
+        .iter()
+        .filter(|descriptor| descriptor.output == Output::Classification)
+        .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
+        .collect();
+    if rules.is_empty() {
+        return Ok(());
+    }
+    for rule in &package.rules {
+        if let Some((_, applicable)) = rules.get_mut(rule.descriptor.as_str()) {
+            applicable.push(rule);
+        }
+    }
+    for (slot, (descriptor, mut applicable)) in rules {
+        applicable.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+        // The definition digest tracks this slot's rules. The admitting
+        // package revision is recorded separately for exact provenance.
+        let bytes = serde_json::to_vec(&(
+            package.schema,
+            package.operator_abi,
+            &package.namespace,
+            descriptor,
+            applicable,
+        ))
+        .map_err(|_| Error::InvalidRule)?;
+        revisions.insert(
+            slot.to_owned(),
+            ClassificationRevision {
+                package: package.revision,
+                descriptor: descriptor.revision,
+                digest: Sha256::digest(bytes).into(),
+            },
+        );
+    }
+    Ok(())
+}
+
 fn compile_package<Claim>(
     package: Package,
     expression_bound: NonZeroUsize,
@@ -242,7 +397,7 @@ fn compile_package<Claim>(
     by_package: &mut BTreeMap<String, Vec<CompiledRule<Claim>>>,
     outputs: &mut BTreeMap<String, Output>,
     http_recipes: &mut BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
-    http_methods: &mut BTreeMap<String, crate::layers::meta::http::Method>,
+    endpoints: &mut EndpointDefinitions,
 ) -> Result<(), Error> {
     let mut descriptors = BTreeMap::new();
     let mut ids = BTreeSet::new();
@@ -301,13 +456,23 @@ fn compile_package<Claim>(
         {
             return Err(Error::InvalidRule);
         }
-        if matches!(descriptor.output, Output::HttpEndpoint { .. })
-            && let std::collections::btree_map::Entry::Vacant(entry) =
-                http_methods.entry(rule.claim.clone())
-        {
-            let method = crate::layers::meta::http::Method::from_token(entry.key())
-                .ok_or(Error::InvalidRule)?;
-            entry.insert(method);
+        if matches!(descriptor.output, Output::HttpEndpoint { .. }) {
+            let recipe = match endpoints.recipes.entry(rule.claim.clone()) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let recipe = crate::layers::meta::http::EndpointRecipe::decode(entry.key())
+                        .ok_or(Error::InvalidRule)?;
+                    entry.insert(recipe)
+                }
+            };
+            if *endpoints
+                .targets
+                .entry(rule.descriptor.clone())
+                .or_insert(recipe.target)
+                != recipe.target
+            {
+                return Err(Error::InvalidRule);
+            }
         }
         if matches!(descriptor.output, Output::HttpConsumerToEndpoint(_))
             && let std::collections::btree_map::Entry::Vacant(entry) =
@@ -361,6 +526,7 @@ impl Plan<String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn builtin_roles(
     namespace: &str,
     package: &str,

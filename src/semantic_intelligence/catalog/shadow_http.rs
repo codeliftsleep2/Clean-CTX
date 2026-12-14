@@ -5,11 +5,7 @@ use crate::ir::csharp_resolution::{
     evaluated_references::{EvaluatedReferences, ReferenceOwner},
 };
 use crate::{
-    angular_meta::rx::RequestFact,
-    ir::invocation_evidence::{
-        ArgumentQualifier, InvocationEvidenceView, InvocationOccurrence, SourceSpan,
-        exact_positional_argument,
-    },
+    ir::invocation_evidence::SourceSpan,
     layers::meta::{
         canonical_endpoint::{CanonicalDeclaration, InvocationOccurrence as CanonicalInvocation},
         http::Method,
@@ -17,14 +13,13 @@ use crate::{
     semantic_intelligence::{
         catalog::{Atom, Output, receipt::CatalogClaimReceipt},
         recognition::Evidence,
-        typescript::written_string,
     },
 };
 use serde::Deserialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
 };
 
 #[cfg(feature = "csharp")]
@@ -81,8 +76,17 @@ struct CapturedReference<'a> {
 
 #[cfg(feature = "csharp")]
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum DeploymentProof {
+    Clr(Box<ClrDeploymentProof>),
+    #[cfg(feature = "java")]
+    Jvm(Box<JvmDeploymentProof>),
+}
+
+#[cfg(feature = "csharp")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DeploymentProof {
+struct ClrDeploymentProof {
     registration: deployment::ObservedRegistration,
     endpoint_claims: Vec<CatalogClaimReceipt>,
     authority_inputs: Vec<crate::layers::meta::semantic::SemanticDependency>,
@@ -91,21 +95,80 @@ struct DeploymentProof {
     image_path: PathBuf,
 }
 
+#[cfg(all(feature = "csharp", feature = "java"))]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JvmDeploymentProof {
+    jvm_registration: JvmRegistration,
+    endpoint_claims: Vec<CatalogClaimReceipt>,
+    authority_inputs: Vec<crate::layers::meta::semantic::SemanticDependency>,
+}
+
+#[cfg(all(feature = "csharp", feature = "java"))]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct JvmRegistration {
+    pub(super) declaration: CanonicalDeclaration,
+    pub(super) binary_owner: String,
+    pub(super) method_name: String,
+    pub(super) descriptor: String,
+    pub(super) method: Method,
+    pub(super) route_template: String,
+    pub(super) image: crate::layers::meta::semantic::SemanticDependency,
+    pub(super) runtime_configuration: crate::layers::meta::semantic::SemanticDependency,
+}
+
 #[cfg(feature = "csharp")]
 impl DeploymentProof {
     fn reproved_by(&self, current: &Self) -> bool {
-        self.registration == current.registration
-            && self.authority_inputs == current.authority_inputs
-            && self.attribute == current.attribute
-            && self.reference_owner == current.reference_owner
-            && self.image_path == current.image_path
-            && !self.endpoint_claims.is_empty()
-            && self.endpoint_claims.iter().all(|claim| {
-                current
-                    .endpoint_claims
-                    .iter()
-                    .any(|current| claim.reproved_by(current))
-            })
+        let (old_claims, new_claims) = match (self, current) {
+            (Self::Clr(old), Self::Clr(new))
+                if old.registration == new.registration
+                    && old.authority_inputs == new.authority_inputs
+                    && old.attribute == new.attribute
+                    && old.reference_owner == new.reference_owner
+                    && old.image_path == new.image_path =>
+            {
+                (&old.endpoint_claims, &new.endpoint_claims)
+            }
+            #[cfg(feature = "java")]
+            (Self::Jvm(old), Self::Jvm(new))
+                if old.jvm_registration == new.jvm_registration
+                    && old.authority_inputs == new.authority_inputs =>
+            {
+                (&old.endpoint_claims, &new.endpoint_claims)
+            }
+            #[cfg(feature = "java")]
+            _ => return false,
+            #[cfg(not(feature = "java"))]
+            (Self::Clr(_), Self::Clr(_)) => return false,
+        };
+        !old_claims.is_empty()
+            && old_claims.iter().all(|old| new_claims.iter().any(|new| old.reproved_by(new)))
+    }
+
+    fn append_source_witnesses<'a>(
+        &'a self,
+        paths: &mut Vec<(&'a str, Option<&'a str>)>,
+    ) -> Option<()> {
+        let authority_inputs = match self {
+            Self::Clr(proof) => {
+                paths.push((proof.image_path.to_str()?, Some(proof.registration.image_hash())));
+                paths.push((proof.attribute.assembly.to_str()?, Some(&proof.attribute.assembly_hash)));
+                &proof.authority_inputs
+            }
+            #[cfg(feature = "java")]
+            Self::Jvm(proof) => {
+                for input in [&proof.jvm_registration.image, &proof.jvm_registration.runtime_configuration] {
+                    paths.push((&input.file_path, Some(input.source_hash.as_deref()?)));
+                }
+                &proof.authority_inputs
+            }
+        };
+        paths.extend(authority_inputs.iter().map(|input| {
+            (input.file_path.as_str(), input.source_hash.as_deref())
+        }));
+        Some(())
     }
 }
 
@@ -158,11 +221,10 @@ impl ReferenceEvidence {
             .or_insert_with(|| SemanticDependency::read_hash(path))
             .clone()?;
         if !deployment.complete_for_image(&binding.service, identity, &hash)
-            || !self.runtime_current(verified)
             || !symbols.compilation_current(
                 identity,
                 project.sources,
-                &self.inputs,
+                self.inputs.iter().chain(&self.runtime_inputs),
                 verified,
                 checked,
             )
@@ -203,7 +265,10 @@ impl ReferenceEvidence {
             return None;
         };
         let mut slots = plan
-            .http_endpoint_slots(fact.attribute_identity)
+            .http_endpoint_slots_for_target(
+                fact.attribute_identity,
+                crate::layers::meta::http::EndpointRecipeTarget::Method,
+            )
             .filter(|(_, _, output)| {
                 *output
                     == (Output::HttpEndpoint {
@@ -242,15 +307,13 @@ impl ReferenceEvidence {
             return None;
         };
         let symbols = self.symbols.as_ref()?;
-        if !self.runtime_current(verified)
-            || !symbols.compilation_current(
-                identity,
-                project.sources,
-                &self.inputs,
-                verified,
-                checked,
-            )
-        {
+        if !symbols.compilation_current(
+            identity,
+            project.sources,
+            self.inputs.iter().chain(&self.runtime_inputs),
+            verified,
+            checked,
+        ) {
             return None;
         }
         verified
@@ -280,7 +343,7 @@ impl ReferenceEvidence {
                         "HTTP deployment operation evidence"
                     );
                 }
-                Some(DeploymentProof {
+                Some(DeploymentProof::Clr(Box::new(ClrDeploymentProof {
                     registration: registration?.to_observed(),
                     endpoint_claims: endpoint_receipts,
                     authority_inputs: self
@@ -293,7 +356,7 @@ impl ReferenceEvidence {
                     attribute: bound.attribute.clone(),
                     reference_owner: bound.ownership.clone(),
                     image_path: output.into(),
-                })
+                })))
             })
     }
 
@@ -358,6 +421,7 @@ impl Bindings {
                     .project
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("csproj"))
+                    && !binding.names_jvm_project_file()
                     && !binding.destination.source.starts_with(&binding.project))
                 || binding.consumer.source_hash.is_empty()
                 || binding.destination.source_hash.is_empty()
@@ -390,23 +454,23 @@ impl Bindings {
     }
 }
 
+impl Binding {
+    fn names_jvm_project_file(&self) -> bool {
+        cfg!(feature = "java")
+            && crate::mcp::acquisition::SourceKind::from_path(&self.destination.source)
+                == Some(crate::mcp::acquisition::SourceKind::Java)
+            && self.project.file_name().is_some_and(|name| name == "pom.xml")
+            && self.project.parent().is_some_and(|root| self.destination.source.starts_with(root))
+    }
+}
+
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/http_shadow_bindings.rs"]
 mod tests;
 
-pub(crate) struct Observer<'a> {
-    shadow: Arc<Shadow>,
-    invocations: HashMap<(usize, usize), Option<&'a InvocationOccurrence>>,
-    source_id: &'a str,
-    source_hash: &'a str,
-}
-
-#[derive(Clone, Copy)]
-struct ProjectedRequest<'a> {
-    method: Option<Method>,
-    path: Option<(&'a str, SourceSpan)>,
-    method_span: Option<SourceSpan>,
-}
+#[path = "shadow_http_consumer.rs"]
+mod consumer;
+pub(crate) use consumer::Observer;
 
 #[cfg(feature = "csharp")]
 #[path = "shadow_http_endpoint.rs"]
@@ -414,170 +478,13 @@ mod endpoint;
 #[cfg(feature = "csharp")]
 pub(crate) use endpoint::observe_endpoints;
 
-impl<'a> Observer<'a> {
-    pub(crate) fn pin(owner: &Path, view: &'a InvocationEvidenceView<'_>) -> Option<Self> {
-        let shadow = reader()?.pin(owner.to_str()?)?;
-        Self::with_shadow(shadow, view)
-    }
-
-    fn with_shadow(shadow: Arc<Shadow>, view: &'a InvocationEvidenceView<'_>) -> Option<Self> {
-        if !shadow.active.plan.has_http_slots() || !shadow.scope.admits(view.source_id()) {
-            return None;
-        }
-        let mut invocations = HashMap::new();
-        for invocation in view.occurrences() {
-            let span = invocation.span();
-            invocations
-                .entry((span.start_byte(), span.end_byte()))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(invocation));
-        }
-        Some(Self {
-            shadow,
-            invocations,
-            source_id: view.source_id(),
-            source_hash: view.source_hash(),
-        })
-    }
-
-    pub(crate) fn observe(&self, fact: &RequestFact, source: &str) {
-        #[cfg(feature = "csharp")]
-        if self.shadow.http_bindings.0.contains_key(&fact.invocation) {
-            // The artifact composition boundary projects these demands once.
-            return;
-        }
-        self.project(fact, source, |_, _, _| {});
-    }
-
-    fn project(
-        &self,
-        fact: &RequestFact,
-        source: &str,
-        mut selected: impl FnMut(&AdmittedBinding, &CatalogClaimReceipt, ProjectedRequest<'_>),
-    ) -> usize {
-        if fact.invocation.source_hash != self.source_hash
-            || !fact
-                .invocation
-                .source
-                .to_str()
-                .is_some_and(|owner| owner == self.source_id && self.shadow.scope.admits(owner))
-        {
-            return 0;
-        }
-        let Some(Some(invocation)) = self
-            .invocations
-            .get(&(fact.invocation.start, fact.invocation.end))
-        else {
-            return 0;
-        };
-        let plan = &self.shadow.active.plan;
-        let dispatch = format!("{}.{}", fact.client_type.name, fact.member);
-        let mut literals = HashMap::new();
-        for (slot, output) in plan.http_slots("@angular/common", &dispatch) {
-            let Output::HttpConsumerToEndpoint(descriptor) = output else {
-                continue;
-            };
-            let resolved =
-                match plan.resolve(
-                    "@angular/common",
-                    &dispatch,
-                    slot,
-                    output,
-                    |atom| match atom {
-                        Atom::PackageExport => Evidence::Proved,
-                        Atom::ExactVersion(version) if version == &fact.framework_version => {
-                            Evidence::Proved
-                        }
-                        Atom::ExactVersion(_) => Evidence::Disproved,
-                        Atom::WrittenBoolean { .. } => Evidence::Unknown,
-                    },
-                ) {
-                    Ok(resolved) => resolved,
-                    Err(reason) => {
-                        tracing::trace!(
-                            target: "clean_ctx::semantic_http",
-                            catalog_epoch = self.shadow.active.epoch,
-                            domain_revision = descriptor.domain_revision,
-                            descriptor = slot,
-                            invocation_start = fact.invocation.start,
-                            ?reason,
-                            "HTTP consumer recipe shadow refused"
-                        );
-                        continue;
-                    }
-                };
-            let resolved_revision = resolved.primary.origin.descriptor_revision;
-            let profile_revision = resolved.primary.origin.revision;
-            let Some(recipe) = plan.http_recipe(&resolved.primary.claim) else {
-                continue;
-            };
-            let qualify = |literals: &mut HashMap<usize, Option<(String, SourceSpan)>>, index| {
-                // One native positional selection and decode per demanded slot.
-                literals.entry(index).or_insert_with(|| {
-                    let argument =
-                        exact_positional_argument(invocation.arguments(), index, |argument| {
-                            argument.qualifier() == &ArgumentQualifier::Spread
-                        })?;
-                    Some((written_string(source, argument.span())?, argument.span()))
-                });
-            };
-            let mut method_span = None;
-            let method = recipe.project_method(|index| {
-                qualify(&mut literals, index);
-                let (literal, span) = literals[&index].as_ref()?;
-                let method = Method::from_token(literal)?;
-                method_span = Some(*span);
-                Some(method)
-            });
-            qualify(&mut literals, recipe.path_argument);
-            let path = literals[&recipe.path_argument]
-                .as_ref()
-                .map(|(path, span)| (path.as_str(), *span));
-            let binding = self
-                .shadow
-                .http_bindings
-                .get(&fact.invocation, descriptor.domain_revision);
-            let projected = ProjectedRequest {
-                method,
-                path,
-                method_span,
-            };
-            if let Some(binding) = binding {
-                let receipt = CatalogClaimReceipt::capture(
-                    "@angular/common",
-                    &dispatch,
-                    slot,
-                    output,
-                    &resolved,
-                );
-                selected(binding, &receipt, projected);
-            }
-            tracing::trace!(
-                target: "clean_ctx::semantic_http",
-                catalog_epoch = self.shadow.active.epoch,
-                domain_revision = descriptor.domain_revision,
-                descriptor = slot,
-                invocation_start = fact.invocation.start,
-                package_revision = %fact.package_manifest_hash,
-                descriptor_revision = resolved_revision,
-                profile_revision,
-                configured_destination = binding.is_some(),
-                configured_action = ?binding.map(|admitted| admitted.binding.destination.start),
-                binding_revision = ?binding.map(|admitted| admitted.revision.as_str()),
-                origins = resolved.equivalent_origins.len() + 1,
-                method_agreed = projected.method == fact.method,
-                method_argument = ?projected.method_span,
-                path_agreed = projected.path.map(|(literal, _)| literal) == fact.path.as_ref().map(|path| path.as_str()),
-                "HTTP consumer recipe shadow comparison"
-            );
-        }
-        literals.len()
-    }
-}
-
 #[cfg(feature = "csharp")]
 #[path = "shadow_http_batch.rs"]
 mod batch;
+#[cfg(feature = "csharp")]
+pub(super) type MembershipGuard = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+#[cfg(feature = "csharp")]
+pub(crate) use batch::prepare_restore_artifacts;
 #[cfg(feature = "csharp")]
 pub(crate) use batch::{
     DurableHttpObservation, prepare_artifact, prepare_batch, restore_project_sources,

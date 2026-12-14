@@ -175,21 +175,282 @@ The first production stdio run activated the catalog and timed out during server
 
 ## Phase D — Family cutovers, retirement and permanent acceptance
 
+The Phase D goal starts from accepted Phase C commit `c99f2b9c` and the constitution and initial Spring consolidation commit `645130b5`. The constitution reconciliation receipt remains the governing snapshot. At initialization, the ten controlling source hashes matched their receipt. The direct host PCG knowledge tool was unavailable, so initialization reused the admitted production receipt and inspected its controlling sources. Recover the governing revisions from that receipt on continuation and recheck applicable changed sources. Preserve the Phase A–C acceptance evidence.
+
+Angular class metadata now selects its single recognized written decorator in one pass over the native facet. This avoids a second declaration lookup and a second role evaluation per decorator. Declaration classification continues to reconcile agreeing roles. Metadata still requires one recognized occurrence, even when repeated decorators agree. Add `issue_162_module_alias_trace` to the focused class-role operator batch for the existing direct metadata and production query checks.
+
+The class-role differential shares one lazy native package observation per exact endpoint within an opened TypeScript operation. The built-in and active catalog evaluators still apply their own recognition rules. The artifact-boundary control removes the active Pipe rule and checks that its unresolved comparison retains the same number of endpoint observations. Written occurrence and rule-origin counts remain independent. The operation-local map expires with the comparison, including before any recapture. Focused execution remains outstanding.
+
 Apply the admitted [Engineering Constitution](../../../docs/architecture/ENGINEERING_CONSTITUTION.md), [goal convention](../../../docs/agent/goals.md) and [enforcement inventory](../../../docs/agent/engineering-enforcement.md). The direct host knowledge endpoint was unavailable during preparation. The owner granted the exact descriptor through the existing profile and reconciled it over production stdio.
 
 The authorization receipt `target/engineering-constitution-authorize-fd8e82b0d34d4f95b5f4e5e9f9a352ec.json` records digest `2ff4dd45a86375b5f9d54b6531b3aba899b6b3739230e8b479a762d7ea1918c6`, bound to predecessor generation `f5ba1c0c5af57b76e9f8e47335942123ded0b948dc2701365ea8eb9d7b9b735b`. Reconciliation receipt `target/engineering-constitution-reconcile-af664b178f7a45caad143d45d72520fc/receipt.json` confirms a ready, current and complete context at generation `3a98e94a3d3300ed615548638353a949f1df307066bed28769c6e91fc7f85dec`. Constitution revision `8aa981a2d45cc39d7656d90e28d461aea9f7c7000e0d7825d26e0e0fe537886f` matches the admitted source and includes all ten reviewed `CONSUMES_AUTHORITY` links with their controlling units. The Phase C HTTP authority remains at revision `eb6cfc741db309ac7ea5b5e0bfde9f3681c23a8b91e02179ae5feaa804931b27`. Its accepted verification remains the baseline.
 
 The first Spring consolidation uses one annotation classification for class and method recognition. Within the semantic projector, endpoint mappings, injection fields and bean declarations reuse a single class-body span. Endpoint and bean projections share one method scan for combined controller and configuration roles. The marker projector retains its existing fidelity-dependent scan. Spring's lexical evidence remains a compatibility oracle and cannot establish native package identity or third-framework HTTP composition. The focused regression counts method scans and checks both semantic relationships at the layer boundary. The existing framework coverage guard also rejects repeated prerequisite identities within a framework obligation.
 
-Pending operator checks for this group:
+The Spring scan control enters through the Java compiler. Both projections now share one written-annotation capture per matching class, with lazy method and field collection at the existing fidelity boundaries. A captured method's route arguments are decoded once when demanded. The control expects one method scan, one route decode, and both relationships. Unpaired compatibility inputs retain their respective projections. Native Spring annotation identity remains an open cutover prerequisite.
+
+### Consolidated focused Phase D operator batch
+
+Run from the repository root. These filters cover Phase D changes, including the ASP.NET receipt regression affected by typed endpoint recipes. The other accepted Phase C controls are outside this batch. Each filter must select exactly one test except the Angular module alias filter, which selects the artifact and hydration variants. The batch records the underlying commit and hashes of changed worktree files before and after execution.
+
+The shared candidate index changed in Phase D. The batch includes the focused controls for unknown-preserving negation, refusal isolation and independent-slot reconciliation. Those controls exercise the shared evaluator directly. The Spring stdio run separately exercises cross-domain qualification against active knowledge.
 
 ~~~powershell
-cargo test --all-features --lib issue_192_spring_semantic_members_are_scanned_once_for_combined_roles
-cargo test --all-features --lib semantic_native_coverage_framework_claims_follow_native_obligations
-cargo test --all-features --lib engineering_constitution_candidate_uses_existing_typed_authority_links
+$phaseDEvidence = & .\verification\research\issue-192\Invoke-PhaseDFocusedVerification.ps1
+$phaseDBinary = & .\verification\research\issue-192\Invoke-PhaseDFocusedVerification.ps1 -VerifyReceipt $phaseDEvidence
 ~~~
 
+With Maven and JDK 21 or newer available, the same runner can use the successful focused receipt to collect Spring evidence and verify production stdio. It writes a combined run receipt with the capture and stdio exit codes, log paths, focused source and executable identity, and the detailed stdio receipt path. A failed stage still leaves the combined receipt.
+
+~~~powershell
+$springReceipt = & .\verification\research\issue-192\Invoke-PhaseDFocusedVerification.ps1 -VerifyReceipt $phaseDEvidence -RunSpring
+~~~
+
+The HTTP catalog activation regression now keeps the Angular 20 request recipe enabled while introducing a different recipe for Angular 21 under the same dispatch key. Both native artifacts are projected against the activated head. The test distinguishes the preserved Angular 20 request from the retired GET rule and keeps the older pinned plan as a control. This is a catalog and native-artifact control. Production binary acceptance and durable retirement evidence remain separate Phase D obligations.
+
+The operator lifecycle driver now accepts `--knowledge-release` for a Phase D run against a fresh prepared fixture. One running server first restores the original relationship. The driver activates a separately hashed consumer revision through the existing CLI and advances the existing reload ticket. The running server must observe a deployment match at the new epoch and refuse to adopt the superseded receipt. A fresh production request must publish the new origin, preserve the compatible partitions and unrelated checkpoint, and use a binary whose SHA-256 matches the initial run. The paired baseline is scoped to the release comparison. The accepted Phase C receipt remains valid. Coexisting versions, demand counters and enterprise scope still require executable-level evidence.
+
+The revised release also adds an equivalent rule and an irrelevant dispatch key. Both equivalent origins must survive in the new durable receipt. Operation-local trace counts compare literal selections, candidate comparisons, distinct manifest and reference witness checks, and indexes built across the matched publication runs. These counters cover work at the composition boundary. Compiler acquisition and enterprise scope have separate acceptance obligations.
+
+The opt-in same-executable scenario writes monotonic elapsed times to `knowledge-release-timings.json`. It records initial catalog setup, revision installation and activation in the CLI, fresh process initialization and publication requests for both revisions, and both requests around the live reload. Revision 2 uses an existing database, so the CLI samples describe different lifecycle operations. The receipt also samples Windows process-wide private committed bytes immediately after each response. These measurements do not isolate catalog allocations or internal phases. An unavailable sample is recorded as null.
+
+The opt-in verifier copies the fixture enrollment into its output directory and sets the capacity needed by the revised rule set before the initial activation. The publication comparison uses the same configured capacity at both epochs. The original fixture enrollment remains available for inspection.
+
+The focused batch builds the all-feature executable after the Rust and lint checks pass. Its `binary.json` records Cargo's executable path and SHA-256 against the source fingerprint. The read-only `-VerifyReceipt` command checks both the current worktree and executable. To run the focused gate and Spring check in one invocation, pass `-RunSpring` without `-VerifyReceipt`. The script uses the exact receipt it just produced. To retry only Spring after a successful build, pass both switches as shown above. Use that binary for both production verifiers and compare its hash with their receipts. For the durable release check, prepare a fresh fixture using the capture path in the Phase C operator block and run the driver with `--knowledge-release`:
+
+~~~powershell
+python .\verification\research\issue-192\verify_http_lifecycle.py --binary $phaseDBinary --fixture $fixture --owner-profile .\.clean-ctx\pcg-documents\profile.json --knowledge-release
+~~~
+
+Spring's authoritative migration needs a Java compiler symbol tied to a source occurrence and an evaluated dependency version. The operator-only `java-annotation-evidence/CollectAnnotations.java` collector uses javac attribution against an explicit JAR classpath and explicit binary-name demands. It records UTF-8 spans, the compiler release, and current source and archive hashes. It rejects competing demanded definitions and unsupported indirect and multi-release classpaths. The collector uses analysis with processors disabled. The archive hash is separate from artifact coordinates and resolved version. The latter still needs evaluated dependency evidence. Rust receipt admission, production integration and execution verification are pending. [JDK Trees API](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.compiler/com/sun/source/util/Trees.html)
+
+The bounded Java collector verification uses a locally compiled fixture JAR. It checks marker, single-element and normal annotation spans after non-ASCII text and CRLF line endings, verifies exact overload owners, rejects malformed source and competing classpath definitions, and refuses archive attribution when a same-name annotation resolves to source. The operator collector builds the UTF-8 coordinate map once from the accepted source snapshot. It refuses spans inside a surrogate pair. Run with JDK 21 or newer:
+
+~~~powershell
+$javaCapture = Join-Path (Resolve-Path target).Path ('issue-192-java-' + [Guid]::NewGuid().ToString('N'))
+python .\verification\research\issue-192\java-annotation-evidence\verify_capture.py --output $javaCapture
+~~~
+
+Java artifact compilation now consumes an optional hash-pinned `java_capture` from the existing catalog shadow enrollment when Java and Angular features are enabled. It checks the source owner and revision and verifies classpath, peer and receipt witnesses once per observation operation. The trace covers exact annotation occurrences. Resolved dependency versions, typed value projection and durable Spring relationships remain open. The focused Rust decoder control is queued:
+
+~~~powershell
+cargo test --all-features --lib issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin
+~~~
+
+The operator Maven capture now binds resolved compile-scope JAR coordinates to the identical javac classpath receipt. It records the selected POM and resolved report as witnesses and emits the optional `java_capture` enrollment section. The bounded adapter accepts absolute, unclassified JARs and refuses a classpath mismatch. Parent POMs, effective settings and richer build topologies still require complete model witnesses before a production Spring cutover. A stale dependency capture leaves Java identity diagnostics available without version qualification. [Maven dependency list](https://maven.apache.org/plugins/maven-dependency-plugin/list-mojo.html)
+
+The Spring 6.1.4 fixture uses actual `spring-web` declarations. The collection command resolves dependencies and attributes source only. It does not start Spring or establish runtime registration.
+
+The Maven capture pins the selected source, peers and annotation demands before dependency resolution. It checks their current hashes and the exact javac witness roles and hashes before producing an enrollment. A changed or mismatched input leaves the capture logs available and prevents enrollment.
+
+~~~powershell
+$javaFixture = '.\verification\research\issue-192\java-annotation-evidence\spring-fixture'
+$javaCapture = Join-Path (Resolve-Path target).Path ('issue-192-spring-' + [Guid]::NewGuid().ToString('N'))
+python .\verification\research\issue-192\java-annotation-evidence\capture_maven.py `
+    --pom (Join-Path $javaFixture 'pom.xml') --source (Join-Path $javaFixture 'OrdersController.java') `
+    --demands (Join-Path $javaFixture 'demands.txt') --evaluated-main-sources --output $javaCapture
+~~~
+
+The focused runner now requests the Maven-evaluated main source directory. The collector attributes the selected source and all Java peers in that directory, checks membership and file hashes again before enrollment, and pins the evaluated directory report and compiler-bound source inventory. This is operator-only evidence for the enumerated directory. Complete target authority still requires the actual compile inputs, including applicable generated sources, extra roots and compiler-specific selection. The new fixture capture is pending operator verification. [Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html)
+
+After building the current all-feature binary for Phase D, the Spring stdio control uses that capture to verify exact annotation, artifact, version, HTTP method and written route shape through the normal compilation entry. A typed endpoint recipe selects explicit string members through the existing catalog. Competing values and defaults remain qualified. This controls method-level route evidence without asserting a controller prefix or runtime registration. The stdio control then corrupts a disposable dependency receipt copy and checks that native annotation diagnostics survive without a version-qualified catalog result:
+
+~~~powershell
+$springShadow = Join-Path (Resolve-Path target).Path ('issue-192-spring-shadow-' + [Guid]::NewGuid().ToString('N'))
+python .\verification\research\issue-192\java-annotation-evidence\verify_spring_shadow.py `
+    --binary $phaseDBinary --capture $javaCapture --output $springShadow
+~~~
+
+The route selector control is `cargo test --all-features --lib issue_192_java_route_recipe_preserves_missing_and_competing_members`.
+
+The mixed-artifact comparison distinguishes an unavailable Java capture from an admitted capture with zero applicable endpoint candidates. Unavailable source or dependency evidence yields `Incomplete` before route selection. The operation reuses either the admitted index or the unavailable result per destination owner and domain revision. The Spring stdio verifier now repeats the cross-project query with a stale dependency receipt and requires `Incomplete`. These changes remain within shadow evaluation. Evaluated project coverage and durable Spring retirement still require independent evidence.
+
+The Spring shadow index reconciles route projections per native annotation occurrence and HTTP method before building route shapes. Equal projections share a candidate and each descriptor retains its trace. Missing or different route projections for that occurrence and method produce an unqualified candidate, which prevents a compatible route from hiding the conflict. Separate native occurrences still reach the shared candidate selector independently. The focused route reconciliation control is queued with the existing Spring batch.
+
+Within a descriptor, catalog reconciliation now passes typed refusals to Spring HTTP shadow composition. An inapplicable version contributes no candidate. Competing claims yield an ambiguous comparison. Unknown applicability yields an incomplete comparison. When reconciliation cannot select a method, that refusal applies to the observed destination artifact and domain revision. The focused `issue_192_java_endpoint_projection_preserves_competing_catalog_rules` control exercises competing GET and POST claims against one exact annotation.
+
+The catalog compiler requires one native target per HTTP endpoint descriptor. Type-prefix and method recipes use separate descriptors, so both can reference the same native annotation without competing across targets. Java projection checks the compiled target before recognition and route selection. The focused control also rejects a mixed-target definition and checks that competing type-prefix rules introduce no comparison at a method occurrence. The Spring stdio fixture admits the two descriptor targets together.
+
+ASP.NET shadow observation and deployment proof use the same target-aware lookup before binding C# reference evidence. The existing endpoint catalog regression now covers a shared dispatch export with distinct method and type-prefix slots. This preserves the method-only ASP.NET operator contract and prevents irrelevant type-prefix recipes from triggering compiler-reference work.
+
+The immutable endpoint index now partitions by target before export. Method and type-prefix projection visit only their own slot set, including when the other target has the same export. Java capture completeness still consults both target partitions because one capture can include both declarations and methods. The target map used for compiler validation is dropped after index construction.
+
+The Java compiler receipt now records the exact annotation demand set in schema 2. Shadow composition requires coordinates for the captured classpath and checks that the receipt covers the active HTTP endpoint exports for those coordinates before indexing the artifact. A demand covered by a current receipt can have zero occurrences. An uncovered demand yields incomplete evidence. The check is scoped to the destination artifact and domain, and runs once per operation-local index entry. The decoder regression covers empty occurrence sets, undeclared occurrences and repeated demands. Regenerate the Phase D Java capture with the updated collector before running the Spring stdio verifier. The schema change is confined to the new Phase D Java receipt.
+
+The Spring stdio verifier uses one executable and capture across four catalog epochs. The production cross-project query must observe epoch 1 as potential for the composed `/api/orders/{id}` route, epoch 2 as unqualified after changing the type recipe to an incompatible method, and epoch 3 as incomplete after changing the version applicability of an uncaptured `PostMapping` rule. Epoch 4 restores compatible Spring recognition and switches the Angular package from `get(path)` to `readNext(options, path)` on unchanged source. The old invocation ceases to produce a shadow comparison. The receipt records those outcomes along with wrong-project and stale-version refusal. Durable Spring publication and retirement remain open.
+
+The existing catalog compiler now indexes endpoint coverage demands by domain revision and native package. The Java coverage check looks up only packages present in the admitted classpath, once per destination and domain per composition operation. It no longer enumerates the catalog's complete export set. The existing `semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision` control also checks exact demand lookup and empty results for unrelated packages and domains.
+
+Spring and ASP.NET artifact comparisons now share HTTP path qualification, fixed and unqualified partition lookup and candidate selection. The Spring stdio control records both artifact partitions and requires the unqualified partition to be observed empty. Only the existing evaluated-project path can generate durable subscriptions. Spring deployment, project completeness and durable retirement remain open.
+
+The tracked artifact comparison regression now also drives the common lookup with declaration evidence, covering a unique match, two competing entries and an empty fixed partition. Missing consumer method or path evidence bypasses the Java index, using the existing incomplete or unqualified-path outcomes.
+
+Spring shadow comparisons now reuse the existing per-invocation comparison cache. The pinned binding is unique within the invocation and domain. Method and path complete the lookup key. Each descriptor still emits its own origin and outcome, and only a fresh route comparison contributes to the operation count. The Spring production verifier supplies two equivalent consumer descriptors and requires two distinct origin traces with one pair of partition lookups.
+
+Spring endpoint projection now selects written route values once per exact annotation occurrence and member recipe. Descriptor recognition and rule origins remain independent. The stdio check requires the two equivalent endpoint descriptors to use one route selection and records the count with their traces. The reuse expires after projection of the occurrence.
+
+Java coverage checks skip an uncaptured export only when the catalog disproves every matching slot for the captured artifact version. Coverage screening uses the same three-valued recognition logic as observed projections. Unknown or competing applicability still requires a capture. The Spring verifier installs an uncaptured `PostMapping` rule at version 7 in its first revision and makes it applicable to the captured 6.1.4 artifact in its third revision.
+
+The ASP.NET compiler-reference regression now checks the compatibility boundary for Java annotation member recipes. Even with matching GET, route, action, assembly and deployment evidence, ASP.NET must refuse a catalog claim that needs a written member selection it never performed. A catalog control also checks that the typed recipe remains available to the Java projection. These checks cover the newly shared recipe representation at the existing Phase C proof boundary.
+
+The Java collector now refuses a demanded annotation or method whose compiler coordinates cannot be converted to a valid byte span. Rust verifies the spans against the revision-pinned artifact without requiring literal decorator punctuation, and an invalid method or annotation span makes candidate coverage incomplete. The collector fixture uses an escaped annotation marker and checks the exact written span.
+
+Standalone Java artifact diagnostics now check trace demand before loading enrollment or validating compiler and dependency witnesses. HTTP composition still acquires the evidence through its pinned batch. The Spring verifier uses Java tracing for the standalone diagnostic check and disables it for all cross-project queries, which must independently report the expected HTTP comparison.
+
+The resolved Java dependency receipt now names its witnessed project file. Spring shadow composition requires the binding's project directory to match that file's canonical parent and the captured source to lie within it. Its operation-local candidate index is scoped to the bound project, artifact and domain. This associates the classpath receipt with the selected project directory. It does not establish the complete Maven source set or deployment registration. Generate a fresh Maven capture for the revised receipt.
+
+The Spring stdio control now replays the query under a binding that names an authorized ancestor directory of the source instead of the witnessed Maven project. With the same compiler capture and catalog epoch, it requires an incomplete comparison and no reported candidate partitions. The verifier restores the original disposable profile before subsequent scenarios.
+
+The Maven collector now supports explicit additional model inputs through repeated `--model-input` arguments. It pins each input before starting Maven, rechecks it after compiler attribution, and passes the exact revision into the existing dependency currentness check. Source and declared compiler peers must be inside the selected project directory. This records operator-selected model dependencies without assuming Maven's complete effective inputs have been discovered.
+
+The Java receipt decoder retains the observed annotation class hash, declaring binary type and erased method parameters for trace provenance. It rejects shared annotation starts because member and method records address occurrences by start byte. The focused decoder control covers conflicting spans and preservation of an overload signature. The shared declaration endpoint continues to use its existing source, revision and span identity.
+
+Java receipt decoding and validation now live in a separate module within the catalog shadow. The existing enrollment still opens the same capture and the HTTP projection consumes the admitted records. The coverage inventory points to the relocated decoder and the existing focused controls.
+
+The Java collector and decoder now retain direct type ownership for demanded class-level annotations, including the binary type and exact declaration span. The decoder refuses simultaneous method and type claims over one occurrence. This supplies a native input for class-level route composition while the existing Spring candidate projector remains method-scoped.
+
+When the admitted catalog identifies a type-level HTTP rule whose applicability is established or unresolved, the Spring shadow index keeps methods of that exact binary type in the unqualified route partition. It preserves independently selected methods and avoids treating method paths as full routes for that type. Version-inapplicable type rules do not qualify the path. Full prefix composition remains open. Compiler receipt schema 3 requires a fresh capture so receipts predating type ownership cannot masquerade as current coverage.
+
+Compiler receipt schema 4 also preserves the presence of explicitly written members outside the string projection. The bounded Spring route recipe keeps method evidence but leaves the route unqualified when the occurrence has explicit members outside its declared path aliases. This preserves qualification for unsupported conditions. The Java fixture exercises a boolean member and the Rust route control checks that it cannot silently disappear from the result.
+
+The Spring shadow can now combine a directly observed single type prefix with a method route under the same binary type and agreed HTTP method. It combines two bounded HTTP route shapes through the shared domain operator. Competing type occurrences, incompatible methods, unsupported shapes and absent explicit prefix values continue to produce an unqualified route. The focused Java route control checks fixed and parameter segments and refusal of unsupported prefix shapes. Class-level defaults, unrestricted method inheritance, meta-annotation composition and deployment evidence remain separate obligations.
+
+The stdio fixture now installs Angular 20.1.2 and 21.0.0 in separate source scopes beneath one enrolled catalog workspace. The initial and final epochs query both scopes in the same server for each epoch. The Angular 20 switch must preserve the version-qualified Angular 21 GET rule and its exact invocation. This exercises cross-version shadow behavior. It does not establish durable preservation for the third framework.
+
+A fifth Spring stdio epoch changes only the Angular 20 argument slot so the unchanged caller selects `/api/orders/special`. The captured Spring controller supplies both a parameter route and a literal route. The shared bounded comparison must report ambiguity when both shapes match. This assertion covers candidate ambiguity under the shared route model, without claiming Spring runtime handler selection.
+
+Type-prefix composition checks both the compiler binary type and exact declaration containment in the same source snapshot. A non-containing type span leaves the route unqualified. The decoder control includes a method span crossing the end of a same-name type.
+
+The candidate projector parses each admitted type prefix once when constructing the artifact index. Method alternatives reuse that route shape, applying the same binary-type, span and method checks before composition.
+
+Compiler receipt schema 5 adds the declaring class's direct hierarchy qualification. A class whose only superclass is `Object` and which implements no interfaces can use the direct route composer. Other hierarchies retain the selected HTTP method with an unqualified route until hierarchy-aware framework projection is established. This prevents an apparent direct route from hiding unobserved inherited mappings. Regenerate the Java capture for schema 5.
+
+Spring recipes now distinguish a method endpoint from a type prefix. A type-prefix recipe requires compiler-proved type ownership, and a method-only recipe cannot supply a class prefix. The Spring fixture explicitly declares its type target. ASP.NET method recipes retain their default target.
+
+Method-level route arrays now feed each distinct written value into the existing bounded HTTP candidate index. Equal values in one annotation share a candidate. Separate annotation occurrences retain independent uniqueness checks. A single explicit type prefix can compose with each method alternative. Multi-valued type prefixes and competing aliases remain qualified. The stdio fixture includes two paths on one method and requires three fixed routes across the two declarations.
+
+Java candidate projection now writes directly into the shared bounded index, with no intermediate vector of expanded declaration candidates. The same insertion logic handles batch construction and incremental insertion. Saturation stays local to the exact method/arity bucket. The focused candidate-selection control exercises a saturated GET bucket alongside a retained POST bucket.
+
+Matching Spring route alternatives now coalesce only when both point to the same compiler-owned declaration and annotation span. Separate written annotations and separate declarations still compete. The shared selector preserves the existing ASP.NET occurrence behavior. The focused candidate-selection control contrasts overlapping alternatives of one occurrence with overlapping routes from distinct occurrences.
+
+The production Spring fixture now gives the bound method both `/orders/{id}` and `/orders/42` on one annotation. Its initial query checks four indexed fixed routes and a unique potential destination for `/api/orders/42`. The existing later query still requires ambiguity for `/api/orders/special`, which matches separate compiler-owned methods.
+
+The fixture also writes both Spring type-path aliases with the same `/api` value. The type recipe explicitly opts into accepting equal aliases. The incompatible-method epoch changes only the method, so it still isolates that qualification boundary. The operator needs a fresh fixture capture after the annotation change.
+
+The endpoint recipe can now opt into treating compiler-observed empty path defaults as a zero-segment route. The Java projection requires empty defaults for every named alias and refuses missing defaults or unaccounted explicit conditions. An explicit type prefix still overrides the empty-default case. The cache key includes the recipe policy, and ASP.NET method-only claims do not consume the Java default recipe. The focused route-selection control exercises opt-in, opt-out and missing-default behavior.
+
+The Spring stdio fixture includes a compiler-owned method with no written path arguments. An opt-in recipe must compose its captured empty defaults with the controller's `/api` prefix. The Angular `get('/api')` comparison must report a potential match for that exact method occurrence, independently of the order routes.
+
+The Angular 21 comparison now uses a separately pinned enterprise package under an existing namespace and native-package delegation restricted to `@angular/common`. The fixture gives it no root approval and leaves its revision fixed while activating the Angular 20 releases. The verifier requires the enterprise package origin in both Angular 21 comparison receipts.
+
+ASP.NET reference-profile matching now extracts the exact compiler attribute identity once per lookup, then compares that identity with the embedded verb profile. The existing native adapter still qualifies the reference before this mapping. Its occurrence, signature and version checks remain at their existing boundaries. The focused batch includes accepted spellings and lookalike/conflict controls for the changed lookup.
+
+The embedded ASP.NET verb profile and governed endpoint claims now use the same typed method-only recipe decoder and selector. Both refuse member-based path projection as a method-only recipe. The compiler still registers the embedded identities in their existing order. The semantic action edge and HTTP fact keep distinct occurrence filters. The action edge can recognize a method even when its attribute is outside the narrower HTTP fact boundary.
+
+Java resolved coordinates now enter the capture only when the dependency receipt covers the complete captured classpath. Standalone diagnostics and batch composition share that admission check. The decoder regression supplies a matching dependency row for one of two captured archives and requires the partial receipt to supply no version witnesses.
+
+Standalone diagnostics and HTTP composition now validate every captured annotation and owner span against the pinned source before projection. The decoder control exercises a valid snapshot, a truncated method, and an annotation endpoint inside a multibyte character.
+
+HTTP composition checks compiler and Maven input revisions together through the existing operation-local dependency verifier. A path present in both input sets is hashed once and still has to satisfy both expected revisions. Standalone diagnostics retain independent identity and version outcomes so a stale Maven input can leave native identity visible.
+
+The Java collector now supplies javac with explicit source objects backed by the same UTF-8 bytes used for the captured hashes and byte spans. Compiler peers use the same snapshot path. The collector still rechecks the files before emitting the receipt. The existing peer, Unicode, and overload fixture covers this compiler input boundary when the operator runs it.
+
+The collector likewise parses its annotation demands from the bytes it hashes and rechecks. It rejects blank or repeated demands before opening the classpath. The existing compiler fixture records duplicate demand refusal alongside the exact valid demand rows.
+
+The durable same-executable verifier activated a third Angular revision with the relevant rule removed and the irrelevant rule retained. It requested fresh production context without editing either source. The caller checkpoints for initial publication, compatible replacement and retirement share the same source revision and semantic snapshot version. Their observation and reverse subscription counts were respectively 1/2, 1/2 and 0/0. The unrelated endpoint checkpoint was preserved. The epoch 3 composition trace records zero literal selections, comparisons, reference checks and index builds. This demonstrates retirement during fresh production publication for this fixture. The observation updater still conservatively retains unmatched prior slots when invoked in isolation.
+
+The durable receipt reports caller publication at 16.41 s and 9.48 s for epochs 1 and 2. The compatible replacement preserved the observed work counts and partition subscriptions. Catalog setup took 1.068 s, with subsequent install-and-activate calls of 0.279 s and 0.233 s. These are single end-to-end samples under distinct catalog lifecycle operations. They do not establish a speedup or a matched comparison against the Phase C executable.
+
+The restore path now traces when an independently admitted successor of the original package has removed the exact prior dispatch slot. The focused catalog receipt control distinguishes that case from a missing namespace or a slot that survives the activation. The trace does not authorize a durable mutation. Partition refresh and existing snapshot reconciliation retain their current responsibilities.
+
+The Phase D lifecycle verifier records the catalog-removal outcome even when it fails. The receipt identifies the tested epoch, caller checkpoint presence, remaining observations and subscriptions, preservation of the unrelated endpoint, and whether the exact prior observation and subscriptions survived. The aggregate receipt records the same-executable gate as failed when an assertion fails.
+
+### Protected decision for catalog-driven retirement
+
+The subsequent production run passed this gate under the existing authority. Receipt `target/issue-192-phase-d-durable-5b45c59d8b644307b698e56c83ba00ee/lifecycle/receipt.json` records all six checks passing. At epoch 3, `catalog-retirement-result.json` records zero remaining HTTP observations and reverse subscriptions, with both the caller checkpoint and unrelated endpoint checkpoint preserved. The proposal below records the contingency considered before this run. The observed fresh-publication path does not require that amendment for this scenario.
+
+The current protected write path accepts positive observations or checked partition refreshes. An empty observation list has no owner or revision authority and an unmatched historical slot survives the SQLite update. Scope the additional write input to explicit retirement of a proved historical slot on fresh source publication. Do not extend restore-time writes or infer retirement from lack of positive observations.
+
+Candidate addition to `AUTH.HTTP_DURABLE_RELATIONSHIPS`, following its publication and retirement paragraph:
+
+> On fresh publication of a current invocation owner, an independently admitted successor revision of each contributing consumer package may establish that the exact stored native dispatch and descriptor slot no longer exist in the active plan. The publication owner may retire that stored observation and its reverse subscriptions in the existing transaction after checking the same owner revision, historical receipt identity, current catalog and protected authority. Keep the remainder of the source checkpoint and unrelated observations. Missing enrollment, unknown native applicability, unavailable witnesses and a slot that still exists cannot establish this removal. A stale or competing replacement must not retire the newer receipt. Checked restore continues to refuse obsolete provenance without using missing evidence as a retirement command.
+
+The accepted PCG receipt for the Phase C HTTP contract records the following revisions. Their source hashes still match the current files:
+
+| Authority | Accepted revision |
+| --- | --- |
+| `AUTH.HTTP_DURABLE_RELATIONSHIPS` | `eb6cfc741db309ac7ea5b5e0bfde9f3681c23a8b91e02179ae5feaa804931b27` |
+| `AUTH.SEMANTIC_MODEL` | `d5c2ab989f12223052508632e8b54f1b16de798929423984b92b8f9dd46f3f5e` |
+| `AUTH.DURABLE_COMPATIBILITY` | `6168fd1a3b76f3ddd17922cb959cea7127d827a1160df723fb12338eaed6ce25` |
+| `AUTH.PERSISTENCE_RECOVERY` | `1b12a55502f8ded5a16e09eece54aeb35950c733998014dd85c45ca12b7ce21c` |
+
+The contract source and registry remain unchanged. If the retirement run confirms the missing path and the owner elects to admit this explicit input, obtain the candidate descriptor through the existing document checker. The grant must bind the exact proposed-state digest to the current predecessor generation reported by that descriptor. The earlier Phase C grant covers its accepted source only. Verify guarded commit, rollback, stale replacement refusal, subscription removal and unrelated checkpoint preservation before accepting the new write path.
+
+When an authorized Java destination artifact is present in the composition batch, its version-qualified written route candidates now use the same bounded method/arity buckets and route selector as ASP.NET. Candidate comparison also checks the configured canonical Java method occurrence. This path emits a potential or qualified/refused diagnostic only. The Java artifact scope supplies neither a complete project partition nor independent deployment evidence and cannot publish a durable relationship. A production cross-project invocation and qualified ambiguity/invalidation controls remain to be verified.
+
+The Spring stdio fixture now includes a separate Angular client project and an exact invocation-to-method binding derived from the compiler receipt. A cold `workspace_query` hydrates both sources within the client root and authorized Spring root. The control requires a `Potential` domain comparison, while the standalone Java and stale-version requests check the independent evidence boundary.
+
+The production Angular class-role fallback now embeds a catalog package in the same wire format as installed knowledge. It compiles through the existing typed plan and preserves the five class kinds and native package/export proof. This removes the executable API-to-role table. The remaining executable conversion maps canonical classification labels to the existing typed result. The focused Angular family differential remains the operator parity control:
+
+~~~powershell
+cargo test --all-features --lib semantic_catalog_shadow_compares_the_angular_class_role_family_at_artifact_boundary
+~~~
+
+The Spring stdio receipt now records elapsed catalog CLI time for initial installation and later activations, plus startup and request timing and Windows private commit samples through the shared lifecycle harness. It checks that the unchanged Angular 21 request consults the same candidate partitions with the same bucket sizes before and after the Angular 20 recipe change. This is a matched candidate-work comparison within one executable. Broader baseline comparisons and isolated cost attribution still require operator evidence.
+
+Spring endpoint candidates now carry the origins of agreeing method claims and the qualified class-prefix claim into shared route selection. Equivalent origins do not change native occurrence identity or collapse distinct written annotations. The production stdio verifier checks destination origins at the selected candidate, in addition to the existing consumer origins. This remains a potential-match control.
+
+The selected Spring endpoint now retains separate method and class-prefix compiler witnesses with their respective catalog origins. The stdio verifier checks the action and source revision, exact annotation spans and class digests, and resolved Maven reference digest and version. Native occurrence equality still uses the method declaration and written annotation span.
+
+Within one HTTP composition operation, Java candidate indexes share compiler-capture validation across domain revisions. Every candidate scope still checks the project, source owner and exact source revision. Both current and stale validation results are operation-local. The Spring stdio receipt records index builds and capture validations separately.
+
+The final Spring stdio scenario activates a second HTTP domain revision on the same executable and submits one production request with both domain bindings. Acceptance requires two qualified potential matches, two domain-specific indexes, and one validation of the shared Java capture. Both domains use the same compiler evidence and route evaluator.
+
+The Spring stdio verifier repeats that exact dual-domain query after admitting a separate package for two absent native dependencies. The matched comparison requires unchanged Java capture validation, index builds, request literal selection, manifest and reference checks, candidate partitions and outcomes, and applicable consumer origins. Both requests execute in fresh MCP processes under the same executable identity. This controls the recorded work units for the fixture.
+
+The Spring same-executable verifier also activates conflicting method claims under one exact native dispatch slot. It requires an ambiguous result in that domain and an unchanged potential match in the second domain using the same capture.
+
+Batch HTTP composition now checks the invocation's domain binding before rule resolution or argument selection. The matched Spring stdio control also installs a same-export Angular 21 rule with a different argument slot for an unbound domain. It requires unchanged work for both clients. Standalone shadow diagnostics still evaluate unbound recipes when reporting their comparison.
+
 **Groups 7–8.**
+
+The owner approved the Angular class-role direction with strengthened reuse, enrollment, compatibility and downstream lifecycle requirements. The operative checker input is the proposed [Angular production class-role authority](../../../docs/architecture/contracts/angular-class-role-catalog.md), SHA-256 `345f6f04867d2327854c430859b8291204c67d5bf74a822418061029c881161d`, and its two staged candidate registry rows. It supersedes the review-only draft above. The additional proposed links are the Engineering Constitution, semantic model, durable compatibility and persistence recovery. The checker must describe the exact staged state and report the current predecessor and proposed digest for owner review. The proposal remains unadmitted.
+
+The checker descriptor is `target/issue-192-angular-describe-5153b63cf2c144c4bc5079ed6fa561b5.json`. It reports `E_GOVERNANCE_AUTHORIZATION_REQUIRED` and no recorded authorization. Its predecessor generation is `3a98e94a3d3300ed615548638353a949f1df307066bed28769c6e91fc7f85dec`, accepted-state digest is `0ab8dee423b03cb6c5d02041193a973b47bff987f112eacf01735de67a07e71f`, proposed-state digest is `a457948081c28b31a6b8cc755ab82d80992ced858c2013b4faea6289c506739e`, and authorization digest is `cb3ae43b014d5a28b7cb601b2abc49e75d8e5a386233cb6125b84746c833e9a4`.
+
+The owner authorization receipt `target/issue-192-angular-authorize-28432f0471f44a71b9d3af55ebd67a56.json` records the exact grant. The authorization digest, predecessor generation, accepted state and proposed state match the reviewed descriptor. The grant receipt reports publication pending. Production reconciliation of the new authority and its eight links remains outstanding.
+
+The production reconciliation receipt `target/issue-192-angular-reconcile-bd03129cba2d49c0ab1d7a27cac32f27/receipt.json` is ready, current and complete at generation `e698e841aff046f6537057feaa0d8a17e22eb31934708375e42c5f7ebc4868db`, with no diagnostics and exit 0. It resolves all eight direct `CONSUMES_AUTHORITY` links and 225 of 225 catalog identities. The admitted document revision is `c7ff2cc6d1e0ff02b041ecc1a77b4e8d14f528700c32fed6b40b5924005e5269`, and the source hash matches the staged bytes. The graph admits the document with its declared `PROPOSED` status. This closes document admission for the proposal and supplies the governing context for implementation. Runtime activation, downstream lifecycle verification and final implemented-authority reconciliation remain open.
+
+Independent of admission, the existing embedded role path now shares one operation-local decision per source-validated class span across constructor, field injection and signal-member projection. It reuses both established and refused outcomes against one retained TypeScript authority. A trace event records each actual cache miss. The focused build and production work counts for this change remain pending.
+
+Descriptor review compared the full protected candidate views. It found only one added unit and one added whole-source component. The component hash matches the staged source, and the unit contains the eight proposed `CONSUMES_AUTHORITY` links. The embedded reuse change also covers the main class projection, validates retained TypeScript input once per operation, and skips the unused lexical fallback on authoritative projection. The new production-entry regression checks the canonical constructor and field-injection edges, five signal-member edges, one native validation and one role evaluation.
+
+| Acceptance boundary | Current disposition |
+| --- | --- |
+| Third-framework composition | Spring 6.1.4 production stdio passed for potential matches, current native evidence, and qualified refusal across authorized project scopes. Spring deployment registration and complete project membership remain unproved. |
+| Catalog activation and durable lifecycle | The same executable passed changed Angular request recipes, scoped enterprise knowledge, conflict isolation, compatible replacement, and retirement on fresh owner publication. Protected HTTP authority was sufficient for the tested retirement. |
+| Canonical consolidation | Angular removed its duplicate class-role mappings. The focused artifact and marker checks passed. Managed class-role production cutover still needs the recorded PCG preflight, admission and lifecycle parity. |
+| ASP.NET production authority | The admitted Phase C route and deployment publication path remains in use. Phase D method decoding shares the endpoint recipe type and passed focused native and durable controls. Externally activated route replacement still lacks family-wide parity. |
+| Work and inventory | Deterministic operation counts passed in the focused and stdio receipts. Current inventory, same-executable samples and the matched Phase C/Phase D publication measurements are recorded. The published caller snapshots and complete reverse subscription lists match across both binaries. |
+| Final delivery | The verified Rust source is a fingerprinted dirty worktree. Final committed identity, applicable document checking, and CI or publication receipts remain outstanding. |
+
+The operator subsequently ran the matched publication check on the isolated `c99f2b9c` rebuild and the verified Phase D executable. Both `phase-c/receipt.json` and `phase-d/receipt.json` under `target/issue-192-phase-d-durable-5b45c59d8b644307b698e56c83ba00ee` report passing publication. The input manifests are byte-identical. The clean catalog setup took 2.421 s versus 1.487 s, launch to initialize response 6.651 s versus 2.360 s, endpoint context 3.480 s versus 3.647 s, and caller context 37.674 s versus 11.204 s. Caller process private commit was 77.9 MiB versus 73.1 MiB. These are sequential single samples. They establish the observed matched outcomes and measurements without attributing the difference to any one change.
+
+The focused build records HEAD `645130b59331244ac8f394e4b9b69d2adfe0f41a` and the dirty worktree in its `source-after.json`. The recorded changed-file hashes still match the product and Rust test inputs. Since that receipt, the Java collector and Spring verification scripts changed and were exercised by the successful capture and stdio runs. The coverage inventory and this ledger also changed. The whole-worktree verification receipt is therefore historical. Use the binary digest and the relevant run receipts to identify the accepted evidence. A final committed source revision and its publication receipts remain outstanding.
+
+The passed Spring stdio receipt records these matched cold-process samples before and after adding unrelated rules at epoch 8. The inputs and executable are pinned by the receipt. Startup is launch to initialize response. Memory is process-wide private commit sampled after the workspace query.
+
+| Client | Catalog epoch | Startup (ms) | Query (ms) | Private commit (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Angular 20 | 7 | 352.9 | 1,474.7 | 24.1 |
+| Angular 20 | 8 | 399.2 | 1,473.1 | 22.6 |
+| Angular 21 | 7 | 344.1 | 1,434.3 | 23.6 |
+| Angular 21 | 8 | 362.6 | 1,491.1 | 22.6 |
+
+CLI initialization took 849.6 ms. The eight later install-and-activate calls took 223.2 to 509.2 ms with different package sets. These single samples accompany the deterministic work checks. They do not establish a latency or memory improvement, isolate catalog allocation, or compare against the accepted Phase C executable.
+
+The operator's focused receipt `target/issue-192-phase-d-77af54a970e344f684a94babd85e8a8f/results.json` records 26 passing filters, zero-warning Clippy and a successful build. The Spring stdio receipt `target/issue-192-spring-shadow-b3282a06f3064665ad3766057fd16fe7/receipt.json` passed against that executable (SHA-256 `7bcdc2eb15550b79c74613db8c48594f46ea2685863076146646da94678a2be7`). The verifier used fresh MCP sessions for the two Angular workspaces and reused the successful Maven/javac capture. The dual-domain request built two indexes and validated the shared capture once. The receipt also covers stale source and dependency refusal, scoped conflicts and unchanged recorded work after irrelevant definition activation. Spring composition is verified at the potential-match boundary. Durable catalog-driven retirement remains open.
 
 - Cut over complete capability families only once production-entry parity, lifecycle and proportional performance evidence pass. Keep unique specialized behavior and unknown/refusal outcomes. Remove redundant executable mappings, helpers and dependencies after successful cutover. Preserve independent regression fixtures.
 - Migrate eligible Angular, Spring and .NET families in coherent batches. Where native capability or contract coverage is missing, record the specific unsupported operation and keep the working path for that family. Continue the other eligible families.
@@ -197,9 +458,66 @@ cargo test --all-features --lib engineering_constitution_candidate_uses_existing
 - Include the bounded HTTP acceptance case with a compatible third framework using the same domain and join. Exercise authorized cross-project scope, independent knowledge revisions and precise retirement. Other semantic domains remain follow-on work.
 - Re-run the production inventory against the accepted baseline. Report production physical lines by category, actual retired paths, declarative coverage and remaining specialized code. Compare catalog startup, retained memory, native acquisition, projection and end-to-end cost with matched inputs. Code reduction is tracked independently of correctness.
 
+The existing inventory command accepts both baselines in one invocation and counts the worktree once. It reports per-category differences alongside the raw counts. An absent path identifies an inventory difference. A retirement claim additionally requires a verified production replacement.
+
+The refreshed Phase D worktree inventory ran successfully against both baselines after the focused build and production runs. Receipt `target/issue-192-inventory-7645624481334d84b748b9105193bf9b.json` records the worktree HEAD and per-category counts. The earlier inventory receipt retains its own changed-source hashes. The refreshed net physical Rust line deltas are:
+
+| Comparison baseline | Framework-specific | Language-specific | Shared semantic infrastructure | Other production Rust | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Issue #192 `7f8b6c73` | +784 | +945 | +5,698 | +1,762 | +9,189 |
+| Accepted Phase C `c99f2b9c` | +129 | 0 | +1,175 | +68 | +1,372 |
+
+These counts include uncommitted and untracked production Rust and follow the existing path-based categories. Every production Rust path from the accepted Phase C baseline still exists in this worktree. Mapping-level consolidation within retained files requires its own parity evidence. Refresh the counts for the final source revision and record matched-input runtime measurements separately.
+
+The interim Phase D worktree at HEAD `645130b5` was measured again on 2026-12-14 after the Angular role-removal comparison and .NET receipt consolidation. Both comparisons found zero baseline production Rust files absent from the worktree.
+
+| Baseline | Framework-specific | Language-specific | Shared semantic infrastructure | Other production Rust | Total line delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Issue #192 `7f8b6c73` | +1,094 | +1,017 | +5,886 | +1,759 | +9,756 |
+| Accepted Phase C `c99f2b9c` | +439 | +72 | +1,363 | +65 | +1,939 |
+
+The embedded reference inventory has 20 definitions across three production inputs. Angular class roles add five catalog-compiled export mappings in Phase D. Phase C already carried eight Angular HttpClient recipes and seven ASP.NET verb mappings. These counts describe the embedded definitions. They do not establish family-wide applicability, activated replacements or retirement. Angular marker and metadata compatibility paths still use written syntax in their existing scopes. The artifact regression now includes a direct comparison of an aliased component decorator and a class with competing native roles.
+
+The Angular marker classifier and native class-role plan now read the same embedded role definitions. The written marker path selects only unconditional built-in entries and retains its presentation behavior. Native classification continues to require exact TypeScript applicability. The worktree replaces the duplicate written-name table. Its parity gate covers the five existing marker controls and the native artifact comparison before accepting that replacement.
+
+The focused receipt passed all five Angular marker controls and the native artifact comparison. The removed executable mappings are the five written-name arms in `decorator_scan.rs` and the five-entry native `MAPPINGS` table in `class_role_authority.rs`. The replacement owner is `class_role_reference.rs` backed by `class-role-reference.json`. The production artifact comparison covers all five roles, aliasing, competing decorators, a foreign lookalike, and six native package observations across the fixture. Marker formatting and role-specific metadata parsing remain with their existing consumers. This records an in-file knowledge consolidation. Independently activated class-role replacement, its lifecycle, and matched production cost are separate acceptance obligations.
+
+For a production class-role cutover, the authority boundary is the native role decision consumed by Angular constructor, injection and member authority. Installed rules currently enter only through the artifact's post-compilation comparison, after the existing role consumers have run. A scoped production admission must name the role slot, eligible package and version evidence, owner scope, and the behavior for unconfigured owners, stale profiles and authoritative removals. It must bind a single approved catalog revision to compilation and carry that revision through existing artifact compatibility and retraction. Otherwise a retired or refused managed role could silently reappear through the embedded bootstrap rules. Keep written presentation markers outside that authority change. Before an admission request, reconcile the affected constructor and member contracts and the declaration-acquisition generation contract against the current PCG predecessor.
+
+Proposed authority language for that review:
+
+> An explicitly enrolled production owner may use an admitted Angular class-role catalog revision for the `angular:class-role` slot. The existing TypeScript authority must independently prove the written occurrence, declaration, package export and any version required by the rule. Pin the admitted revision and owner scope for the compilation. Constructor, injection and member consumers share that role decision. Bind affected artifacts and declarations to the role generation through their existing compatibility owner. An owner outside the enrollment retains the embedded role plan. Within an enrollment, absent, stale, ambiguous or refused role evidence cannot restore a role from the embedded plan. Retire prior role-dependent facts through the existing source-owned publication lifecycle and preserve unrelated compatible facts. Written marker presentation retains its existing boundary.
+
+The owner grant must name the exact candidate and its current PCG predecessor. The prepared context request is `target/issue-192-angular-cutover-preflight.requests.json`. It includes `AUTH.ANGULAR_MEMBER_IDENTITY` because the role decision gates member authority separately from directive provider ownership. The existing HTTP and Constitution reconciliation runs do not supply the full cutover context or grant this production authority.
+
+The operator preflight receipt `target/issue-192-angular-cutover-preflight-a3de7943b718439ba81e099edaa0f45f/receipt.json` reports four ready, current and complete contexts, zero diagnostics and process exit 0. The observed graph generation is `3a98e94a3d3300ed615548638353a949f1df307066bed28769c6e91fc7f85dec`. The four root source hashes match the worktree.
+
+| Governing context | Admitted revision |
+| --- | --- |
+| `AUTH.ANGULAR_CONSTRUCTOR_TOKENS` | `f506da22b606fe390d4778cbfe16808a88257cd264604c67154376def76e7fcc` |
+| `AUTH.ANGULAR_DIRECTIVE_PROVIDER` | `84ca7d32b3a5947e797f65d020e6f43d2319b0a9e3d3126c9b39e1583325f54a` |
+| `AUTH.DECLARATION_ACQUISITION` | `255b9724fb14d0944f9b44c85c795d37dc950ddc4220b03d90a7c79a105bb434` |
+| `AUTH.ANGULAR_MEMBER_IDENTITY` | `1e882765fcab220b8d333448b2c23c02a2092499acd0ff1887bc7ebeeda44737` |
+
+The constructor, provider and member chains converge on retained TypeScript evidence and Angular foundation authority. The declaration chain separately preserves WSC-004, WSC-011 and WSC-014. The proposed role cutover therefore retains native proof ownership, existing acquisition and compatibility, and independent declaration satisfaction. The context receipt establishes the review baseline. An exact protected candidate still needs a document-checker descriptor and a grant tied to its proposed digest and then-current predecessor.
+
+The review-only source candidate is `target/issue-192-angular-class-role-production-candidate.md`, SHA-256 `495ad30fa98962b38924e8dab3dfdc98384e8094588fa71f4c6146d867290455`. It proposes adding a narrowly scoped authority at `docs/architecture/contracts/angular-class-role-catalog.md` with corpus row `"docs/architecture/contracts/angular-class-role-catalog.md","AUTH.ANGULAR_CLASS_ROLE_CATALOG"` and protection row `AUTH.ANGULAR_CLASS_ROLE_CATALOG,statement,,whole`. The candidate file hash identifies the reviewed text. Admission must use the checker's descriptor for the exact operative source and rows, including its predecessor generation, predecessor state and proposed state digest. The tracked corpus and protection registry were not changed.
+
+Written decorator tokens now carry the shared class-role type directly. The lexical graph compatibility path retains traversal order and its existing selector, pipe-name and constructor extraction. Input and Output member tokens remain separate. This removes the second class-role representation without changing the native proof boundary.
+
+The written compatibility classifier indexes the unconditional embedded role rules once, so scanning additional decorators does not walk the entire profile. Duplicate written exports are refused during initialization, while the native catalog compiler continues to validate its own rule plan.
+
+~~~powershell
+& .\verification\research\issue-192\Measure-ProductionInventory.ps1 -Baseline @('7f8b6c73dffbc86ffa9d90ce26418ab46be0b2e8', 'c99f2b9c') |
+    ConvertTo-Json -Depth 4 |
+    Set-Content -Encoding utf8 .\target\issue-192-phase-d-inventory.json
+~~~
+
 **Exit evidence.** Each family proposed for retirement satisfies the [native and framework coverage definition of done](../../../docs/semantic-coverage/README.md#definition-of-done) for its declared scope. Its inventory identifies each applicable form, the evidence and verification for statically establishable obligations, and the qualification at inherent static limits. Record what migrated and what stays specialized, with its verification or precise blocker. The same-executable acceptance regression and appropriate production-entry tests pass. Report CI and field verification only from actual receipts. Full CI stays CI-owned. Batch any required live Claude question into a last-resort field session after controlled evidence closes.
 
 ## Execution ledger
+
+The current structural inventory receipt `target/issue-192-inventory-833694caf2544e89bd02f23816006535.json` compares the worktree against the accepted Issue #192 baseline `7f8b6c73dffbc86ffa9d90ce26418ab46be0b2e8` and the Phase C baseline `c99f2b9c2b673273f292e03df557b9114f9423c0`. Relative to Phase C, the physical line deltas are +645 framework-specific, +72 language-specific, +88 other production Rust, and +2,426 shared semantic infrastructure. Relative to the original baseline, the corresponding deltas are +1,300, +1,017, +1,782, and +6,949. These are source inventory measurements. Matched runtime cost and retirement parity require their own production-entry evidence.
 
 ### Phase A and first Phase B family batch
 
@@ -397,3 +715,164 @@ The live PCG knowledge endpoint and external GitHub authentication were unavaila
 Do not stop the program at a routine implementation checkpoint. A handoff is appropriate when work is complete within the protected boundaries, all dependency-ready work is blocked by a genuine decision, the environment prevents further meaningful progress, or the owner interrupts. Preserve the exact impediment, available receipts and next dependency-ready work. Where a session limit forces a return, carry the queue forward without seeking a new general approval.
 
 Continue from this ledger into independently ready Phase A acquisition compatibility and Phase B relationship descriptor work. Use the family differential and protected admission status to decide which publication work can advance.
+
+Angular production module composition now receives the exact declaration and decorator selected by the shared class-role operation. The projection no longer opens a second native witness check or reselects that owner and decorator. Provider projection parses and finds its class once per owner projection and shares the syntax across ordinary and view positions. This is a source-level consolidation. Current-source work counts and enrolled activation, retirement and restore parity remain open.
+
+The operator reported FAIL for the Angular role reuse control (2.08 seconds, 5,545 filtered out). The supplied output omits the assertion and panic. Code inspection found that the test read thread-local counters after invoking an MCP path that can compile on a Rayon worker. The revised control takes the exact work counts around the production compiler on the observing thread and retains the separate MCP publication assertions. Its result is pending. The expanded shadow recapture also retains the caller's acquisition operation and rejects a changed decorator binding surface. Expanded demand policies still have distinct acquisition keys, so this does not establish identical native acquisition costs across policies.
+
+Angular production provider projection now shares one native occurrence index per admitted provider position across stricter registration and canonical strategy pairing. The key is the exact span within the selected source and owner, and distinct facets at one span refuse selection. Retained compatibility paths keep the existing pair replay when the native owner type is unavailable. The batch queues directive authority and both view-provider position controls. This establishes the intended work boundary in source. Matched runtime counts and parity are pending.
+
+The Angular semantic producer advances from generation 98 to 99 because class metadata, constructor, injection, member and composition projections now take the exact shared role decision and refuse competing written owners. Existing producer compatibility must reject older affected artifacts across this behavioral change. Catalog revision activation will still require its separate owner-scoped compatibility identity. Marker and native input producer generations retain their existing values. Current-source restore verification remains pending.
+
+### Phase D current-source acceptance boundary
+
+The focused run `target/issue-192-phase-d-ee65a0c0f6894abf894240aaf6e6651d/results.json` passed all 35 filters, strict Clippy and the build. The resulting executable SHA-256 is `3c3c904df0fdd563ea332cf77694967f70096e8cadd697c19e07f79160504c7d`. The durable release receipt `target/issue-192-durable-release-bb5563437dc34b678ecf6fdd740dafe5.json` and the Spring retry receipt `target/issue-192-spring-155c9058f0f345759929fbe676529c20.json` both passed using that executable. The durable receipt verifies publication, cold restore, stale-runtime refusal, owner retirement, unrelated checkpoint preservation and the same-executable knowledge release. The Spring retry reused the successful schema 6 capture and verified ten catalog activations through production stdio, including scoped shadow removal and preservation of the other domain's partitions. The successful retry follows operator-script fixes that left the verified build inputs unchanged.
+
+Spring's Java capture joins the exact demanded annotation receipt to the dependency report before evaluation. Artifact partitions record revisions for both the fixed and unqualified buckets. The revision changes with route shape or native member evidence and is independent of enumeration order. The same-executable scenario now checks that removing one domain's endpoint dispatch preserves the other domain's partition revisions. The tracked HTTP comparison also requires an artifact-scoped empty bucket to remain ineligible for a durable project revision.
+
+Spring publication still requires evaluated source coverage for the exact Maven project and target, and registration evidence linking the deployed operation and image to the compiled declaration. The current operator capture proves one source and its selected peers. It does not prove either project completeness or runtime registration. These are the missing inputs to the existing complete-project and deployment gates in `AUTH.HTTP_DURABLE_RELATIONSHIPS`. Keep the current Spring result qualified and use the canonical durable owner once both inputs exist and the applicable protected authority is admitted.
+
+The Spring fixture now supplies the JVM owner, method name and descriptor, exact declaration span and revision, observed mapping, class image revision and loaded framework provenance. The remaining production boundary is shared by acquisition and restore. Today `shadow_http_acquisition.rs` obtains complete membership from evaluated C# references and `shadow_http_deployment.rs` uses CLR assembly identity, MVID and method token for the registration witness carried into durable provenance. The Java branch in `shadow_http_batch.rs` ends at artifact comparison. A Spring cutover needs a language-tagged evaluated target and registration witness at these existing boundaries. The JVM variant needs the exact compile target and source membership, loaded class image and runtime operation identity, and the current authorized service binding. Existing CLR witness bytes and their restore semantics need to remain readable across that change. Adding a JVM arm to the protected production witness and restore contract requires owner review of the exact revision. The fixture receipt cannot serve as that grant or as deployed service evidence.
+
+The operator registration control initializes the actual Spring MVC handler registry for the compiled fixture without opening a listener. It checks the two overloaded operations and the default route against the compiler's binary owner, method name and JVM descriptor, retaining separate class image and classpath hashes. A passing run establishes controlled fixture registration. A deployed service still needs its own independently authorized binding and registration evidence. [Spring MVC handler mapping](https://docs.spring.io/spring-framework/docs/6.1.11/javadoc-api/org/springframework/web/servlet/mvc/method/annotation/RequestMappingHandlerMapping.html)
+
+The focused runner can batch the fresh Maven inventory, production shadow run and optional JVM registration control under one receipt. The Java receipt decoder now requires each descriptor parameter to agree with the recorded erased type, including arrays and nested types. Endpoint occurrence equality also retains the full descriptor. Java endpoint coverage requires an applicable rule and the exact demanded annotation set from the hash-pinned input. A mismatched version or an extra receipt demand cannot establish an observed empty partition. The earlier executable receipt predates these corrections, so the next batch must build and verify the current source:
+
+~~~powershell
+pwsh -NoProfile -File .\verification\research\issue-192\Invoke-PhaseDFocusedVerification.ps1 `
+    -RunSpring -RunSpringRegistration
+~~~
+
+For a registration-only retry after a successful fresh capture:
+
+~~~powershell
+$registration = Join-Path (Resolve-Path target).Path ('issue-192-spring-registration-' + [Guid]::NewGuid().ToString('N'))
+python .\verification\research\issue-192\java-annotation-evidence\verify_spring_registration.py `
+    --capture $javaCapture --output $registration
+~~~
+
+The protected Angular class-role candidate remains proposed. Its shadow diagnostics distinguish proved role removal from incomplete evidence. Enrolled production selection, downstream retirement and restore still require the protected cutover.
+
+The Angular reconciliation receipt `target/issue-192-angular-reconcile-bd03129cba2d49c0ab1d7a27cac32f27/receipt.json` records a ready, current and complete authority context with zero diagnostics at generation `e698e841aff046f6537057feaa0d8a17e22eb31934708375e42c5f7ebc4868db`. Its source payload records revision `c7ff2cc6d1e0ff02b041ecc1a77b4e8d14f528700c32fed6b40b5924005e5269` and source SHA-256 `345f6f04867d2327854c430859b8291204c67d5bf74a822418061029c881161d`, which matches the worktree. The authority status in that payload is `PROPOSED`. Use this exact source and revision when checking the predecessor for operative admission.
+
+The following direct controlling revisions are recorded in that receipt's source payload. Recheck them against the operative predecessor before requesting its exact authorization digest.
+
+The byte-exact operative review copy is `target/issue-192-angular-operative-review.md`, SHA-256 `1bcb8089a4cded20fd02badfba1880c043a0f87b33551e097228a32848de9606`. It removes the draft label, proposes `IMPLEMENTED` on admission, and updates the graph note. The substantive obligations, eight controlling links, and existing corpus and protection rows carry forward. The byte-exact candidate is present at the tracked corpus path for checker review. Operative admission is pending. The reviewed candidate requires a fresh checker descriptor against the current accepted predecessor, followed by the owner's exact grant and production reconciliation. The review-copy hash identifies the bytes and does not serve as the authorization digest.
+
+The existing checker reads the corpus source at its registered path. A descriptor obtained with the current tracked `PROPOSED` source cannot describe the operative review copy. Agent MaxHeadRoom has placed the verified review copy at the registered path under the standing candidate-preparation authorization. The operator can capture the descriptor with the existing profile:
+
+```powershell
+$profile = (Resolve-Path -LiteralPath .\.clean-ctx\pcg-documents\profile.json).Path
+$receipt = Join-Path (Resolve-Path target).Path ('issue-192-angular-operative-describe-' + [Guid]::NewGuid().ToString('N') + '.json')
+& .\target\debug\clean-ctx.exe pcg documents describe --profile $profile > $receipt
+"Receipt: $receipt"
+```
+
+Review the resulting predecessor generation, accepted-state digest, proposed-state digest and authorization digest before the owner submits any grant. The operative checker descriptor `target/issue-192-angular-operative-describe-5cc0d926b9a743c5afde08d2255ba8af.json` identifies predecessor generation `f1462583d5716f2d9966530591ce24c65157b65f7ee1bc76944d0001af84a9cd` and authorization digest `2ebd7732977b89ac15a735e43bb5ef5e16aca3c41d32b4da47f7b50922495f6b`. The owner receipt `target/issue-192-angular-operative-authorize-304a8763988d42028d63acc7c55570e5.json` records the matching grant. The production reconciliation receipt `target/issue-192-angular-operative-reconcile-82fee85770d7496bb0c88cf864568b48/receipt.json` exited 0. All nine contexts were current and complete without diagnostics at generation `42ea38afeae96e4a84d974969d893b83747285dcdfe57f2da79be19ac89fbd54`. The admitted Angular revision `47e690113727002d26447a825bd0229d1eb0c8c4db3f7c5b8f5be6058737ee40` matches the authorized whole-source hash and all eight direct authority links. This closes operative admission. Enrolled production cutover and lifecycle verification remain open.
+
+The successful focused build's Angular production-entry control asserted one native check and two class-role evaluations for two source declarations, with at least six role requests, two written decorator selections and zero provider fallback parses. It also checked the canonical standalone import, provider registration, signal member and injection results. The three focused standalone authority controls passed in the same batch. These results establish the embedded path's work counts and behavior. The enrolled path still needs activation, owner isolation and downstream lifecycle evidence.
+
+After operative Angular admission, the focused receipt `target/issue-192-phase-d-4805438d77534f8199f887d2049d628d/results.json` recorded 42 passing Rust tests across 38 filters, strict Clippy and a successful build. The before and after source identities match. The executable SHA-256 is `59c07fe0129fcb5776106117e998fd44fec91910aca515d8413c2d9f11fb715f`. The batch verified the shared Angular occurrence evaluator, owner-role refusal, artifact shadow comparison, and embedded production role reuse. The retained-native version activation control passed in that batch. The later assertions for the changed definition digest and retained old definition identity await the next focused batch. Enrolled production plan selection and downstream lifecycle remain open.
+
+| Authority | Recorded revision |
+| --- | --- |
+| `AUTH.ENGINEERING_CONSTITUTION` | `8aa981a2d45cc39d7656d90e28d461aea9f7c7000e0d7825d26e0e0fe537886f` |
+| `AUTH.SEMANTIC_MODEL` | `d5c2ab989f12223052508632e8b54f1b16de798929423984b92b8f9dd46f3f5e` |
+| `AUTH.ANGULAR_CONSTRUCTOR_TOKENS` | `f506da22b606fe390d4778cbfe16808a88257cd264604c67154376def76e7fcc` |
+| `AUTH.ANGULAR_DIRECTIVE_PROVIDER` | `84ca7d32b3a5947e797f65d020e6f43d2319b0a9e3d3126c9b39e1583325f54a` |
+| `AUTH.ANGULAR_MEMBER_IDENTITY` | `1e882765fcab220b8d333448b2c23c02a2092499acd0ff1887bc7ebeeda44737` |
+| `AUTH.DECLARATION_ACQUISITION` | `255b9724fb14d0944f9b44c85c795d37dc950ddc4220b03d90a7c79a105bb434` |
+| `AUTH.DURABLE_COMPATIBILITY` | `6168fd1a3b76f3ddd17922cb959cea7127d827a1160df723fb12338eaed6ce25` |
+| `AUTH.PERSISTENCE_RECOVERY` | `1b12a55502f8ded5a16e09eece54aeb35950c733998014dd85c45ca12b7ce21c` |
+
+The registration-only follow-up `target/issue-192-spring-registration-b5f633ae4fe94c47a2ac2082841afc4e/receipt.json` passed on JVM `26+35-2893` using the saved Maven capture. All recorded input hashes and the registration TSV hash match. Five observed GET mappings join to three exact declarations, including separate byte spans for both overloads. This closes the controlled registration verification for the updated verifier.
+
+### JVM durable witness amendment for owner review
+
+The focused receipt `target/issue-192-phase-d-0ba89fe6498844efac7d3c6b7eb671ae/results.json` records 39 passing tests across 35 filters, strict Clippy and a successful build. The Spring receipt `target/issue-192-spring-d4f97ca662ea48408ff6e35f15283d5c.json` passed with executable SHA-256 `344c794b22ac3007c8f095055d614f57f97539b3cfe6156e887e4ce1102d8e8d`, reusing the saved registry and compiler inputs. It verifies fixture target capture coverage, exact route-shape corroboration, and independent potential matches when the runtime receipt is stale or its routes only overlap. The live receipt uses a single-source target.
+
+The later JVM inventory verifier matches canonical compiler project and source identities and requires each target capture to pin the observed build, classpath report and declared Maven model inputs. The expanded tracked regression exercises contradictory hashes, omitted or changed inputs, a target peer with no HTTP registrations, and explicit empty runtime partitions. These changes postdate the focused build. Their focused Rust result and live multi-source publication and restore remain outstanding. Batch preparation retains one shared membership guard for the partitions proven by each service inventory. Each independent publication transaction rechecks the guard because the filesystem can change between transactions.
+
+The operator entry point for the controlled JVM gate is:
+
+```powershell
+pwsh -NoProfile -File .\verification\research\issue-192\Invoke-JvmLifecycleVerification.ps1
+```
+
+Use the resulting `target/issue-192-jvm-live-*/run-receipt.json` to locate the compiler and runtime logs and the lifecycle receipt. This run prepares a disposable two-source Spring project and a separate Angular client. It verifies protected publication, cold restore, exact empty-partition subscription, stale runtime and incomplete source evidence refusal, and scoped retirement. The executable and fixture are operator-owned. A passing run would establish these behaviors in the controlled service fixture. Application-specific deployment binding remains separately scoped to the deployed service and its evidence.
+
+The operator's focused receipt `target/issue-192-phase-d-30f546f862cb454caf8e0224c10af075/results.json` passed 41 Rust tests, strict Clippy and build. The two-source JVM lifecycle receipt `target/issue-192-jvm-live-2cdee8a7d0b94c06bcd1e553dfeef6a6/jvm-lifecycle-d241bbf312314c68b5af0a9a0efdd227/receipt.json` passed all nine checks with executable SHA-256 `7af49ba1fc9fdf35558541bc06edf6b1cbc8b927d46c679c8feb5ca1fede73a6`. Production publication built one index, checked one target and one service inventory, and validated two compiler captures. Cold restore refused stale inventory, missing peer capture and changed membership, recovered with the original evidence, and preserved unrelated checkpoints through retirement. This closes the controlled JVM lifecycle gate. The operative Angular authority and remaining cutover acceptance are separate open work.
+
+The accepted JVM lifecycle's timing receipt records 1.114 s for catalog initialization, installation and activation, 2.095 s to prepare owner checkpoints, 9.512 s for workspace query and publication, and 16.183 s for cold restore. Private commit sampled after the query and restore was 25.4 MiB and 63.2 MiB, respectively. These are individual observations from the two-source service fixture with a pinned input manifest. They establish no matched baseline comparison.
+
+The bounded structural inventory refresh `target/issue-192-inventory-b189f136e107427aa3d7c07646212ec4.json` records +1,300 framework-specific, +1,017 language-specific, +1,782 other production Rust, and +7,117 shared semantic infrastructure lines against the accepted Issue #192 baseline. Against Phase C the deltas are +645, +72, +88, and +2,594 respectively. The measurement counts physical source lines. Runtime cost and eligible path retirement require independent evidence.
+
+The current implementation shares JVM target membership validation across destinations in one comparison batch and across observations in one restore acquisition. Both use the pinned project path, target identity and membership revision. Each distinct target incurs one complete source-membership walk per operation, including when coverage is incomplete. The regression additions cover contradictory same-target membership and partition stability after adding a route of another arity. These changes await focused verification against the current source. The earlier single-source shadow receipt does not establish durable publication or restore.
+
+Restore carries the pinned catalog from source demand through relationship reproof and uses the persisted deployment kind to select JVM or CLR acquisition. Production HTTP acquisition and comparison first look up the occurrence's binding map and then intersect it with the active dispatch slots. A missing binding skips dispatch lookup, and a removed dispatch skips invocation evidence and CLR project input acquisition for that occurrence. The existing matched-work protocol compares equivalent requests with unrelated catalog definitions installed. Fresh measurement is required after these changes.
+
+The operator Maven collector evaluates `project.build.sourceDirectory` and checks that directory's membership before and after attribution. This proves the controlled fixture inventory. The production completeness gate still needs current evaluated source discovery for all effective compile roots, including generated sources. Rechecking hashes of previously observed files cannot detect a newly added source. A controlled fixture receipt is sufficient for artifact comparison and registration corroboration only.
+
+For deployed Maven targets, collect the compile roots from the evaluated build that produced the loaded image, after lifecycle plugins have contributed their roots. Pin that build's project and configuration with the source and image witnesses. A separate `help:evaluate` invocation against the POM does not establish roots added in the deployment build's lifecycle. The capture belongs to the explicit operator workflow. [Maven project model API](https://maven.apache.org/ref/3.9.16/apidocs/org/apache/maven/project/MavenProject.html)
+
+Pass the build's JSON observation to `capture_maven.py --compile-root-observation` and the retained dependency report to `--observed-classpath`. The observation requires `schema: 1`, the absolute `project_file` and its `project_sha256`, the evaluated `target`, `release: 21`, absolute `compile_roots`, and `compile_classpath_sha256`. Both `sources` and `archives` contain `file_path` and lowercase SHA-256 `source_hash` rows from the build. Include the same rows in `model_inputs` for additional model inputs, such as parent POMs, and pass each of their paths with `--model-input`. Supply the actual annotation demand file and select one source in the target for each required compiler enrollment. The collector checks source membership, source and archive revisions, and the order of the classpath witnessed by javac. It emits `maven-observed-compile-source-inventory.json` plus the existing Java enrollment. The deployed service registration and authorization remain separate inputs.
+
+The JVM publication path now compares current files under the independently supplied compile roots against the captured target membership, using the workspace work limit. The prepared transaction repeats that membership check before commit. This detects additions and removals within those roots. The deployed-build collector still needs to establish that the supplied roots include every effective compile root. The retained fixture registration, javac declarations, loaded archive identities and complete runtime classpath were checked offline against their saved receipts. A copied receipt with an altered loaded Spring version was refused. These checks exercised enrollment preparation only. Current Rust proof and end-to-end publication, restore, and retirement still require execution receipts.
+
+The deployed service inventory must include `build_observation` with the same absolute `file_path` and SHA-256 `source_hash` pinned by every contributing Java enrollment. Its project, target and compile roots must agree with that observation. This ties the runtime inventory to the compiler capture's evaluated roots and prevents a deployment receipt from narrowing the source scan independently.
+
+The current focused batch can reuse the retained Spring compiler and controlled registry captures and the CLR capture `target/issue-192-csharp-6344fae4005a49728d66e8df46f98dae`. The CLR fixture's verify-only preflight passed. The combined run checks both the Spring artifact boundary and the CLR durable release boundary affected by mixed-runtime restore changes. Keep the deployed JVM proof gate separate from those receipts. The controlled Spring POM sets one main source directory and the observer starts a fixture mapping context. Neither establishes an independently bound deployment or the effective source roots of that deployment.
+
+Java catalog enrollment accepts the existing single capture or an array of per-source captures. It indexes admitted captures by canonical source and refuses competing entries for one source. Compilation and HTTP comparison select the exact source capture. Batch currentness memoization is keyed by source so one valid or stale receipt cannot decide another source's result. This supports supplying an evaluated target's captures while candidate comparison still uses artifact scope. A complete target inventory and project-scoped partition authority remain necessary before durable publication.
+
+The focused run `target/issue-192-phase-d-7c88b7b3ec9942a5bc86bc16455b0661/results.json` passed 39 tests across 35 filters, strict Clippy and the build. The Spring run `target/issue-192-spring-a616d6ad2bd5498597a38d2edd6bb2b9.json` reused the admitted fixture capture and observed registry. Production stdio corroborated the exact GET operation at declaration byte 345, and the stale deployment receipt control preserved the independently qualified potential match without runtime corroboration. This verifies artifact-level runtime corroboration. Complete deployed-target coverage, service binding, and durable lifecycle remain open.
+
+The durable observation envelope now distinguishes CLR and JVM destination proof and delegates witness enumeration to that proof. The CLR arm retains its existing JSON shape. The JVM arm carries declaration, binary operation, route, loaded image and runtime configuration evidence. The focused compatibility control covers unchanged CLR bytes, JVM round-trip and cross-runtime refusal. This is the persisted representation prerequisite. Production JVM enrollment, target membership, candidate proof creation and restore acquisition remain to be wired through the existing owners.
+
+The owner grant receipt `target/issue-192-http-jvm-authorize-bfc27e092ea84026885c078a6014e994.json` recorded the exact reviewed descriptor. Reconciliation receipt `target/issue-192-http-jvm-reconcile-fdcbe852eaa2486da147aa111de4ddf2/receipt.json` confirms all five contexts ready, current and complete with zero diagnostics, at generation `f1462583d5716f2d9966530591ce24c65157b65f7ee1bc76944d0001af84a9cd`. The admitted HTTP revision is `85ebb5f54a2102c0551503ec0deef16767a5ea8908f70a5d43011fb5fe648b87`, with the exact candidate source hash. The three direct controlling authority revisions are unchanged from preflight. This closes document admission for the JVM amendment. Production JVM witness integration, complete deployed-target and service evidence, and durable lifecycle verification remain open.
+
+The checker descriptor `target/issue-192-http-jvm-describe-ea4846b439584c87a3ecdc1b4f25957a.json` reports `E_GOVERNANCE_AUTHORIZATION_REQUIRED`. Its predecessor matches the fresh preflight. The accepted-state digest is `a457948081c28b31a6b8cc755ab82d80992ced858c2013b4faea6289c506739e`; the proposed-state digest is `5502bfe7fe6312dbf6b5f4131a04c58be680dc1787c78492390c805c31fde774`. Comparison against the accepted Angular proposal descriptor shows the exact HTTP whole-source hash replacement as the only protected component change. Membership, protection and protected units match. The owner grant digest is `f79f8e8d85b1731fc91ee4110f20c1065ae380d79861158f985c934dfc269930`.
+
+The current preflight confirms that the HTTP predecessor and all three controlling revisions match the recorded authority revisions in the Phase D preflight table above. No controlling revision changed between those receipts.
+
+The operator preflight receipt `target/issue-192-http-jvm-preflight-01f787fe21fa429e80e6771cb9e7957c/receipt.json` exited 0. All five requested contexts were ready, current and complete with zero diagnostics at generation `e698e841aff046f6537057feaa0d8a17e22eb31934708375e42c5f7ebc4868db`. The HTTP query represented 225 of 225 catalog identities. The admitted contract and byte-exact review copy match their recorded hashes. This establishes the review context. The candidate checker descriptor and owner grant remain pending.
+
+The byte-exact review copy is `target/issue-192-http-jvm-authority-review.md` with SHA-256 `b145582d8c3c7eb635e10c35ff8945458288f78a4dc3d8e5f323aaafe8e6c76f`. The request file `target/issue-192-http-jvm-preflight.requests.json` queries the current HTTP authority, its three controlling contracts and the Engineering Constitution. Run this read-only preflight against the admitted source before staging the candidate. Save the resulting production receipt for comparison with the current checker descriptor.
+
+~~~powershell
+$repo = (Resolve-Path .).Path
+$output = Join-Path $repo ('target/issue-192-http-jvm-preflight-' + [Guid]::NewGuid().ToString('N'))
+& .\verification\pcg-175\invoke-workspace-knowledge.ps1 `
+    -WorkspaceRoot $repo -LaunchDirectory $repo `
+    -Profile (Resolve-Path .\.clean-ctx\pcg-documents\profile.json).Path `
+    -Binary .\target\debug\clean-ctx.exe `
+    -Requests .\target\issue-192-http-jvm-preflight.requests.json -OutputRoot $output
+~~~
+
+Proposed insertion in `AUTH.HTTP_DURABLE_RELATIONSHIPS`, under **Identity and proof**, after the paragraph defining established occurrences:
+
+> For a JVM destination, bind the canonical source declaration and byte span to the compiler-attributed binary owner, method name and full JVM descriptor for the exact evaluated target. Require complete current source membership for that target, including applicable generated sources, and an independent current service registration for that operation in the loaded image. Retain the image and runtime configuration revisions and the authorized service-to-target binding. Qualify registrations with unrepresented conditions as incomplete. Keep existing CLR registration witness decoding and restore behavior compatible. Apply the same source-owned publication, partition subscription and restore checks to both native witness forms.
+
+The exact base is HTTP revision `eb6cfc741db309ac7ea5b5e0bfde9f3681c23a8b91e02179ae5feaa804931b27`, source SHA-256 `bd804b4ba660830e6230ad1336491f8432e36db2aac69ab46282d197f572902b`. Retain the existing semantic model, durable compatibility and persistence recovery links. Generation `e698e841aff046f6537057feaa0d8a17e22eb31934708375e42c5f7ebc4868db` is the recorded Angular reconciliation generation. The checker must establish the current HTTP predecessor and controlling revisions before staging an admission, and the exact proposed state afterward. The owner grant must bind the checker's current predecessor generation, accepted-state digest, proposed-state digest and authorization digest. This text is a review candidate and the admitted HTTP source still has the base hash above.
+
+The fresh Phase D run `target/issue-192-phase-d-f4cc81209383435b809d822beba8e6d6/results.json` passed 39 Rust tests across 35 focused filters, strict Clippy and the build. The Spring batch `target/issue-192-spring-36be08d5d540455cb8d5ab023429c4a8.json` passed the collector control, evaluated main source capture, production stdio shadow and controlled MVC registry verification. The executable SHA-256 is `c770564f1bf32e20b3f2d71b76185539fbd454088334be7c14788b5d9436040a`. Shadow verified ten activations. The JVM `26+35-2893` registry observed five GET registrations, including the two overloads and default route, with loaded Spring archive provenance. Complete deployed target evidence and authorized service binding remain outstanding.
+
+Within the embedded compatibility path, current-source class metadata and standalone import target evaluation now share the exact written decorator selection under the declaration identity for one native operation. Declaration-only classification keeps its existing qualification for agreeing repeated roles. The focused production control requires the standalone import edge, one native check, and two unique decorator selections for two declarations reached through constructor, injection, member and import projections. Those counts are pending the next operator run.
+
+The verified durable run recorded identical work at the first and second catalog releases: one retained invocation, one positional selection, zero literal decodes, one comparison, one manifest read, 310 reference checks and one index build. The counts are in `target/issue-192-durable-release-bb5563437dc34b678ecf6fdd740dafe5/lifecycle/knowledge-release-work.json`. In the paired timing receipt, caller publication took 55.534 s and 9.237 s, with 77.4 MiB and 75.6 MiB of process-wide private commit after the responses. Initial catalog setup took 0.643 s and the existing-catalog activation took 0.267 s. These sequential single observations do not isolate costs or establish a speedup.
+
+The 2026-12-14 inventory of the verified production source records the following physical Rust line deltas. Every baseline production Rust path remains present.
+
+| Baseline | Framework-specific | Language-specific | Shared semantic infrastructure | Other production Rust | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Issue #192 `7f8b6c73` | +1,261 | +1,017 | +6,104 | +1,782 | +10,164 |
+| Accepted Phase C `c99f2b9c` | +606 | +72 | +1,581 | +88 | +2,347 |
+
+| Phase D acceptance evidence | Verified scope | Open on the current worktree |
+| --- | --- | --- |
+| Focused Rust, Clippy and executable | Current build inputs passed the focused batch recorded above. | Reverify any subsequent material changes. |
+| Third-framework production entry | Spring shadow passed with the schema 6 capture, overloaded method identity and scoped partition revisions. | Durable Spring publication still needs the independent inputs above. |
+| Same-executable durable release | The Angular-to-ASP.NET fixture passed publication, release activation and retirement on the same executable as the Spring check. | Preserve this receipt as the baseline for subsequent cutovers. |
+| Angular role-family cutover | The proposed authority and production compiler differential establish the scope for the gated migration. | Protected production activation, all dependent fact retirement, stale publication and restore refusal, and observed work counts. |
+| Consolidation and performance | Current source inventory and the matched same-executable durable work counts are recorded above. | Refresh inventory and collect matched baseline runtime costs after the remaining cutovers. |
+| Constitutional governance and publication | Accepted Phase C and the admitted Engineering Constitution receipts remain the baseline. | Final applicable protected admission, document checking, current CI and publication receipts. |

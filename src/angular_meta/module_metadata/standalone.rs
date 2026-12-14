@@ -1,38 +1,73 @@
 //! Angular eligibility from demanded metadata and the defining API package.
 use super::canonical::object;
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
-use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
+use crate::ir::typescript_resolution::declaration_facets::{
+    DecoratorFacet, ExpressionFacet, ExpressionValue,
+};
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
 use std::collections::BTreeSet;
 
 #[cfg(feature = "angular")]
 pub(super) fn eligible(authority: &TypeScriptAuthority, id: &DeclarationId) -> Option<bool> {
-    let kind = roles::declaration_role(authority, id)?;
+    let facet = authority.declaration_facet(id)?;
+    let (decorator, kind) = roles::unique_decorator_role(authority, facet)?;
+    eligible_decorator(authority, decorator, kind, |api| {
+        package_version(authority, api)
+    })
+}
+
+#[cfg(feature = "angular")]
+pub(in crate::angular_meta) fn eligible_decorator<'a>(
+    authority: &TypeScriptAuthority,
+    decorator: &DecoratorFacet,
+    kind: ClassKind,
+    version: impl FnOnce(&DeclarationId) -> Option<&'a str>,
+) -> Option<bool> {
     if !matches!(
         kind,
         ClassKind::Component | ClassKind::Directive | ClassKind::Pipe
     ) {
         return None;
     }
-    let facet = authority
-        .declaration_facets
-        .iter()
-        .find(|facet| facet.declaration == *id)?;
-    let decorators: Vec<_> = facet
-        .decorators
-        .iter()
-        .filter(|decorator| {
-            matches!(&decorator.callee.value, ExpressionValue::Reference(callee)
-            if roles::decorator_role(authority, callee) == Some(kind))
-        })
-        .collect();
-    let [decorator] = decorators.as_slice() else {
-        return None;
-    };
     let [argument] = decorator.arguments.as_slice() else {
         return None;
     };
     let fields = object(authority, argument, &mut BTreeSet::new())?;
+    eligible_fields_with_version(authority, decorator, fields, version)
+}
+
+#[cfg(feature = "angular")]
+pub(super) fn eligible_fields(
+    authority: &TypeScriptAuthority,
+    owner: &DeclarationId,
+    decorator: &DecoratorFacet,
+    fields: &[(String, ExpressionFacet)],
+    embedded: Option<&mut roles::EmbeddedRoles<'_>>,
+) -> Option<bool> {
+    match embedded {
+        Some(cache) => cache.standalone_from_fields(owner, |cache| {
+            eligible_fields_with_version(authority, decorator, fields, |api| {
+                cache.package_version(api)
+            })
+        }),
+        None => eligible_fields_with_version(authority, decorator, fields, |api| {
+            package_version(authority, api)
+        }),
+    }
+}
+
+fn package_version<'a>(authority: &'a TypeScriptAuthority, api: &DeclarationId) -> Option<&'a str> {
+    crate::semantic_intelligence::typescript::package_observation(authority, api, roles::CORE)
+        .ok()
+        .map(|proof| proof.version())
+}
+
+fn eligible_fields_with_version<'a>(
+    authority: &TypeScriptAuthority,
+    decorator: &DecoratorFacet,
+    fields: &[(String, ExpressionFacet)],
+    version: impl FnOnce(&DeclarationId) -> Option<&'a str>,
+) -> Option<bool> {
     // An unexpanded spread/computed field cannot prove absence or final value.
     if fields.iter().any(|(name, _)| name.is_empty()) {
         return None;
@@ -48,19 +83,7 @@ pub(super) fn eligible(authority: &TypeScriptAuthority, id: &DeclarationId) -> O
             else {
                 return None;
             };
-            let versions: BTreeSet<_> = authority
-                .package_exports
-                .iter()
-                .filter(|package| {
-                    package.declaration == *api
-                        && roles::public_api(authority, api, "@angular/core", &api.name)
-                })
-                .filter_map(|package| package.version.as_deref())
-                .collect();
-            if versions.len() != 1 {
-                return None;
-            }
-            stable_major(versions.first().copied()?).map(|major| major >= 19)
+            stable_major(version(api)?).map(|major| major >= 19)
         }
         _ => None,
     }
@@ -75,12 +98,7 @@ fn boolean(
     match &value.value {
         ExpressionValue::Boolean(value) => Some(*value),
         ExpressionValue::Reference(Resolution::Resolved(id)) if active.insert(id.clone()) => {
-            let initializer = authority
-                .declaration_facets
-                .iter()
-                .find(|facet| facet.declaration == *id)?
-                .initializer
-                .as_ref()?;
+            let initializer = authority.declaration_facet(id)?.initializer.as_ref()?;
             boolean(authority, initializer, active)
         }
         _ => None,

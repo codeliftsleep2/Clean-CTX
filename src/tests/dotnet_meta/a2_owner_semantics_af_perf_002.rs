@@ -289,7 +289,7 @@ fn af002_a2_ownership_testing_off_preserves_non_testing_consumers() {
         std::path::Path::new(file),
         &config,
         "cs",
-        &[],
+        #[cfg(feature = "angular")]
         None,
     )
     .unwrap();

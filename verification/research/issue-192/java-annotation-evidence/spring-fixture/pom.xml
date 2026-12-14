@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example.cleanctx</groupId>
+  <artifactId>spring-annotation-evidence</artifactId>
+  <version>1.0.0</version>
+  <build>
+    <sourceDirectory>${project.basedir}</sourceDirectory>
+  </build>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-web</artifactId>
+      <version>6.1.4</version>
+    </dependency>
+  </dependencies>
+  <profiles>
+    <profile>
+      <id>registration-control</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.springframework</groupId>
+          <artifactId>spring-webmvc</artifactId>
+          <version>6.1.4</version>
+        </dependency>
+        <dependency>
+          <groupId>jakarta.servlet</groupId>
+          <artifactId>jakarta.servlet-api</artifactId>
+          <version>6.0.0</version>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
+</project>

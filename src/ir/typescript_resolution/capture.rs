@@ -66,6 +66,18 @@ struct CapturedDemandScope {
 }
 
 impl TypeScriptAuthority {
+    pub(crate) fn declaration_facet(
+        &self,
+        id: &DeclarationId,
+    ) -> Option<&super::declaration_facets::DeclarationFacet> {
+        // Capture emits the values of its DeclarationId-keyed BTreeMap.
+        let index = self
+            .declaration_facets
+            .binary_search_by(|facet| facet.declaration.cmp(id))
+            .ok()?;
+        self.declaration_facets.get(index)
+    }
+
     pub(crate) fn has_acquisition_scope(&self) -> bool {
         self.demand_scope.is_some()
     }
@@ -155,6 +167,65 @@ impl TypeScriptAuthority {
         Self::capture_in_operation(file, source, roots, project, (fields, call_apis), None)
     }
 
+    /// Check that a field-only extension preserves decorator bindings and the
+    /// package observations used to qualify their exact endpoints.
+    #[cfg(feature = "angular")]
+    pub(crate) fn same_decorator_bindings(&self, other: &Self) -> bool {
+        fn bindings(
+            authority: &TypeScriptAuthority,
+        ) -> impl Iterator<
+            Item = (&DeclarationId, usize, usize, &super::declaration_facets::ExpressionFacet),
+        > {
+            authority.declaration_facets.iter().flat_map(|facet| {
+                facet
+                    .decorators
+                    .iter()
+                    .map(move |site| (&facet.declaration, site.start, site.end, &site.callee))
+            })
+        }
+
+        if !bindings(self).eq(bindings(other)) {
+            return false;
+        }
+        use super::declaration_facets::ExpressionValue;
+        use std::collections::BTreeSet;
+        let endpoints: BTreeSet<_> = bindings(self)
+            .filter_map(|(_, _, _, callee)| match &callee.value {
+                ExpressionValue::Reference(Resolution::Resolved(endpoint)) => Some(endpoint),
+                _ => None,
+            })
+            .collect();
+        type PackageBinding<'a> = (
+            &'a DeclarationId,
+            &'a Path,
+            &'a str,
+            &'a str,
+            Option<&'a str>,
+            bool,
+        );
+        fn packages<'a>(
+            authority: &'a TypeScriptAuthority,
+            endpoints: &BTreeSet<&DeclarationId>,
+        ) -> BTreeSet<PackageBinding<'a>> {
+            authority
+                .package_exports
+                .iter()
+                .filter(|proof| endpoints.contains(&proof.declaration))
+                .map(|proof| {
+                    (
+                        &proof.declaration,
+                        proof.manifest.as_path(),
+                        proof.manifest_hash.as_str(),
+                        proof.name.as_str(),
+                        proof.version.as_deref(),
+                        matches!(&proof.public_export, Resolution::Resolved(id) if id == &proof.declaration),
+                    )
+                })
+                .collect()
+        }
+        packages(self, &endpoints) == packages(other, &endpoints)
+    }
+
     /// Extend an in-memory acquisition policy through the same native adapter.
     #[cfg(feature = "angular")]
     pub(crate) fn recapture_with_fields(
@@ -163,6 +234,7 @@ impl TypeScriptAuthority {
         roots: &[PathBuf],
         project: Option<&Path>,
         additional: impl IntoIterator<Item = impl AsRef<str>>,
+        operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
     ) -> Option<Self> {
         let scope = self.demand_scope.as_ref()?;
         let additional: Vec<_> = additional.into_iter().collect();
@@ -177,13 +249,13 @@ impl TypeScriptAuthority {
             .iter()
             .map(|(package, export)| (package.as_str(), export.as_str()))
             .collect();
-        Some(Self::capture_with_demands(
+        Some(Self::capture_in_operation(
             &self.source_route,
             source,
             roots,
             project,
-            &fields,
-            &apis,
+            (&fields, &apis),
+            operation,
         ))
     }
 

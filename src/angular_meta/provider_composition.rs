@@ -328,21 +328,8 @@ pub(super) fn entry_at<'a>(
         .then_some(entry)
 }
 
-/// Only used to select the stricter retained-registration contract for composed roots.
-pub(crate) fn has_composition(authority: &TypeScriptAuthority, name: &str) -> bool {
-    let Some((owner, root)) = super::string_token_authority::provider_array_at(
-        authority,
-        name,
-        super::provider_position::Position::Ordinary,
-    ) else {
-        return false;
-    };
-    if super::provider_position::Position::Ordinary
-        .owner_type(authority, owner)
-        .is_none()
-    {
-        return false;
-    }
+/// Select the stricter retained-registration contract for an admitted root.
+pub(super) fn composed_root(root: &ExpressionFacet) -> bool {
     match &root.value {
         ExpressionValue::Reference(_) => true,
         ExpressionValue::Array(items) => items.iter().any(|item| match &item.value {

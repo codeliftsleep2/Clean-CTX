@@ -5,7 +5,6 @@
 // compacted class. Existing users see no change; Angular users get
 // enriched output with `@Component` / `@Injectable` / `@Input` /
 // `@Output` context.
-//
 // # Module structure
 //
 // - `detect`     : Angular detection heuristic
@@ -25,6 +24,7 @@
 pub(crate) mod application_config_providers;
 #[cfg(feature = "typescript")]
 pub(crate) mod class_role_authority;
+mod class_role_reference;
 #[cfg(feature = "angular")]
 pub(crate) mod constructor_authority;
 pub(crate) mod constructor_injects;

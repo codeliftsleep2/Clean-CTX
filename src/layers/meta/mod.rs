@@ -43,7 +43,7 @@ use std::path::Path;
 #[cfg(feature = "angular")]
 pub(crate) const ANGULAR_MARKER_PRODUCER_GENERATION: u32 = 15;
 #[cfg(feature = "angular")]
-pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 98;
+pub(crate) const ANGULAR_SEMANTIC_PRODUCER_GENERATION: u32 = 99;
 
 /// Structured output of a single meta-layer pass.
 ///
@@ -522,12 +522,12 @@ impl MetaLayer for SpringBootMetaLayer {
         #[cfg(test)]
         crate::spring_meta::record_evaluation();
 
-        let output = crate::spring_meta::run_meta_layer_for_applicable_source(
+        let (block, semantic_edges) = crate::spring_meta::evaluate_captures(
             context.class_captures,
+            context.paired_class_captures,
             context.fidelity,
-        )
-        .filter(|block| !block.is_empty())
-        .map(|block| MetaLayerOutput {
+        );
+        let output = (!block.is_empty()).then(|| MetaLayerOutput {
             layer_name: self.name(),
             rendered: block.render(),
             spring_block: Some(block),
@@ -535,13 +535,7 @@ impl MetaLayer for SpringBootMetaLayer {
         });
         MetaLayerEvaluation {
             output,
-            semantic_edges: self.extract_semantic_edges_paired_with_path(
-                context.source,
-                context.path,
-                context.paired_class_captures,
-                context.fidelity,
-                context.config,
-            ),
+            semantic_edges,
             semantic_dependencies: Vec::new(),
         }
     }

@@ -218,6 +218,34 @@ fn every_missing_legacy_component_has_a_distinct_diagnostic() {
     );
 }
 
+#[cfg(feature = "angular")]
+#[test]
+fn issue_192_class_role_generation_preserves_canonical_compatibility() {
+    let source = "import { Component } from '@angular/core'; @Component({}) class Panel {}";
+    let current = crate::mcp::compatibility::derive_identities(
+        source,
+        Path::new("/workspace/panel.component.ts"),
+        &CleanCtxConfig::default(),
+    )
+    .unwrap();
+    let mut previous = persisted(&current);
+    assert_eq!(
+        previous
+            .semantic_producers
+            .as_mut()
+            .unwrap()
+            .relevant_producers
+            .insert(ProducerKey::AngularSemantic, 98),
+        Some(99),
+    );
+    let artifact = loaded(previous);
+    assert!(validate_canonical(&artifact, &current).is_ok());
+    assert_eq!(
+        validate_semantic(&artifact, &current).unwrap_err(),
+        CompatibilityFailure::SemanticProducerIncompatible,
+    );
+}
+
 #[test]
 fn centralized_failure_taxonomy_keeps_non_identity_rejections_distinct() {
     let failures = [

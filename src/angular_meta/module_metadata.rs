@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(feature = "angular")]
 pub(crate) mod canonical;
 #[cfg(feature = "angular")]
-mod standalone;
+pub(super) mod standalone;
 #[cfg(feature = "angular")]
 pub(crate) mod visibility;
 #[cfg(feature = "typescript")]
@@ -36,16 +36,6 @@ pub(crate) const DECLARATION_FIELDS: &[&str] = &[
     "useValue",
     "useExisting",
 ];
-#[cfg(feature = "typescript")]
-#[cfg(feature = "angular")]
-pub(crate) fn project_authoritative(
-    authority: &crate::ir::typescript_resolution::TypeScriptAuthority,
-    start: usize,
-    end: usize,
-) -> ModuleProjection {
-    canonical::project(authority, start, end)
-}
-
 mod sources;
 use sources::Contributors;
 

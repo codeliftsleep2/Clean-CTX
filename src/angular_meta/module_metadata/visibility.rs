@@ -3,7 +3,7 @@ use super::{canonical, standalone};
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Visibility<'a> {
     pub declarations: BTreeSet<DeclarationId>,
@@ -24,10 +24,22 @@ impl<'a> Visibility<'a> {
             complete: true,
             authority,
         };
+        let mut standalone_results = BTreeMap::new();
+        let mut standalone = |id: &DeclarationId| {
+            *standalone_results
+                .entry(id.clone())
+                .or_insert_with(|| standalone::eligible(authority, id))
+        };
+        let mut module_roles = BTreeMap::new();
+        let mut is_module = |id: &DeclarationId| {
+            *module_roles
+                .entry(id.clone())
+                .or_insert_with(|| roles::declaration_role(authority, id) == Some(ClassKind::Module))
+        };
         if module {
             let declarations = result.field(root, "declarations", &mut metadata_current);
             for id in declarations {
-                if standalone::eligible(authority, &id) == Some(false) {
+                if standalone(&id) == Some(false) {
                     result.declarations.insert(id);
                 } else {
                     result.complete = false;
@@ -38,9 +50,9 @@ impl<'a> Visibility<'a> {
         }
         let mut pending = Vec::new();
         for id in result.field(root, "imports", &mut metadata_current) {
-            if roles::declaration_role(authority, &id) == Some(ClassKind::Module) {
+            if is_module(&id) {
                 pending.push((id, false));
-            } else if standalone::eligible(authority, &id) == Some(true) {
+            } else if standalone(&id) == Some(true) {
                 result.declarations.insert(id);
             } else {
                 result.complete = false;
@@ -70,11 +82,11 @@ impl<'a> Visibility<'a> {
             let mut declarations = None;
             let mut imports = None;
             for id in exports {
-                if roles::declaration_role(authority, &id) == Some(ClassKind::Module) {
+                if is_module(&id) {
                     pending.push((id, false));
                     continue;
                 }
-                let eligible = match standalone::eligible(authority, &id) {
+                let eligible = match standalone(&id) {
                     Some(true) => imports
                         .get_or_insert_with(|| {
                             result.field(&module, "imports", &mut metadata_current)
@@ -98,15 +110,7 @@ impl<'a> Visibility<'a> {
     }
 
     pub(crate) fn metadata(&self, id: &DeclarationId) -> Option<(ClassKind, &ExpressionFacet)> {
-        let kind = roles::declaration_role(self.authority, id)?;
-        let mut decorators = self.facet(id)?.decorators.iter().filter(|decorator| {
-            matches!(&decorator.callee.value, ExpressionValue::Reference(binding)
-                if roles::decorator_role(self.authority, binding) == Some(kind))
-        });
-        let decorator = decorators.next()?;
-        if decorators.next().is_some() {
-            return None;
-        }
+        let (decorator, kind) = roles::unique_decorator_role(self.authority, self.facet(id)?)?;
         let [argument] = decorator.arguments.as_slice() else {
             return None;
         };
@@ -117,12 +121,7 @@ impl<'a> Visibility<'a> {
         &self,
         id: &DeclarationId,
     ) -> Option<&crate::ir::typescript_resolution::declaration_facets::DeclarationFacet> {
-        // Capture emits the values of its DeclarationId-keyed BTreeMap.
-        let facets = &self.authority.declaration_facets;
-        let index = facets
-            .binary_search_by(|facet| facet.declaration.cmp(id))
-            .ok()?;
-        facets.get(index)
+        self.authority.declaration_facet(id)
     }
 
     fn field(
