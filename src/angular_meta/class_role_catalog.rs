@@ -242,21 +242,16 @@ fn resolve_bound_facet_role<'a, Claim: Eq>(
     let observation = packages.observation(endpoint)?;
     let mut booleans = std::collections::BTreeMap::new();
     resolve_role_claim(plan, endpoint, |atom| {
-        role_evidence(
-            atom,
-            endpoint,
-            observation,
-            |property| {
-                if let Some(observed) = booleans.get(property).copied() {
-                    return observed;
-                }
-                let proof = operation.written_boolean(owner, decorator, property, true);
-                observe(property, proof);
-                let observed = proof.unwrap_or(Evidence::Unknown);
-                booleans.insert(property.to_owned(), observed);
-                observed
-            },
-        )
+        role_evidence(atom, endpoint, observation, |property| {
+            if let Some(observed) = booleans.get(property).copied() {
+                return observed;
+            }
+            let proof = operation.written_boolean(owner, decorator, property, true);
+            observe(property, proof);
+            let observed = proof.unwrap_or(Evidence::Unknown);
+            booleans.insert(property.to_owned(), observed);
+            observed
+        })
     })
 }
 
