@@ -394,9 +394,12 @@ pub(crate) fn compile_source_ir_focused_with_identity(
         #[cfg(feature = "typescript")]
         None,
         #[cfg(feature = "angular")]
-        |owner| crate::semantic_intelligence::catalog::shadow::installed_role_plan(
-            owner, state.pcg.documents.as_ref(),
-        ),
+        |owner| {
+            crate::semantic_intelligence::catalog::shadow::installed_role_plan(
+                owner,
+                state.pcg.documents.as_ref(),
+            )
+        },
     )
 }
 

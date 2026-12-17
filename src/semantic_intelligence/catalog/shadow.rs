@@ -10,7 +10,7 @@ mod relationships;
 use crate::{
     angular_meta::{
         class_role_authority::{
-            SLOT, RolePackages, classify_embedded_role, declaration_facet_role,
+            RolePackages, SLOT, classify_embedded_role, declaration_facet_role,
         },
         decorators::ClassKind,
     },
@@ -19,12 +19,12 @@ use crate::{
     semantic_intelligence::{Refusal, typescript},
     workspace::scope::WorkspaceScope,
 };
-use rusqlite::{Connection, OpenFlags};
 #[cfg(test)]
 use crate::{
     ir::typescript_resolution::{Resolution, declaration_facets::ExpressionValue},
     layers::meta::canonical_endpoint::CanonicalEndpoint,
 };
+use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -127,7 +127,8 @@ fn trust_for(
         {
             return None;
         }
-        let document: DelegatedApprovals = read_approval_file(&delegate.approval_file, dependencies)?;
+        let document: DelegatedApprovals =
+            read_approval_file(&delegate.approval_file, dependencies)?;
         if document.schema != 1 {
             return None;
         }
@@ -169,7 +170,13 @@ struct Shadow {
 fn prepare(
     path: &Path,
     create_database: bool,
-) -> Option<(Enrollment, WorkspaceScope, Trust, Limits, Vec<crate::layers::meta::semantic::SemanticDependency>)> {
+) -> Option<(
+    Enrollment,
+    WorkspaceScope,
+    Trust,
+    Limits,
+    Vec<crate::layers::meta::semantic::SemanticDependency>,
+)> {
     let mut approval_dependencies = Vec::new();
     let profile: Enrollment = read_approval_file(path, &mut approval_dependencies)?;
     if profile.schema != 1
@@ -226,7 +233,9 @@ fn load_java_captures(
             return None;
         }
     }
-    if !java::target_memberships_agree(&captures) { return None; }
+    if !java::target_memberships_agree(&captures) {
+        return None;
+    }
     Some(captures)
 }
 
@@ -243,29 +252,31 @@ fn enrollment(path: &Path) -> Option<Shadow> {
         return None;
     }
     #[cfg(feature = "csharp")]
-    let evaluated_references = http::load_references(
-        profile.evaluated_references,
-        profile.max_candidates_per_key,
-    )?;
+    let evaluated_references =
+        http::load_references(profile.evaluated_references, profile.max_candidates_per_key)?;
     #[cfg(feature = "csharp")]
     let mvc_actions = if let Some(mut actions) = profile.mvc_actions {
         if !actions.project.is_absolute() {
             return None;
         }
-        actions.project = crate::dictionary::path::canonical_identity_key(
-            actions.project.to_str()?,
-        )
-        .into();
+        actions.project =
+            crate::dictionary::path::canonical_identity_key(actions.project.to_str()?).into();
         let references = evaluated_references.as_ref()?;
-        let plan_digest = active.plan.mvc_action_plan_digest(actions.domain_revision)?;
+        let plan_digest = active
+            .plan
+            .mvc_action_plan_digest(actions.domain_revision)?;
         if actions.owners.is_empty()
-            || !actions.owners.iter().all(|owner| {
-                scope.admits(owner) && references.admits_action_owner(&actions, owner)
-            })
+            || !actions
+                .owners
+                .iter()
+                .all(|owner| scope.admits(owner) && references.admits_action_owner(&actions, owner))
         {
             return None;
         }
-        Some(AdmittedMvcActions { enrollment: actions, plan_digest })
+        Some(AdmittedMvcActions {
+            enrollment: actions,
+            plan_digest,
+        })
     } else {
         None
     };
@@ -364,7 +375,9 @@ impl Shadow {
         source: &str,
         edges: &[SemanticEdge],
     ) -> Result<Comparison, Refusal> {
-        Ok(self.compare_roles(authority, source)?.finish(&self.scope, edges))
+        Ok(self
+            .compare_roles(authority, source)?
+            .finish(&self.scope, edges))
     }
 
     fn compare_roles<'a>(
@@ -387,14 +400,15 @@ impl Shadow {
         let mut uncertain_roles = HashSet::new();
         let mut absent_roles = HashSet::new();
         let mut embedded_roles = BTreeMap::new();
-        for (facet_index, owner) in authority
-            .declaration_facets
-            .iter()
-            .enumerate()
-            .filter(|(_, facet)| {
-                facet.declaration.source == authority.source
-                    && facet.declaration.source_hash == authority.source_hash
-            })
+        for (facet_index, owner) in
+            authority
+                .declaration_facets
+                .iter()
+                .enumerate()
+                .filter(|(_, facet)| {
+                    facet.declaration.source == authority.source
+                        && facet.declaration.source_hash == authority.source_hash
+                })
         {
             let expected = declaration_facet_role(owner, |endpoint| {
                 *embedded_roles.entry(endpoint.clone()).or_insert_with(|| {
@@ -405,7 +419,9 @@ impl Shadow {
             let selection = packages.select_owner(
                 &plan,
                 (facet_index, owner),
-                |endpoint| expected.is_some() && embedded_roles.get(endpoint).is_some_and(Result::is_ok),
+                |endpoint| {
+                    expected.is_some() && embedded_roles.get(endpoint).is_some_and(Result::is_ok)
+                },
                 |property, proof| {
                     outcome.boolean_observations += 1;
                     if proof == Err(Refusal::MissingProof) {
@@ -490,7 +506,9 @@ mod reload;
 
 #[path = "shadow_compilation.rs"]
 mod compilation;
-pub(crate) use compilation::{CompilationShadow, installed_role_plan, is_role_enrolled, role_compatibility_digest};
+pub(crate) use compilation::{
+    CompilationShadow, installed_role_plan, is_role_enrolled, role_compatibility_digest,
+};
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/shadow_catalog.rs"]

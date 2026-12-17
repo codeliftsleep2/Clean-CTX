@@ -3,7 +3,8 @@
 pub(crate) struct RetainedAuthority {
     #[cfg(all(feature = "angular", feature = "csharp"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) mvc_actions: Option<crate::semantic_intelligence::catalog::shadow::http::MvcActionSnapshot>,
+    pub(crate) mvc_actions:
+        Option<crate::semantic_intelligence::catalog::shadow::http::MvcActionSnapshot>,
     /// Set only by live C# reconciliation after checking the pinned authority.
     /// Decoding claims cannot confer currentness.
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -30,7 +31,11 @@ pub(crate) struct RetainedAuthority {
 impl std::fmt::Debug for RetainedAuthority {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut value = formatter.debug_struct("RetainedAuthority");
-        value.field("resolver_registration_scope", &self.resolver_registration_scope)
+        value
+            .field(
+                "resolver_registration_scope",
+                &self.resolver_registration_scope,
+            )
             .field("resolver_registrations", &self.resolver_registrations);
         #[cfg(feature = "typescript")]
         value.field("typescript_authority", &self.typescript_authority);

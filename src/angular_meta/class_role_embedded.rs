@@ -17,7 +17,9 @@ pub(crate) struct InstalledRolePlan {
 #[cfg(feature = "angular")]
 impl InstalledRolePlan {
     fn admits(&self, id: &DeclarationId) -> bool {
-        id.source.to_str().is_none_or(|owner| self.scope.admits(owner))
+        id.source
+            .to_str()
+            .is_none_or(|owner| self.scope.admits(owner))
     }
 }
 
@@ -61,8 +63,8 @@ impl<'a> RoleEvidence<'a> {
 
     #[cfg(feature = "angular")]
     pub(super) fn install(&mut self, plan: InstalledRolePlan) {
-        self.installed_current = plan.plan.is_some() &&
-            crate::layers::meta::semantic::SemanticDependency::all_current(&plan.dependencies);
+        self.installed_current = plan.plan.is_some()
+            && crate::layers::meta::semantic::SemanticDependency::all_current(&plan.dependencies);
         self.installed = Some(plan);
     }
 
@@ -92,9 +94,18 @@ impl<'a> RoleEvidence<'a> {
 
     fn select_authorized(&mut self, owner: &'a DeclarationFacet) -> ClassSelection<'a> {
         #[cfg(feature = "angular")]
-        if let Some(installed) = self.installed.as_ref().filter(|plan| plan.admits(&owner.declaration)) {
-            let packages = self.installed_packages.as_mut().ok_or(Refusal::MissingProof)?;
-            let index = self.authority.declaration_facets
+        if let Some(installed) = self
+            .installed
+            .as_ref()
+            .filter(|plan| plan.admits(&owner.declaration))
+        {
+            let packages = self
+                .installed_packages
+                .as_mut()
+                .ok_or(Refusal::MissingProof)?;
+            let index = self
+                .authority
+                .declaration_facets
                 .binary_search_by(|facet| facet.declaration.cmp(&owner.declaration))
                 .map_err(|_| Refusal::MissingProof)?;
             let plan = installed.plan.as_ref().ok_or(Refusal::MissingProof)?;
@@ -126,7 +137,10 @@ impl<'a> RoleEvidence<'a> {
     #[cfg(feature = "angular")]
     pub(crate) fn package_version(&mut self, endpoint: &DeclarationId) -> Option<&'a str> {
         if let Some(packages) = &mut self.installed_packages {
-            return packages.observation(endpoint).ok().map(|proof| proof.version());
+            return packages
+                .observation(endpoint)
+                .ok()
+                .map(|proof| proof.version());
         }
         self.endpoint_proof(endpoint)
             .ok()

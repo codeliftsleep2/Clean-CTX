@@ -90,9 +90,11 @@ fn issue_192_angular_role_is_shared_by_constructor_injection_and_members() {
     let edges = index.forward_edges_by_identity("angular", "Component", "Panel");
     for token in ["First", "Second"] {
         assert!(
-            edges.iter().any(|edge| edge.relation == SemanticRelation::Injects
-                && edge.object.name == token
-                && edge.object.canonical.is_some()),
+            edges
+                .iter()
+                .any(|edge| edge.relation == SemanticRelation::Injects
+                    && edge.object.name == token
+                    && edge.object.canonical.is_some()),
             "{token}"
         );
     }

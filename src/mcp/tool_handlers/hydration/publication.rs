@@ -147,7 +147,10 @@ pub(in crate::mcp::tool_handlers) fn compile_candidates_for(
             PreparedCandidate::Terminal(outcome) => terminal.push(outcome),
         }
     }
-    let compiled = state.semantic_compiler().compile(&state.config, state.pcg.documents.as_ref(), jobs);
+    let compiled =
+        state
+            .semantic_compiler()
+            .compile(&state.config, state.pcg.documents.as_ref(), jobs);
     #[cfg(all(test, feature = "rust"))]
     let supersession = {
         let mut guard = TEST_BATCH_SUPERSESSION

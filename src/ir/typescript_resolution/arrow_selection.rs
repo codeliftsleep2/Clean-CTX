@@ -201,11 +201,13 @@ impl TypeScriptAuthority {
                 return None;
             }
         }
-        let [parameters, then_property, literal, parameter] = self.select_demanded_set(
-            &p.source,
-            &p.source_hash,
-            [p.parameters, p.then_property, p.literal, p.parameter],
-        ).ok()?;
+        let [parameters, then_property, literal, parameter] = self
+            .select_demanded_set(
+                &p.source,
+                &p.source_hash,
+                [p.parameters, p.then_property, p.literal, p.parameter],
+            )
+            .ok()?;
         if !matches!(&parameters.value, DemandedValue::Literal { kind, text } if kind == "zero-parameters" && text == "()")
             || !matches!(&then_property.value, DemandedValue::Literal { kind, text } if kind == "property_identifier" && text == "then")
             || !matches!(&literal.value, DemandedValue::Literal { kind, text }

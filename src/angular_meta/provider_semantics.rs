@@ -40,7 +40,9 @@ pub(crate) fn project_with_authority(
     owner_kind: ClassKind,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
 ) -> Vec<SemanticEdge> {
-    project_with_role(source_id, source, owner_name, owner_kind, authority, None, None)
+    project_with_role(
+        source_id, source, owner_name, owner_kind, authority, None, None,
+    )
 }
 
 pub(crate) fn project_with_role(
@@ -167,8 +169,7 @@ fn project_at(
         return Vec::new();
     }
     let array = retained.and_then(|(_, expression)| {
-        root
-            .descendant_for_byte_range(expression.start, expression.end)
+        root.descendant_for_byte_range(expression.start, expression.end)
             .filter(|node| {
                 node.kind() == "array"
                     && node.start_byte() == expression.start
@@ -183,10 +184,14 @@ fn project_at(
     let retained_entries = authority.zip(retained).map(|(authority, (_, array))| {
         super::provider_composition::entries(authority, array, true)
     });
-    let fields = retained_entries.as_deref().map(super::string_token_authority::ProviderFields::new);
+    let fields = retained_entries
+        .as_deref()
+        .map(super::string_token_authority::ProviderFields::new);
     let mut native_entries = std::collections::HashMap::<_, Option<&ExpressionFacet>>::new();
     let entries: Vec<_> = if native_owner {
-        retained_entries.as_deref().expect("proved native provider owner")
+        retained_entries
+            .as_deref()
+            .expect("proved native provider owner")
             .iter()
             .copied()
             .filter_map(|entry| {
@@ -198,8 +203,7 @@ fn project_at(
                         }
                     })
                     .or_insert(Some(entry));
-                root
-                    .descendant_for_byte_range(entry.start, entry.end)
+                root.descendant_for_byte_range(entry.start, entry.end)
                     .filter(|node| node.start_byte() == entry.start && node.end_byte() == entry.end)
             })
             .collect()
@@ -303,7 +307,8 @@ fn project_at(
         });
         let token_proof = retained.zip(fields.as_ref()).and_then(|((id, _), fields)| {
             let node = token_node?;
-            fields.get("provide", node.start_byte(), node.end_byte())
+            fields
+                .get("provide", node.start_byte(), node.end_byte())
                 .map(|expression| (id, expression))
         });
         if let Some(authority) = authority
@@ -390,8 +395,7 @@ fn project_at(
             ProviderStrategy::Factory => (SemanticRelation::ProviderUsesFactory, "ProviderFactory"),
             ProviderStrategy::Value => (SemanticRelation::ProviderUsesValue, "ProviderValue"),
         };
-        if (matches!(binding.strategy, ProviderStrategy::Class)
-            || binding.factory_declaration)
+        if (matches!(binding.strategy, ProviderStrategy::Class) || binding.factory_declaration)
             && authority.is_some()
             && retained.is_some()
         {

@@ -64,7 +64,9 @@ impl CatalogClaimReceipt {
                 })
             })
             && (current.plan.outputs.get(&self.slot) != Some(&self.output)
-                || !current.plan.contains_slot(&self.package, &self.export, &self.slot))
+                || !current
+                    .plan
+                    .contains_slot(&self.package, &self.export, &self.slot))
     }
 
     #[cfg(feature = "csharp")]

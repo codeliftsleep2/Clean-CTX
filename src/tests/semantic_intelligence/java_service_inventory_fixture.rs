@@ -18,16 +18,17 @@ pub(super) fn check_service_inventory(
     for input in std::iter::once(&capture.source).chain(&capture.inputs) {
         std::fs::write(&input.file_path, witness_bytes).unwrap();
     }
-    capture.source.file_path = crate::dictionary::path::canonical_identity_key(&capture.source.file_path);
+    capture.source.file_path =
+        crate::dictionary::path::canonical_identity_key(&capture.source.file_path);
     let hash = crate::cache::content_hash(witness_bytes);
-    let witness = |path: &std::path::Path| serde_json::json!({"file_path": path, "source_hash": hash});
+    let witness =
+        |path: &std::path::Path| serde_json::json!({"file_path": path, "source_hash": hash});
     let mut registration = registration.clone();
     registration["declaration"]["source"] = serde_json::json!(capture.source.file_path);
     registration["image"] = witness(&image);
     registration["runtime_configuration"] = witness(&runtime);
-    capture.project_file = Some(crate::dictionary::path::canonical_identity_key(
-        project.to_str().unwrap(),
-    ).into());
+    capture.project_file =
+        Some(crate::dictionary::path::canonical_identity_key(project.to_str().unwrap()).into());
     let observed_project = root.join(".").join("pom.xml");
     capture.evaluated_target = Some(super::receipt::EvaluatedTarget {
         identity: "fixture:main:21".into(),
@@ -39,7 +40,8 @@ pub(super) fn check_service_inventory(
     let classpath_bytes = b"observed compile classpath";
     std::fs::write(&classpath, classpath_bytes).unwrap();
     let classpath_hash = crate::cache::content_hash(classpath_bytes);
-    let compile_classpath = serde_json::json!({"file_path": classpath, "source_hash": classpath_hash});
+    let compile_classpath =
+        serde_json::json!({"file_path": classpath, "source_hash": classpath_hash});
     let build_record = serde_json::json!({
         "schema": 1, "release": 21, "project_file": observed_project, "project_sha256": hash, "target": "fixture:main:21",
         "compile_roots": [root], "sources": [witness(&root.join(".").join(
@@ -50,7 +52,9 @@ pub(super) fn check_service_inventory(
         "model_inputs": [witness(&model)],
     });
     let inventory = root.join("service-inventory.json");
-    let enroll = |capture: &mut Capture, build_record: &serde_json::Value, rows: &[&serde_json::Value]| {
+    let enroll = |capture: &mut Capture,
+                  build_record: &serde_json::Value,
+                  rows: &[&serde_json::Value]| {
         let build_bytes = serde_json::to_vec(build_record).unwrap();
         std::fs::write(&build, &build_bytes).unwrap();
         let build_observation = serde_json::json!({"file_path": build, "source_hash": crate::cache::content_hash(&build_bytes)});
@@ -68,7 +72,8 @@ pub(super) fn check_service_inventory(
             "runtime_witnesses": [witness(&registry)],
             "inventory": {"observation": {"file_path": inventory, "source_hash": crate::cache::content_hash(&bytes)}, "registrations": 1},
         })).unwrap();
-        let deployment_path = std::path::Path::new(&capture.source.file_path).with_extension("deployment.json");
+        let deployment_path =
+            std::path::Path::new(&capture.source.file_path).with_extension("deployment.json");
         std::fs::write(&deployment_path, &deployment).unwrap();
         capture.dependency_witnesses = vec![
             serde_json::from_value(build_observation).unwrap(),
@@ -77,10 +82,13 @@ pub(super) fn check_service_inventory(
             serde_json::from_value(witness(&model)).unwrap(),
         ];
         capture.deployment = None;
-        capture.load_deployment(super::receipt::Pin {
-            path: deployment_path,
-            sha256: Sha256::digest(&deployment).into(),
-        }, &hash);
+        capture.load_deployment(
+            super::receipt::Pin {
+                path: deployment_path,
+                sha256: Sha256::digest(&deployment).into(),
+            },
+            &hash,
+        );
         assert!(capture.deployment.is_some());
     };
     enroll(&mut capture, &build_record, &[&registration]);
@@ -104,9 +112,20 @@ pub(super) fn check_service_inventory(
     std::fs::write(&deployment_path, &deployment_bytes).unwrap();
     primary.load_deployment(deployment_pin(), &hash);
     assert!(primary.deployment.is_some());
-    let check = |service, limit| verify_service_inventory(&captures[&owner], &captures, service, std::num::NonZeroUsize::MIN, limit);
+    let check = |service, limit| {
+        verify_service_inventory(
+            &captures[&owner],
+            &captures,
+            service,
+            std::num::NonZeroUsize::MIN,
+            limit,
+        )
+    };
     let service = check("orders", 128).unwrap();
-    assert!(service.proves_unique_route(&serde_json::from_value(registration.clone()).unwrap(), &["orders"]));
+    assert!(service.proves_unique_route(
+        &serde_json::from_value(registration.clone()).unwrap(),
+        &["orders"]
+    ));
     assert!(check("other", 128).is_none() && check("orders", 1).is_none());
     let added_source = root.join("target/generated-sources/Added.java");
     std::fs::create_dir_all(added_source.parent().unwrap()).unwrap();
@@ -125,14 +144,28 @@ pub(super) fn check_service_inventory(
     std::fs::write(&model, witness_bytes).unwrap();
     std::fs::write(&registry, b"changed").unwrap();
     assert!(captures[&owner].candidate_inputs_current());
-    assert!(check("orders", 128).is_none() && !captures[&owner].deployment.as_ref().unwrap().is_current());
+    assert!(
+        check("orders", 128).is_none()
+            && !captures[&owner].deployment.as_ref().unwrap().is_current()
+    );
     std::fs::write(&registry, witness_bytes).unwrap();
     let captured = captures.get_mut(&owner).unwrap();
     let omitted_classpath = captured.dependency_witnesses.remove(2);
-    assert!(verify_service_inventory(
-        &captures[&owner], &captures, "orders", std::num::NonZeroUsize::MIN, 128,
-    ).is_none());
-    captures.get_mut(&owner).unwrap().dependency_witnesses.insert(2, omitted_classpath);
+    assert!(
+        verify_service_inventory(
+            &captures[&owner],
+            &captures,
+            "orders",
+            std::num::NonZeroUsize::MIN,
+            128,
+        )
+        .is_none()
+    );
+    captures
+        .get_mut(&owner)
+        .unwrap()
+        .dependency_witnesses
+        .insert(2, omitted_classpath);
     for pointer in [
         "/sources/0/source_hash",
         "/project_sha256",
@@ -142,14 +175,41 @@ pub(super) fn check_service_inventory(
     ] {
         let mut contradictory = build_record.clone();
         *contradictory.pointer_mut(pointer).unwrap() = serde_json::json!("0".repeat(64));
-        enroll(captures.get_mut(&owner).unwrap(), &contradictory, &[&registration]);
+        enroll(
+            captures.get_mut(&owner).unwrap(),
+            &contradictory,
+            &[&registration],
+        );
         assert!(captures[&owner].candidate_inputs_current());
-        assert!(verify_service_inventory(&captures[&owner], &captures, "orders", std::num::NonZeroUsize::MIN, 128).is_none(), "{pointer}");
+        assert!(
+            verify_service_inventory(
+                &captures[&owner],
+                &captures,
+                "orders",
+                std::num::NonZeroUsize::MIN,
+                128
+            )
+            .is_none(),
+            "{pointer}"
+        );
     }
     let mut different_release = build_record.clone();
     different_release["release"] = serde_json::json!(17);
-    enroll(captures.get_mut(&owner).unwrap(), &different_release, &[&registration]);
-    assert!(verify_service_inventory(&captures[&owner], &captures, "orders", std::num::NonZeroUsize::MIN, 128).is_none());
+    enroll(
+        captures.get_mut(&owner).unwrap(),
+        &different_release,
+        &[&registration],
+    );
+    assert!(
+        verify_service_inventory(
+            &captures[&owner],
+            &captures,
+            "orders",
+            std::num::NonZeroUsize::MIN,
+            128
+        )
+        .is_none()
+    );
 
     // A target peer without HTTP registrations still contributes to completeness.
     let peer_path = root.join("Peer.java");
@@ -175,27 +235,47 @@ pub(super) fn check_service_inventory(
     peer.project_file = primary.project_file.clone();
     let target = primary.evaluated_target.as_mut().unwrap();
     target.sources.push(peer.source.clone());
-    target.sources.sort_unstable_by(|a, b| a.file_path.cmp(&b.file_path));
+    target
+        .sources
+        .sort_unstable_by(|a, b| a.file_path.cmp(&b.file_path));
     peer.evaluated_target = Some(super::receipt::EvaluatedTarget {
         identity: target.identity.clone(),
         sources: target.sources.clone(),
         membership_revision: target.membership_revision.clone(),
     });
     let mut multi_source_build = build_record;
-    multi_source_build["sources"].as_array_mut().unwrap().push(witness(&peer_path));
+    multi_source_build["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(witness(&peer_path));
     enroll(primary, &multi_source_build, &[&registration]);
     enroll(&mut peer, &multi_source_build, &[]);
     let verified = |captures: &HashMap<String, Capture>| {
-        verify_service_inventory(&captures[&owner], captures, "orders", std::num::NonZeroUsize::MIN, 128)
+        verify_service_inventory(
+            &captures[&owner],
+            captures,
+            "orders",
+            std::num::NonZeroUsize::MIN,
+            128,
+        )
     };
     assert!(verified(&captures).is_none());
     captures.insert(peer_owner, peer);
     let complete = verified(&captures).unwrap();
     let registered: super::http::JvmRegistration =
         serde_json::from_value(registration.clone()).unwrap();
-    assert_ne!(complete.partition_revision(registered.method, Some(1)), Some("empty"));
-    assert_eq!(complete.partition_revision(registered.method, Some(2)), Some("empty"));
-    assert_eq!(complete.partition_revision(registered.method, None), Some("empty"));
+    assert_ne!(
+        complete.partition_revision(registered.method, Some(1)),
+        Some("empty")
+    );
+    assert_eq!(
+        complete.partition_revision(registered.method, Some(2)),
+        Some("empty")
+    );
+    assert_eq!(
+        complete.partition_revision(registered.method, None),
+        Some("empty")
+    );
     assert!(complete.proves_unique_route(&registered, &["orders"]));
     std::fs::write(&peer_path, b"changed peer source").unwrap();
     assert!(verified(&captures).is_none());

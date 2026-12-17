@@ -18,9 +18,15 @@ use std::collections::{HashMap, HashSet};
 impl super::ComparisonDraft<'_> {
     /// Only the chosen native capture projects graph relationships. The
     /// preliminary role pass may request additional written evidence.
-    pub(super) fn finish(self, scope: &WorkspaceScope, edges: &[SemanticEdge]) -> super::Comparison {
+    pub(super) fn finish(
+        self,
+        scope: &WorkspaceScope,
+        edges: &[SemanticEdge],
+    ) -> super::Comparison {
         #[cfg(test)]
-        crate::work_observations_af_perf_002::update(|work| work.angular_catalog_graph_comparisons += 1);
+        crate::work_observations_af_perf_002::update(|work| {
+            work.angular_catalog_graph_comparisons += 1
+        });
         let Self {
             mut outcome,
             authority,
@@ -54,7 +60,13 @@ impl super::ComparisonDraft<'_> {
             }
         }
         outcome.relationships = compare(
-            authority, scope, edges, &classifications, &uncertain_roles, &absent_roles, composition_owners,
+            authority,
+            scope,
+            edges,
+            &classifications,
+            &uncertain_roles,
+            &absent_roles,
+            composition_owners,
         );
         outcome
     }

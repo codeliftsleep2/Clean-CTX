@@ -24,49 +24,50 @@ impl McpState {
         let durable_path = self.durable_owner_path(owner);
         self.with_semantic_authority_update(owner, || {
             let publish = || {
-            let Some(first) = observations.first() else {
-                return false;
-            };
-            let revision = &first.owner().source_hash;
-            let native_current = || {
-                self.workspace_index_read()
-                    .retained_typescript_authority(owner)
-                    .is_some_and(|authority| &authority.source_hash == revision)
-            };
-            let current = || current() && native_current();
-            let store = self.persistence_store_lock();
-            let Some(sqlite) = store.as_ref().and_then(|store| store.sqlite()) else {
-                return false;
-            };
-            match sqlite.record_http_observations(
-                owner,
-                &durable_path,
-                observations,
-                refresh,
-                &current,
-            ) {
-                Ok((recorded, retired)) => {
-                    let mut index = self.workspace_index_lock();
-                    index.retire_http_observations(&retired);
-                    if recorded {
-                        index.reconcile_http_observations(owner, revision, observations);
-                        tracing::trace!(
-                            target: "clean_ctx::semantic_http",
-                            owner,
-                            committed = observations.len(),
-                            "Protected HTTP observations committed"
-                        );
+                let Some(first) = observations.first() else {
+                    return false;
+                };
+                let revision = &first.owner().source_hash;
+                let native_current = || {
+                    self.workspace_index_read()
+                        .retained_typescript_authority(owner)
+                        .is_some_and(|authority| &authority.source_hash == revision)
+                };
+                let current = || current() && native_current();
+                let store = self.persistence_store_lock();
+                let Some(sqlite) = store.as_ref().and_then(|store| store.sqlite()) else {
+                    return false;
+                };
+                match sqlite.record_http_observations(
+                    owner,
+                    &durable_path,
+                    observations,
+                    refresh,
+                    &current,
+                ) {
+                    Ok((recorded, retired)) => {
+                        let mut index = self.workspace_index_lock();
+                        index.retire_http_observations(&retired);
+                        if recorded {
+                            index.reconcile_http_observations(owner, revision, observations);
+                            tracing::trace!(
+                                target: "clean_ctx::semantic_http",
+                                owner,
+                                committed = observations.len(),
+                                "Protected HTTP observations committed"
+                            );
+                        }
+                        true
                     }
-                    true
+                    Err(error) => {
+                        tracing::warn!(%error, "Could not persist protected HTTP observation");
+                        false
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "Could not persist protected HTTP observation");
-                    false
-                }
-            }
             };
             match clr_generation {
-                Some(generation) => self.csharp_call_authority
+                Some(generation) => self
+                    .csharp_call_authority
                     .with_current_generation(generation, publish)
                     .unwrap_or(false),
                 None => publish(),

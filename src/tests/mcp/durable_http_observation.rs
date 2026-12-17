@@ -319,8 +319,13 @@ fn issue_192_durable_http_empty_partition_retires_only_subscribers_and_rolls_bac
         [(replacement_id.clone(), 1)].into()
     );
     std::fs::write(&input, "fixture").unwrap();
-    let stale_authority = store.apply_partition_refresh(&refresh, &|| false).unwrap_err();
-    assert_eq!(stale_authority.to_string(), "Semantic partition authority changed before commit");
+    let stale_authority = store
+        .apply_partition_refresh(&refresh, &|| false)
+        .unwrap_err();
+    assert_eq!(
+        stale_authority.to_string(),
+        "Semantic partition authority changed before commit"
+    );
     assert_eq!(read(&replacement_id).http_observations.len(), 1);
     assert_eq!(read(&unrelated_id).http_observations.len(), 1);
     assert_eq!(

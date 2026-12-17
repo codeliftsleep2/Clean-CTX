@@ -4,7 +4,9 @@ use super::http;
 mod receipt;
 use receipt::Pin;
 #[cfg(feature = "csharp")]
-pub(super) use receipt::deployment::{corroborate, target_capture_coverage, target_identity, target_sources, verify_service_inventory};
+pub(super) use receipt::deployment::{
+    corroborate, target_capture_coverage, target_identity, target_sources, verify_service_inventory,
+};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -14,10 +16,13 @@ use std::{
 pub(super) fn target_memberships_agree(captures: &HashMap<String, Capture>) -> bool {
     let mut memberships = HashMap::new();
     captures.values().all(|capture| {
-        let (Some(project), Some(target)) = (&capture.project_file, &capture.evaluated_target) else {
+        let (Some(project), Some(target)) = (&capture.project_file, &capture.evaluated_target)
+        else {
             return true;
         };
-        *memberships.entry((project, &target.identity)).or_insert(&target.membership_revision)
+        *memberships
+            .entry((project, &target.identity))
+            .or_insert(&target.membership_revision)
             == &target.membership_revision
     })
 }
@@ -186,7 +191,14 @@ pub(crate) fn observe(owner: &str, revision: &str, source: &str) {
                 "Javac annotation joined to enrolled resolved dependency");
             #[cfg(feature = "csharp")]
             if method_owned {
-                project_endpoint(&shadow.active.plan, occurrence, dependency, None, false, |_, _, _| {});
+                project_endpoint(
+                    &shadow.active.plan,
+                    occurrence,
+                    dependency,
+                    None,
+                    false,
+                    |_, _, _| {},
+                );
             }
         }
     }
@@ -224,8 +236,12 @@ struct AnnotationProof<'a> {
 
 #[cfg(feature = "csharp")]
 impl EndpointOccurrence<'_> {
-    pub(super) fn catalog_claims(&self) -> impl Iterator<Item = &super::super::receipt::CatalogClaimReceipt> {
-        std::iter::once(&self.method).chain(self.prefix.iter()).flat_map(|proof| &proof.claims)
+    pub(super) fn catalog_claims(
+        &self,
+    ) -> impl Iterator<Item = &super::super::receipt::CatalogClaimReceipt> {
+        std::iter::once(&self.method)
+            .chain(self.prefix.iter())
+            .flat_map(|proof| &proof.claims)
     }
 
     pub(super) fn partition_member(&self) -> impl Ord + serde::Serialize + '_ {
@@ -242,11 +258,13 @@ impl EndpointOccurrence<'_> {
             self.method.occurrence.span,
             self.method.dependency.sha256.as_str(),
             self.method.dependency.version.as_str(),
-            self.prefix.as_ref().map(|proof| (
-                proof.occurrence.span,
-                proof.dependency.sha256.as_str(),
-                proof.dependency.version.as_str(),
-            )),
+            self.prefix.as_ref().map(|proof| {
+                (
+                    proof.occurrence.span,
+                    proof.dependency.sha256.as_str(),
+                    proof.dependency.version.as_str(),
+                )
+            }),
         )
     }
 
@@ -332,12 +350,16 @@ pub(super) fn endpoint_candidates<'a>(
     use crate::layers::meta::{canonical_endpoint::CanonicalDeclaration, http::RouteShape};
     use crate::semantic_intelligence::Refusal;
     let owner = artifact.canonical_owner();
-    let capture = shadow.java_captures.get(owner).ok_or(Refusal::MissingProof)?;
+    let capture = shadow
+        .java_captures
+        .get(owner)
+        .ok_or(Refusal::MissingProof)?;
     let revision = artifact.source_hash();
     if !shadow.scope.admits(owner)
-        || !capture.project_file.as_deref().is_some_and(|file| {
-            file == project || file.parent() == Some(project)
-        })
+        || !capture
+            .project_file
+            .as_deref()
+            .is_some_and(|file| file == project || file.parent() == Some(project))
         || !capture.matches_source(owner, revision)
     {
         return Err(Refusal::MissingProof);
@@ -348,7 +370,10 @@ pub(super) fn endpoint_candidates<'a>(
         .map(|entry| (entry.artifact.as_str(), entry.version.as_str()))
         .collect();
     let plan = &shadow.active.plan;
-    let retain_claim = capture.deployment.as_ref().is_some_and(|deployment| deployment.inventory.is_some());
+    let retain_claim = capture
+        .deployment
+        .as_ref()
+        .is_some_and(|deployment| deployment.inventory.is_some());
     if !endpoint_demand_coverage(plan, domain, packages, &capture.demands, retain_claim) {
         return Err(Refusal::MissingProof);
     }
@@ -405,7 +430,9 @@ pub(super) fn endpoint_candidates<'a>(
                             method,
                             {
                                 let mut seen = HashSet::new();
-                                paths.iter().map(String::as_str)
+                                paths
+                                    .iter()
+                                    .map(String::as_str)
                                     .chain(paths.is_empty().then_some("/"))
                                     .filter(|path| seen.insert(*path))
                                     .map(RouteShape::from_written)
@@ -496,7 +523,10 @@ pub(super) fn endpoint_candidates<'a>(
             }
             if let Some(written) = written {
                 project_route_alternatives(
-                    written, prefix.map(Vec::as_slice), shadow.http_candidates, push,
+                    written,
+                    prefix.map(Vec::as_slice),
+                    shadow.http_candidates,
+                    push,
                 )?;
             } else {
                 push(RouteShape::Unqualified);
@@ -507,82 +537,10 @@ pub(super) fn endpoint_candidates<'a>(
 }
 
 #[cfg(feature = "csharp")]
-fn project_route_alternatives<'a>(
-    written: &'a [String],
-    prefixes: Option<&[crate::layers::meta::http::RouteShape<'a>]>,
-    bound: std::num::NonZeroUsize,
-    mut push: impl FnMut(crate::layers::meta::http::RouteShape<'a>),
-) -> Result<(), crate::semantic_intelligence::Refusal> {
-    use crate::layers::meta::http::RouteShape;
-
-    let routes = written.iter().map(String::as_str).chain(written.is_empty().then_some("/"));
-    let mut seen = HashSet::new();
-    let routes = routes.filter(|route| seen.insert(*route));
-    if let Some(prefixes) = prefixes.filter(|prefixes| prefixes.len() > 1) {
-        // Preflight the fan-out before emitting candidates. The index still
-        // applies its own limit to each method and arity partition.
-        let route_limit = bound.get() / prefixes.len();
-        let routes: Vec<_> = routes.take(route_limit + 1).collect();
-        if routes.len() > route_limit {
-            return Err(crate::semantic_intelligence::Refusal::CandidateLimit);
-        }
-        for route in routes {
-            let shape = RouteShape::from_written(route);
-            for prefix in prefixes {
-                push(shape.clone().prefixed(prefix.clone()));
-            }
-        }
-    } else {
-        for route in routes {
-            let shape = RouteShape::from_written(route);
-            push(match prefixes.and_then(|prefixes| prefixes.first()) {
-                Some(prefix) => shape.prefixed(prefix.clone()),
-                None => shape,
-            });
-        }
-    }
-    Ok(())
-}
-
+#[path = "shadow_java_routes.rs"]
+mod routes;
 #[cfg(feature = "csharp")]
-fn merge_written_route<'a>(selected: &mut Option<&'a [String]>, route: Option<&'a [String]>) {
-    if *selected != route {
-        *selected = None;
-    }
-}
-
-#[cfg(feature = "csharp")]
-fn select_written_route<'a>(
-    occurrence: &'a Occurrence,
-    recipe: &crate::layers::meta::http::EndpointRecipe,
-) -> Option<&'a [String]> {
-    let members = &recipe.path_members;
-    if occurrence
-        .members
-        .iter()
-        .any(|(name, member)| member.explicit && !members.contains(name))
-    {
-        return None;
-    }
-    let mut explicit = members
-        .iter()
-        .filter_map(|name| occurrence.members.get(name))
-        .filter(|member| member.explicit);
-    if let Some(member) = explicit.next() {
-        return (!member.values.is_empty()
-            && explicit
-                .all(|other| recipe.allow_equal_path_aliases && other.values == member.values))
-        .then_some(member.values.as_slice());
-    }
-    (recipe.empty_default_path
-        && members.iter().all(|name| {
-            occurrence.members.get(name).is_some_and(|member| {
-                member.values.is_empty()
-                    || matches!(member.values.as_slice(), [value] if value.is_empty())
-            })
-        }))
-    .then_some(&[])
-}
+use routes::{merge_written_route, project_route_alternatives, select_written_route};
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/java_annotation_receipt.rs"]

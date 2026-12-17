@@ -1,6 +1,6 @@
 //! Existing syntax and compatibility provider interpretation.
-use super::{ProviderBinding, ProviderStrategy};
 use super::super::string_token_authority::ProviderFields;
+use super::{ProviderBinding, ProviderStrategy};
 use crate::ir::invocation_evidence::SourceSpan;
 pub(super) fn find_named_class<'tree>(
     node: tree_sitter::Node<'tree>,
@@ -171,7 +171,9 @@ pub(crate) fn proved_reference<'a>(
     field: &str,
     span: SourceSpan,
 ) -> Option<&'a crate::ir::typescript_resolution::DeclarationId> {
-    let fields = ProviderFields::new(&super::super::provider_composition::entries(authority, array, true));
+    let fields = ProviderFields::new(&super::super::provider_composition::entries(
+        authority, array, true,
+    ));
     proved_field_reference(authority, &fields, field, span)
 }
 

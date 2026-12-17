@@ -104,7 +104,9 @@ pub(super) fn provider_array_for_role<'a>(
 }
 
 fn provider_array<'a>(
-    decorators: impl IntoIterator<Item = &'a crate::ir::typescript_resolution::declaration_facets::DecoratorFacet>,
+    decorators: impl IntoIterator<
+        Item = &'a crate::ir::typescript_resolution::declaration_facets::DecoratorFacet,
+    >,
     position: super::provider_position::Position,
 ) -> Option<&'a ExpressionFacet> {
     let mut arrays = Vec::new();
@@ -145,10 +147,14 @@ impl<'a> ProviderFields<'a> {
         for &entry in entries {
             match &entry.value {
                 ExpressionValue::Reference(_) => selected.insert("provide", entry),
-                ExpressionValue::Object(fields) if fields.iter().all(|(name, _)| !name.is_empty()) => {
+                ExpressionValue::Object(fields)
+                    if fields.iter().all(|(name, _)| !name.is_empty()) =>
+                {
                     let mut unique = std::collections::HashMap::new();
                     for (name, value) in fields {
-                        unique.entry(name.as_str()).and_modify(|slot| *slot = None)
+                        unique
+                            .entry(name.as_str())
+                            .and_modify(|slot| *slot = None)
                             .or_insert(Some(value));
                     }
                     for (name, value) in unique {
@@ -164,7 +170,10 @@ impl<'a> ProviderFields<'a> {
     }
 
     fn insert(&mut self, name: &'a str, facet: &'a ExpressionFacet) {
-        self.0.entry(name).or_default().entry((facet.start, facet.end))
+        self.0
+            .entry(name)
+            .or_default()
+            .entry((facet.start, facet.end))
             .and_modify(|prior| {
                 if prior.is_some_and(|prior| !std::ptr::eq(prior, facet)) {
                     *prior = None;

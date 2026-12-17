@@ -160,7 +160,9 @@ impl DeploymentProof {
             (Self::Clr(_), Self::Clr(_)) => return false,
         };
         !old_claims.is_empty()
-            && old_claims.iter().all(|old| new_claims.iter().any(|new| old.reproved_by(new)))
+            && old_claims
+                .iter()
+                .all(|old| new_claims.iter().any(|new| old.reproved_by(new)))
     }
 
     fn append_source_witnesses<'a>(
@@ -169,21 +171,32 @@ impl DeploymentProof {
     ) -> Option<()> {
         let authority_inputs = match self {
             Self::Clr(proof) => {
-                paths.push((proof.image_path.to_str()?, Some(proof.registration.image_hash())));
-                paths.push((proof.attribute.assembly.to_str()?, Some(&proof.attribute.assembly_hash)));
+                paths.push((
+                    proof.image_path.to_str()?,
+                    Some(proof.registration.image_hash()),
+                ));
+                paths.push((
+                    proof.attribute.assembly.to_str()?,
+                    Some(&proof.attribute.assembly_hash),
+                ));
                 &proof.authority_inputs
             }
             #[cfg(feature = "java")]
             Self::Jvm(proof) => {
-                for input in [&proof.jvm_registration.image, &proof.jvm_registration.runtime_configuration] {
+                for input in [
+                    &proof.jvm_registration.image,
+                    &proof.jvm_registration.runtime_configuration,
+                ] {
                     paths.push((&input.file_path, Some(input.source_hash.as_deref()?)));
                 }
                 &proof.authority_inputs
             }
         };
-        paths.extend(authority_inputs.iter().map(|input| {
-            (input.file_path.as_str(), input.source_hash.as_deref())
-        }));
+        paths.extend(
+            authority_inputs
+                .iter()
+                .map(|input| (input.file_path.as_str(), input.source_hash.as_deref())),
+        );
         Some(())
     }
 }
@@ -220,8 +233,11 @@ impl ReferenceEvidence {
         self.runtime_inputs.iter().all(|input| {
             verified
                 .entry(input.file_path.as_str())
-                .or_insert_with(|| crate::layers::meta::semantic::SemanticDependency::read_hash(&input.file_path))
-                .as_deref() == input.source_hash.as_deref()
+                .or_insert_with(|| {
+                    crate::layers::meta::semantic::SemanticDependency::read_hash(&input.file_path)
+                })
+                .as_deref()
+                == input.source_hash.as_deref()
         })
     }
 
@@ -283,15 +299,17 @@ impl ReferenceEvidence {
         verified: &mut HashMap<&'a str, Option<String>>,
     ) -> Option<EndpointMethodProof<'a>> {
         let mut slots = endpoint::method_slots(plan, fact.attribute_identity.as_str())
-            .filter(|(_, _, output)| {
-                *output == (Output::HttpEndpoint { domain_revision })
-            })
+            .filter(|(_, _, output)| *output == (Output::HttpEndpoint { domain_revision }))
             .peekable();
         slots.peek()?;
         let reference = self.bind(fact.action.source.to_str()?, fact, verified)?;
         let (method, claims) =
             endpoint::reconcile_method(plan, &fact.attribute_identity, slots, &reference).ok()?;
-        Some(EndpointMethodProof { method, claims, reference })
+        Some(EndpointMethodProof {
+            method,
+            claims,
+            reference,
+        })
     }
 
     #[cfg(all(test, feature = "dotnet"))]
@@ -326,20 +344,24 @@ impl ReferenceEvidence {
         let deployment = self.deployment.as_ref()?;
         let output = self.evaluated.compilation_output()?;
         let path = output.to_str()?;
-        let project = self.evaluated.project_sources(&binding.project, fact.action.source.to_str()?)?;
+        let project = self
+            .evaluated
+            .project_sources(&binding.project, fact.action.source.to_str()?)?;
         let bound = &proof.reference;
         if bound.target != project.target.framework {
             return None;
         }
         let (operation, identity) = bound.action_operation?;
         let symbols = self.symbols.as_ref()?;
-        if !self.runtime_inputs_current(verified) || !symbols.compilation_current(
-            identity,
-            project.sources,
-            self.inputs.iter(),
-            verified,
-            checked,
-        ) {
+        if !self.runtime_inputs_current(verified)
+            || !symbols.compilation_current(
+                identity,
+                project.sources,
+                self.inputs.iter(),
+                verified,
+                checked,
+            )
+        {
             return None;
         }
         verified
@@ -419,7 +441,12 @@ impl ReferenceEvidence {
         verified: &mut HashMap<&'a str, Option<String>>,
     ) -> Option<CapturedReference<'a>> {
         self.bind_selected_occurrence(
-            owner, revision, attribute, |captured| captured == identity, action, verified,
+            owner,
+            revision,
+            attribute,
+            |captured| captured == identity,
+            action,
+            verified,
         )
     }
 
@@ -444,9 +471,7 @@ impl ReferenceEvidence {
             target: native.target_framework,
             ownership: native.reference_owner,
             attribute: native.occurrence,
-            action_operation: native
-                .occurrence
-                .action_operation(action.0, action.1),
+            action_operation: native.occurrence.action_operation(action.0, action.1),
         })
     }
 }
@@ -522,8 +547,14 @@ impl Binding {
         cfg!(feature = "java")
             && crate::mcp::acquisition::SourceKind::from_path(&self.destination.source)
                 == Some(crate::mcp::acquisition::SourceKind::Java)
-            && self.project.file_name().is_some_and(|name| name == "pom.xml")
-            && self.project.parent().is_some_and(|root| self.destination.source.starts_with(root))
+            && self
+                .project
+                .file_name()
+                .is_some_and(|name| name == "pom.xml")
+            && self
+                .project
+                .parent()
+                .is_some_and(|root| self.destination.source.starts_with(root))
     }
 }
 

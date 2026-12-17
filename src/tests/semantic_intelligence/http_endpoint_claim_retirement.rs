@@ -1,10 +1,13 @@
 use super::{Binding, DeploymentProof, ReferenceEvidence};
-use crate::{dotnet_meta::semantic::aspnet_http::EndpointFact, layers::meta::http::Method};
 use crate::semantic_intelligence::catalog::{
     Package, Plan,
     store::{Revision, Snapshot},
 };
-use std::{collections::{BTreeSet, HashMap}, sync::Arc};
+use crate::{dotnet_meta::semantic::aspnet_http::EndpointFact, layers::meta::http::Method};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 pub(super) fn check_new_endpoint_identity(
     artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact,
@@ -18,8 +21,16 @@ pub(super) fn check_new_endpoint_identity(
     use serde_json::json;
 
     let owner = artifact.canonical_owner();
-    let retained = retain_occurrences(classes, owner, artifact.source_hash(), artifact.source_snapshot());
-    let extended = retained.iter().find(|entry| entry.occurrence().action.name == "Extended").unwrap();
+    let retained = retain_occurrences(
+        classes,
+        owner,
+        artifact.source_hash(),
+        artifact.source_snapshot(),
+    );
+    let extended = retained
+        .iter()
+        .find(|entry| entry.occurrence().action.name == "Extended")
+        .unwrap();
     assert!(extended.embedded().is_none());
     let occurrence = extended.occurrence();
     let identity = "Microsoft.AspNetCore.Mvc.HttpExtendedAttribute";
@@ -39,7 +50,9 @@ pub(super) fn check_new_endpoint_identity(
         runtime_inputs: Vec::new(),
     };
     let sources = BTreeSet::from([owner.to_owned()]);
-    let project = evaluated["Properties"]["MSBuildProjectFullPath"].as_str().unwrap();
+    let project = evaluated["Properties"]["MSBuildProjectFullPath"]
+        .as_str()
+        .unwrap();
     let mut enrollment = crate::semantic_intelligence::catalog::shadow::MvcActionEnrollment {
         project: crate::dictionary::path::canonical_identity_key(project).into(),
         domain_revision: 1,
@@ -53,49 +66,91 @@ pub(super) fn check_new_endpoint_identity(
     enrollment.target_framework = "net9.0".into();
     assert!(!evidence.admits_action_owner(&enrollment, owner));
     let mut package = crate::semantic_intelligence::catalog::builtin_roles(
-        "aspnet", "Microsoft.AspNetCore.App", "aspnet:http-endpoint", &[(identity, "PATCH")],
+        "aspnet",
+        "Microsoft.AspNetCore.App",
+        "aspnet:http-endpoint",
+        &[(identity, "PATCH")],
     );
     package.descriptors[0].output = Output::HttpEndpoint { domain_revision: 1 };
     let limit = std::num::NonZeroUsize::new(8).unwrap();
     let domain = crate::semantic_intelligence::catalog::http_domain_fixture;
     let absent = Plan::compile([domain(1)], limit, limit, |claim| Some(claim.to_owned())).unwrap();
-    let active = Plan::compile([domain(1), package.clone()], limit, limit, |claim| Some(claim.to_owned())).unwrap();
+    let active = Plan::compile([domain(1), package.clone()], limit, limit, |claim| {
+        Some(claim.to_owned())
+    })
+    .unwrap();
     let unrelated = crate::semantic_intelligence::catalog::builtin_roles(
-        "unrelated", "@fixture/unrelated", "unrelated:role", &[("Component", "Component")],
+        "unrelated",
+        "@fixture/unrelated",
+        "unrelated:role",
+        &[("Component", "Component")],
     );
-    let expanded = Plan::compile([unrelated, package, domain(1)], limit, limit, |claim| Some(claim.to_owned())).unwrap();
-    assert_ne!(absent.mvc_action_plan_digest(1), active.mvc_action_plan_digest(1));
-    assert_eq!(active.mvc_action_plan_digest(1), expanded.mvc_action_plan_digest(1));
+    let expanded = Plan::compile([unrelated, package, domain(1)], limit, limit, |claim| {
+        Some(claim.to_owned())
+    })
+    .unwrap();
+    assert_ne!(
+        absent.mvc_action_plan_digest(1),
+        active.mvc_action_plan_digest(1)
+    );
+    assert_eq!(
+        active.mvc_action_plan_digest(1),
+        expanded.mvc_action_plan_digest(1)
+    );
     assert!(active.mvc_action_plan_digest(2).is_none());
     let mut verified = HashMap::new();
     let mut checked = None;
     let action = (&occurrence.action, occurrence.attribute, None);
     use crate::semantic_intelligence::catalog::shadow::http::endpoint::ActionProofMode;
-    assert!(matches!(evidence.qualify_action_method(
-        &absent, ActionProofMode::Ordinary(1), action, &sources, &mut verified, &mut checked,
-    ), Ok(None)));
-    assert!(matches!(evidence.qualify_action_method(
-        &absent, ActionProofMode::Ordinary(1), (&occurrence.action, crate::ir::csharp_resolution::CSharpSourceSpan {
-            start_byte: occurrence.attribute.start_byte + 1,
-            ..occurrence.attribute
-        }, None), &sources, &mut verified, &mut checked,
-    ), Err(crate::semantic_intelligence::Refusal::MissingProof)));
+    assert!(matches!(
+        evidence.qualify_action_method(
+            &absent,
+            ActionProofMode::Ordinary(1),
+            action,
+            &sources,
+            &mut verified,
+            &mut checked,
+        ),
+        Ok(None)
+    ));
+    assert!(matches!(
+        evidence.qualify_action_method(
+            &absent,
+            ActionProofMode::Ordinary(1),
+            (
+                &occurrence.action,
+                crate::ir::csharp_resolution::CSharpSourceSpan {
+                    start_byte: occurrence.attribute.start_byte + 1,
+                    ..occurrence.attribute
+                },
+                None
+            ),
+            &sources,
+            &mut verified,
+            &mut checked,
+        ),
+        Err(crate::semantic_intelligence::Refusal::MissingProof)
+    ));
     assert!(verified.is_empty());
-    let proof = evidence.current_action_method(
-        &active, 1, action, &sources, &mut verified, &mut checked,
-    ).unwrap();
+    let proof = evidence
+        .current_action_method(&active, 1, action, &sources, &mut verified, &mut checked)
+        .unwrap();
     assert_eq!(proof.method, Method::Patch);
     assert_eq!(proof.reference.attribute.type_name(), identity);
+    use crate::mcp::semantic_compilation::retained::RetainedAuthority;
     use crate::semantic_intelligence::catalog::shadow::http::endpoint::{
         ClrActionEvidence, MvcActionClaim, MvcActionSnapshot,
     };
-    use crate::mcp::semantic_compilation::retained::RetainedAuthority;
-    let controller = classes.iter().find(|class| {
-        class.methods.iter().any(|method| {
-            method.file == owner && method.span.start_byte == occurrence.action.start
-                && method.span.end_byte == occurrence.action.end
+    let controller = classes
+        .iter()
+        .find(|class| {
+            class.methods.iter().any(|method| {
+                method.file == owner
+                    && method.span.start_byte == occurrence.action.start
+                    && method.span.end_byte == occurrence.action.end
+            })
         })
-    }).unwrap();
+        .unwrap();
     let claim = MvcActionClaim {
         controller: controller.owner.clone(),
         declaration: occurrence.action.clone(),
@@ -114,14 +169,20 @@ pub(super) fn check_new_endpoint_identity(
     let mut decoded: RetainedAuthority = serde_json::from_value(encoded).unwrap();
     assert!(!decoded.is_current(artifact.source_hash()));
     let mut snapshot = decoded.mvc_actions.take().unwrap();
-    assert_eq!(snapshot.plan_digest, active.mvc_action_plan_digest(1).unwrap());
+    assert_eq!(
+        snapshot.plan_digest,
+        active.mvc_action_plan_digest(1).unwrap()
+    );
     assert!(!snapshot.matches_projection(artifact.source_hash(), &[]));
     let action_edges = artifact
         .project_csharp_generation_with_actions(
             artifact.csharp_declarations().unwrap(),
             classes,
             crate::compression::Fidelity::High,
-            Some(&BTreeSet::from([(occurrence.action.start, occurrence.action.end)])),
+            Some(&BTreeSet::from([(
+                occurrence.action.start,
+                occurrence.action.end,
+            )])),
         )
         .unwrap();
     assert!(snapshot.matches_projection(artifact.source_hash(), &action_edges));
@@ -130,9 +191,11 @@ pub(super) fn check_new_endpoint_identity(
     assert_eq!(claim, decoded);
     assert_eq!(occurrence.template.as_deref(), Some("/extended"));
     let hashes_read = verified.len();
-    assert!(evidence.current_action_method(
-        &absent, 1, action, &sources, &mut verified, &mut checked,
-    ).is_none());
+    assert!(
+        evidence
+            .current_action_method(&absent, 1, action, &sources, &mut verified, &mut checked,)
+            .is_none()
+    );
     assert_eq!(verified.len(), hashes_read);
 
     use crate::{compression::Fidelity, layers::meta::semantic::SemanticRelation};
@@ -185,16 +248,18 @@ pub(super) fn check_other_endpoint_version(
         negated: false,
     });
     let plan = compile(competing);
-    assert!(evidence
-        .deployment_matches(
-            &plan,
-            binding,
-            fact,
-            (Method::Get, &["orders", "42"]),
-            &mut HashMap::new(),
-            &mut None,
-        )
-        .is_some());
+    assert!(
+        evidence
+            .deployment_matches(
+                &plan,
+                binding,
+                fact,
+                (Method::Get, &["orders", "42"]),
+                &mut HashMap::new(),
+                &mut None,
+            )
+            .is_some()
+    );
 }
 
 pub(super) fn check_endpoint_claim_retirement(
@@ -230,16 +295,24 @@ pub(super) fn check_installed_method(
     let mut checked = None;
     let proof = evidence
         .current_action_method(
-            plan, binding.domain_revision, (&fact.action, fact.attribute, Some(&fact.attribute_identity)),
-            sources, &mut verified, &mut checked,
+            plan,
+            binding.domain_revision,
+            (&fact.action, fact.attribute, Some(&fact.attribute_identity)),
+            sources,
+            &mut verified,
+            &mut checked,
         )
         .unwrap();
     assert_eq!(fact.method, Method::Get);
     assert_eq!(proof.method, Method::Post);
     let from_occurrence = evidence
         .current_action_method(
-            plan, binding.domain_revision, (&fact.action, fact.attribute, None),
-            sources, &mut verified, &mut checked,
+            plan,
+            binding.domain_revision,
+            (&fact.action, fact.attribute, None),
+            sources,
+            &mut verified,
+            &mut checked,
         )
         .unwrap();
     assert_eq!(from_occurrence.method, proof.method);
@@ -247,7 +320,14 @@ pub(super) fn check_installed_method(
     for (method, established) in [(Method::Get, false), (Method::Post, runtime_current)] {
         assert_eq!(
             evidence
-                .prove_deployment(binding, fact, (method, &["orders", "42"]), &proof, &mut verified, &mut checked)
+                .prove_deployment(
+                    binding,
+                    fact,
+                    (method, &["orders", "42"]),
+                    &proof,
+                    &mut verified,
+                    &mut checked
+                )
                 .is_some(),
             established,
         );

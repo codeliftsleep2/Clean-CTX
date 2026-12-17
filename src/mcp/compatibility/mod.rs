@@ -204,9 +204,12 @@ fn semantic_config_identity(
             routing_enabled: value.routing.enabled,
             testing_enabled: value.testing.enabled,
             #[cfg(feature = "angular")]
-            class_role_digest: path.to_str()
+            class_role_digest: path
+                .to_str()
                 .and_then(crate::semantic_intelligence::catalog::shadow::role_compatibility_digest)
-                .unwrap_or_else(|| Some(crate::angular_meta::class_role_authority::embedded_role_digest())),
+                .unwrap_or_else(|| {
+                    Some(crate::angular_meta::class_role_authority::embedded_role_digest())
+                }),
             #[cfg(not(feature = "angular"))]
             class_role_digest: None,
         }

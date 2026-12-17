@@ -41,7 +41,9 @@ impl Reader {
 
     #[cfg(feature = "csharp")]
     pub(super) fn mvc_action_enrolled(&self, owner: &str) -> bool {
-        self.mvc_actions.as_ref().is_some_and(|actions| actions.owners.contains(owner))
+        self.mvc_actions
+            .as_ref()
+            .is_some_and(|actions| actions.owners.contains(owner))
     }
     pub(super) fn open(profile: &Path, ticket: Option<PathBuf>) -> Option<Self> {
         let sequence = match &ticket {
@@ -52,7 +54,10 @@ impl Reader {
         let scope = initial.scope.clone();
         let class_roles_enrolled = initial.active.plan.declares_classification(super::SLOT);
         #[cfg(feature = "csharp")]
-        let mvc_actions = initial.mvc_actions.as_ref().map(|actions| actions.enrollment.clone());
+        let mvc_actions = initial
+            .mvc_actions
+            .as_ref()
+            .map(|actions| actions.enrollment.clone());
         let source = match (ticket, sequence) {
             (Some(ticket), Some(sequence)) if read_ticket(&ticket) == Some(sequence) => {
                 Source::Refresh(Reload {
@@ -112,7 +117,10 @@ impl Reader {
         state.active = None;
         let Some(candidate) = enrollment(&reload.profile).filter(|candidate| {
             #[cfg(feature = "csharp")]
-            if candidate.mvc_actions.as_ref().map(|actions| &actions.enrollment)
+            if candidate
+                .mvc_actions
+                .as_ref()
+                .map(|actions| &actions.enrollment)
                 != self.mvc_actions.as_ref()
             {
                 return false;
@@ -131,7 +139,10 @@ impl Reader {
         Ok(active)
     }
 
-    pub(super) fn role_scope(&self, owner: &str) -> Option<&crate::workspace::scope::WorkspaceScope> {
+    pub(super) fn role_scope(
+        &self,
+        owner: &str,
+    ) -> Option<&crate::workspace::scope::WorkspaceScope> {
         (self.class_roles_enrolled && self.admits(owner)).then_some(&self.scope)
     }
 

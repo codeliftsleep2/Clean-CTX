@@ -97,9 +97,9 @@ impl SemanticCompilerExecutor {
                                 if !shadow::is_role_enrolled(owner) {
                                     return None;
                                 }
-                                installed_roles.get_or_init(|| {
-                                    shadow::installed_role_plan(owner, documents)
-                                }).clone()
+                                installed_roles
+                                    .get_or_init(|| shadow::installed_role_plan(owner, documents))
+                                    .clone()
                             },
                         )
                     }))

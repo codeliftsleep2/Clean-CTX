@@ -418,8 +418,8 @@ fn direct_class_attributes(
                     .explicitly_targeted_attributes
                     .contains(&(capture.start_byte, capture.end_byte))
                     && !declarations
-                    .type_targeted_attributes
-                    .contains(&(capture.start_byte, capture.end_byte)),
+                        .type_targeted_attributes
+                        .contains(&(capture.start_byte, capture.end_byte)),
                 positional_string: declarations
                     .attribute_strings
                     .get(&(capture.start_byte, capture.end_byte))

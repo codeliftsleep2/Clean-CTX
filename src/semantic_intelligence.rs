@@ -3,14 +3,14 @@
 pub(crate) mod candidates;
 #[cfg(feature = "typescript")]
 pub(crate) mod catalog;
+mod native;
 #[cfg(feature = "typescript")]
 pub(crate) mod recognition;
-mod native;
-pub(crate) use native::{ExactEvidence, Refusal};
 #[cfg(all(feature = "csharp", feature = "dotnet"))]
 pub(crate) use native::csharp;
 #[cfg(feature = "typescript")]
 pub(crate) use native::typescript;
+pub(crate) use native::{ExactEvidence, Refusal};
 
 pub(crate) fn select_exact<'a, Identity: PartialEq + ?Sized, Proof: ?Sized>(
     evidence: Result<ExactEvidence<'a, Identity, Proof>, Refusal>,
@@ -80,7 +80,10 @@ pub(crate) struct WrittenProperty<T> {
 #[cfg(feature = "angular")]
 impl<T> Default for WrittenProperty<T> {
     fn default() -> Self {
-        Self { value: None, competing: false }
+        Self {
+            value: None,
+            competing: false,
+        }
     }
 }
 
@@ -106,7 +109,15 @@ impl<T> WrittenProperty<T> {
 #[path = "tests/semantic_intelligence/exact_selection.rs"]
 mod tests;
 
-#[cfg(all(test, any(feature = "typescript", feature = "csharp", feature = "java", feature = "rust")))]
+#[cfg(all(
+    test,
+    any(
+        feature = "typescript",
+        feature = "csharp",
+        feature = "java",
+        feature = "rust"
+    )
+))]
 #[path = "tests/semantic_intelligence/native_coverage.rs"]
 mod native_coverage;
 

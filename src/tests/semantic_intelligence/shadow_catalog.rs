@@ -180,7 +180,10 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
     write(&config);
     assert!(enrollment(&profile).is_none());
     std::fs::write(&ticket, "3").unwrap();
-    assert_eq!(reader.pin_qualified(owner).err(), Some(Refusal::MissingProof));
+    assert_eq!(
+        reader.pin_qualified(owner).err(),
+        Some(Refusal::MissingProof)
+    );
     std::fs::write(&ticket, "2").unwrap();
     assert_eq!(reader.pin_qualified(owner).err(), Some(Refusal::Stale));
 

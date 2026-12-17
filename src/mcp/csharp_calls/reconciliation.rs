@@ -274,7 +274,10 @@ impl McpState {
                 skip_set: self.get_skip_set(file),
             });
         }
-        for result in self.semantic_compiler().compile(&self.config, self.pcg.documents.as_ref(), missing) {
+        for result in
+            self.semantic_compiler()
+                .compile(&self.config, self.pcg.documents.as_ref(), missing)
+        {
             let artifact = Arc::new(result.result.map_err(|error| error.to_string())?);
             let current = self
                 .read_source(&result.file_path)

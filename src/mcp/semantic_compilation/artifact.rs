@@ -166,7 +166,7 @@ impl SemanticCompilationArtifact {
             http_facts,
             resolver_registration_scope: _,
             #[cfg(feature = "angular")]
-            angular_role_digest: _,
+                angular_role_digest: _,
             #[cfg(feature = "typescript")]
             typescript_authority,
             identity,
@@ -475,13 +475,15 @@ impl SemanticCompilationArtifact {
             ),
         );
         let aspnet = match actions {
-            Some(actions) => crate::dotnet_meta::semantic::project_resolved_aspnet_edges_with_actions(
-                resolved_classes,
-                self.canonical_owner(),
-                self.source_snapshot(),
-                fidelity,
-                |span, _| actions.contains(&(span.start_byte, span.end_byte)),
-            ),
+            Some(actions) => {
+                crate::dotnet_meta::semantic::project_resolved_aspnet_edges_with_actions(
+                    resolved_classes,
+                    self.canonical_owner(),
+                    self.source_snapshot(),
+                    fidelity,
+                    |span, _| actions.contains(&(span.start_byte, span.end_byte)),
+                )
+            }
             None => crate::dotnet_meta::semantic::project_resolved_aspnet_edges(
                 resolved_classes,
                 self.canonical_owner(),

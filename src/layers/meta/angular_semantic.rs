@@ -152,17 +152,15 @@ pub(super) fn extract_non_testing_edges(
                 let source_id = declaring_path
                     .map(|path| path.to_string_lossy())
                     .unwrap_or_else(|| std::borrow::Cow::Borrowed("<memory>"));
-                edges.extend(
-                    crate::angular_meta::provider_semantics::project_with_role(
-                        &source_id,
-                        source,
-                        class_name,
-                        kind,
-                        evidence.typescript_authority,
-                        native_role,
-                        evidence.typescript_tree,
-                    ),
-                );
+                edges.extend(crate::angular_meta::provider_semantics::project_with_role(
+                    &source_id,
+                    source,
+                    class_name,
+                    kind,
+                    evidence.typescript_authority,
+                    native_role,
+                    evidence.typescript_tree,
+                ));
                 if let Some(path) = declaring_path
                     && let Some(edge) = crate::angular_meta::semantic::component_template_edge(
                         class_name, kind, raw_class, path,

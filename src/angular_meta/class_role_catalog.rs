@@ -1,7 +1,7 @@
 //! Resolve catalog roles from exact written Angular decorator occurrences.
 use super::{
-    CORE, SLOT, ClassKind, DeclarationFacet, DeclarationId, DecoratorFacet, Evidence, Operation,
-    Plan, Refusal, Resolution, Resolved, is_embedded_dispatch, resolve_role_claim, role_evidence,
+    CORE, ClassKind, DeclarationFacet, DeclarationId, DecoratorFacet, Evidence, Operation, Plan,
+    Refusal, Resolution, Resolved, SLOT, is_embedded_dispatch, resolve_role_claim, role_evidence,
 };
 
 type WrittenRole<'a> = Result<Option<(&'a DecoratorFacet, ClassKind)>, Refusal>;
@@ -71,52 +71,68 @@ impl<'native> RolePackages<'native> {
         let mut proved_role_absence = false;
         let declares_roles = plan.declares_classification(SLOT);
         let native_owner = self.admits_owner(&owner.declaration);
-        let results = owner.decorators.iter().enumerate().filter_map(|(index, decorator)| {
-            let endpoint = match &decorator.callee.value {
-                ExpressionValue::Reference(Resolution::Resolved(endpoint)) => endpoint,
-                ExpressionValue::Reference(Resolution::Ambiguous(candidates))
-                    if candidates.iter().any(|candidate| {
-                        plan.contains_slot(CORE, &candidate.name, SLOT)
-                            || declares_roles && is_embedded_dispatch(&candidate.name)
-                    }) =>
-                {
-                    return Some(Err(Refusal::CompetingProof));
-                }
-                _ => {
-                    complete_occurrences = false;
+        let results = owner
+            .decorators
+            .iter()
+            .enumerate()
+            .filter_map(|(index, decorator)| {
+                let endpoint = match &decorator.callee.value {
+                    ExpressionValue::Reference(Resolution::Resolved(endpoint)) => endpoint,
+                    ExpressionValue::Reference(Resolution::Ambiguous(candidates))
+                        if candidates.iter().any(|candidate| {
+                            plan.contains_slot(CORE, &candidate.name, SLOT)
+                                || declares_roles && is_embedded_dispatch(&candidate.name)
+                        }) =>
+                    {
+                        return Some(Err(Refusal::CompetingProof));
+                    }
+                    _ => {
+                        complete_occurrences = false;
+                        return None;
+                    }
+                };
+                if !plan.contains_slot(CORE, &endpoint.name, SLOT) {
+                    if declares_roles && known_predecessor(endpoint) {
+                        absent_dispatches += 1;
+                        proved_role_absence = true;
+                    }
                     return None;
                 }
-            };
-            if !plan.contains_slot(CORE, &endpoint.name, SLOT) {
-                if declares_roles && known_predecessor(endpoint) {
-                    absent_dispatches += 1;
-                    proved_role_absence = true;
-                }
-                return None;
-            }
-            Some(
-                native_owner.and_then(|()| {
-                    resolve_bound_facet_role(plan, self, (facet_index, owner), index, &mut observe)
-                })
-                    .inspect_err(|reason| {
-                        if *reason == Refusal::NoApplicableRule && known_predecessor(endpoint) {
-                            proved_role_absence = true;
-                        }
-                    })
-                    .and_then(|resolved| {
-                        let (claim, retained_origins) = resolved.into_parts();
-                        let role = ClassKind::from_claim(claim)
-                            .ok_or(Refusal::UndeterminedApplicability)?;
-                        occurrences += 1;
-                        origins += retained_origins.count();
-                        Ok((decorator, role))
-                    }),
-            )
-        });
+                Some(
+                    native_owner
+                        .and_then(|()| {
+                            resolve_bound_facet_role(
+                                plan,
+                                self,
+                                (facet_index, owner),
+                                index,
+                                &mut observe,
+                            )
+                        })
+                        .inspect_err(|reason| {
+                            if *reason == Refusal::NoApplicableRule && known_predecessor(endpoint) {
+                                proved_role_absence = true;
+                            }
+                        })
+                        .and_then(|resolved| {
+                            let (claim, retained_origins) = resolved.into_parts();
+                            let role = ClassKind::from_claim(claim)
+                                .ok_or(Refusal::UndeterminedApplicability)?;
+                            occurrences += 1;
+                            origins += retained_origins.count();
+                            Ok((decorator, role))
+                        }),
+                )
+            });
         let (role, duplicated) = reconcile_written_owner(results);
         OwnerSelection {
-            role, occurrences, origins, duplicated, complete_occurrences,
-            absent_dispatches, proved_role_absence,
+            role,
+            occurrences,
+            origins,
+            duplicated,
+            complete_occurrences,
+            absent_dispatches,
+            proved_role_absence,
         }
     }
 
@@ -126,10 +142,16 @@ impl<'native> RolePackages<'native> {
             owner.source_hash == authority.source_hash
         } else {
             let sources = self.retained_sources.get_or_insert_with(|| {
-                authority.witnesses.iter().filter_map(|witness| match witness {
-                    super::Witness::Content { path, hash } => Some((path.as_path(), hash.as_str())),
-                    _ => None,
-                }).collect()
+                authority
+                    .witnesses
+                    .iter()
+                    .filter_map(|witness| match witness {
+                        super::Witness::Content { path, hash } => {
+                            Some((path.as_path(), hash.as_str()))
+                        }
+                        _ => None,
+                    })
+                    .collect()
             });
             sources.contains(&(owner.source.as_path(), owner.source_hash.as_str()))
         };
@@ -151,10 +173,17 @@ pub(crate) fn resolve_written_role<'a, Claim: Eq>(
     if owner.source != authority.source || owner.source_hash != authority.source_hash {
         return Err(Refusal::DifferentIdentity);
     }
-    let index = authority.declaration_facets
+    let index = authority
+        .declaration_facets
         .binary_search_by(|facet| facet.declaration.cmp(owner))
         .map_err(|_| Refusal::MissingProof)?;
-    resolve_facet_role(plan, packages, (index, &authority.declaration_facets[index]), decorator_index, observe)
+    resolve_facet_role(
+        plan,
+        packages,
+        (index, &authority.declaration_facets[index]),
+        decorator_index,
+        observe,
+    )
 }
 
 #[cfg(test)]
@@ -166,10 +195,18 @@ pub(crate) fn resolve_facet_role<'a, Claim: Eq>(
     observe: impl FnMut(&str, Result<Evidence, Refusal>),
 ) -> Result<Resolved<'a, Claim>, Refusal> {
     let authority = packages.operation.authority();
-    if facet.declaration.source != authority.source || facet.declaration.source_hash != authority.source_hash {
+    if facet.declaration.source != authority.source
+        || facet.declaration.source_hash != authority.source_hash
+    {
         return Err(Refusal::DifferentIdentity);
     }
-    resolve_bound_facet_role(plan, packages, (facet_index, facet), decorator_index, observe)
+    resolve_bound_facet_role(
+        plan,
+        packages,
+        (facet_index, facet),
+        decorator_index,
+        observe,
+    )
 }
 
 fn resolve_bound_facet_role<'a, Claim: Eq>(
@@ -265,4 +302,3 @@ fn reconcile_written_owner<'a>(
         result => (result.map(|role| written.zip(role)), false),
     }
 }
-

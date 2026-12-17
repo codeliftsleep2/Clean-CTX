@@ -288,8 +288,12 @@ fn issue_192_mvc_action_plan_changes_only_semantic_compatibility() {
         validate_semantic(&historical, &admitted),
         Err(CompatibilityFailure::StructuralSnapshotIncoherence { .. })
     ));
-    admitted.semantic_config.dotnet.as_mut().unwrap().mvc_action_plan =
-        Some(MvcActionPlanIdentity::Withheld);
+    admitted
+        .semantic_config
+        .dotnet
+        .as_mut()
+        .unwrap()
+        .mvc_action_plan = Some(MvcActionPlanIdentity::Withheld);
     assert!(validate_canonical(&historical, &admitted).is_ok());
     assert_eq!(
         validate_semantic(&historical, &admitted).unwrap_err(),

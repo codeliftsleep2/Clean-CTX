@@ -18,8 +18,7 @@ pub(super) fn direct_methods(
                 matches!(
                     nested.name.as_str(),
                     "class.root" | "struct.root" | "record.root" | "interface.root"
-                )
-                    && nested.start_byte > owner.start_byte
+                ) && nested.start_byte > owner.start_byte
                     && nested.end_byte < owner.end_byte
                     && contains(nested, capture)
             })
@@ -78,8 +77,8 @@ fn direct_method_attributes(
                     .explicitly_targeted_attributes
                     .contains(&(capture.start_byte, capture.end_byte))
                     && !declarations
-                    .method_targeted_attributes
-                    .contains(&(capture.start_byte, capture.end_byte)),
+                        .method_targeted_attributes
+                        .contains(&(capture.start_byte, capture.end_byte)),
             })
         })
         .collect()

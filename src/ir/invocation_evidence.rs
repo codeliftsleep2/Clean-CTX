@@ -36,7 +36,12 @@ pub(crate) struct PositionalArguments<'a, T, Expands> {
 #[cfg(feature = "angular")]
 impl<'a, T, Expands: FnMut(&T) -> bool> PositionalArguments<'a, T, Expands> {
     pub(crate) fn new(arguments: &'a [T], expands: Expands) -> Self {
-        Self { arguments, expands, confirmed: 0, blocked: false }
+        Self {
+            arguments,
+            expands,
+            confirmed: 0,
+            blocked: false,
+        }
     }
 
     pub(crate) fn get(&mut self, index: usize) -> Option<&'a T> {

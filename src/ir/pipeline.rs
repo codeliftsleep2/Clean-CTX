@@ -95,7 +95,8 @@ pub struct PassContext {
     #[cfg(feature = "typescript")]
     pub(crate) typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
     #[cfg(feature = "angular")]
-    pub(crate) installed_angular_roles: Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    pub(crate) installed_angular_roles:
+        Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
     /// The core instruction stream (pure facts)
     pub instructions: Vec<CoreOp>,
     /// Language-specific context

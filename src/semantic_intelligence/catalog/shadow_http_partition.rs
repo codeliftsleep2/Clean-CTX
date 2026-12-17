@@ -109,13 +109,18 @@ impl ConsultedPartition<'_> {
     }
 
     #[cfg(feature = "java")]
-    pub(super) fn jvm_project_revision(self, bucket_revision: &str, runtime_revision: &str) -> Option<ProjectPartitionRevision> {
+    pub(super) fn jvm_project_revision(
+        self,
+        bucket_revision: &str,
+        runtime_revision: &str,
+    ) -> Option<ProjectPartitionRevision> {
         let CandidateScope::JvmTarget {
             workspace,
             file,
             target,
             ..
-        } = self.scope else {
+        } = self.scope
+        else {
             return None;
         };
         let mut stamp = ProjectPartitionRevision {

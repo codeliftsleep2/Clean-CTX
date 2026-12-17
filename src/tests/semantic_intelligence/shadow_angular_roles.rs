@@ -63,8 +63,7 @@ import {Component as Foreign} from './foreign';
     .unwrap();
     let work = crate::work_observations_af_perf_002::snapshot();
     assert_eq!(
-        work.angular_composition_target_roles,
-        3,
+        work.angular_composition_target_roles, 3,
         "three exact targets supply four relationships",
     );
     assert_eq!(
@@ -181,19 +180,36 @@ import {Component as Foreign} from './foreign';
         scope: shadow.scope.clone(),
         dependencies: vec![dependency.clone()],
     };
-    compiler.add_language_layer(Box::new(crate::ir::layers::typescript::TypeScriptLayer::new()));
+    compiler.add_language_layer(Box::new(
+        crate::ir::layers::typescript::TypeScriptLayer::new(),
+    ));
     let compile_installed = |compiler: &mut crate::ir::compiler::IRCompiler| {
         compiler.typescript_authority = Some(artifact.typescript_authority().clone());
         compiler.installed_angular_roles = Some(installed.clone());
         let (language, query) = crate::compression::language::language_for_extension("ts").unwrap();
-        compiler.compile_focused(source, canonical, Some(canonical), language, query, Fidelity::High, None, None).unwrap();
+        compiler
+            .compile_focused(
+                source,
+                canonical,
+                Some(canonical),
+                language,
+                query,
+                Fidelity::High,
+                None,
+                None,
+            )
+            .unwrap();
     };
     compile_installed(&mut compiler);
     assert!(!compiler.semantic_edges.iter().any(|edge| {
-        edge.layer == "angular" && edge.subject.entity_type == "Component" && edge.subject.name == "Panel"
+        edge.layer == "angular"
+            && edge.subject.entity_type == "Component"
+            && edge.subject.name == "Panel"
     }));
     assert!(compiler.semantic_edges.iter().any(|edge| {
-        edge.layer == "angular" && edge.subject.entity_type == "Directive" && edge.subject.name == "Behavior"
+        edge.layer == "angular"
+            && edge.subject.entity_type == "Directive"
+            && edge.subject.name == "Behavior"
     }));
     assert!(compiler.semantic_dependencies.contains(&dependency));
     std::fs::write(&role_witness, "superseded").unwrap();
@@ -201,7 +217,12 @@ import {Component as Foreign} from './foreign';
     assert!(!compiler.semantic_edges.iter().any(|edge| {
         edge.layer == "angular" && matches!(edge.subject.entity_type, "Component" | "Directive")
     }));
-    assert!(compiler.semantic_edges.iter().any(|edge| edge.subject.domain == "builtin"));
+    assert!(
+        compiler
+            .semantic_edges
+            .iter()
+            .any(|edge| edge.subject.domain == "builtin")
+    );
     let results = shadow
         .compare(
             artifact.typescript_authority(),
@@ -247,8 +268,11 @@ import {Component as Foreign} from './foreign';
     assert_eq!(observed.competing, results.competing);
     assert_eq!(observed.agreed, results.agreed);
     let mut removed_ambiguous = ambiguous.clone();
-    let contested = removed_ambiguous.declaration_facets.iter_mut()
-        .find(|facet| facet.declaration == owner).unwrap();
+    let contested = removed_ambiguous
+        .declaration_facets
+        .iter_mut()
+        .find(|facet| facet.declaration == owner)
+        .unwrap();
     let ExpressionValue::Reference(Resolution::Ambiguous(candidates)) =
         &mut contested.decorators[1].callee.value
     else {
@@ -259,10 +283,17 @@ import {Component as Foreign} from './foreign';
     competing.start += 1;
     candidates.push(competing);
     let mut without_directive = package.clone();
-    without_directive.rules.retain(|rule| rule.export != "Directive");
+    without_directive
+        .rules
+        .retain(|rule| rule.export != "Directive");
     shadow.active.plan = Arc::new(compile(without_directive));
-    let observed = shadow.compare(&removed_ambiguous, source, artifact.semantic_edges()).unwrap();
-    assert_eq!(observed.competing, 1, "a retired dispatch cannot settle a competing native identity");
+    let observed = shadow
+        .compare(&removed_ambiguous, source, artifact.semantic_edges())
+        .unwrap();
+    assert_eq!(
+        observed.competing, 1,
+        "a retired dispatch cannot settle a competing native identity"
+    );
     shadow.active.plan = Arc::new(compile(package.clone()));
     let mut duplicate = artifact.typescript_authority().clone();
     let panel = duplicate
@@ -307,17 +338,28 @@ import {Component as Foreign} from './foreign';
     let mut enrolled_peer = artifact.semantic_edges().to_vec();
     let mut peer_edge = enrolled_peer
         .iter()
-        .find(|edge| edge.relation == crate::layers::meta::semantic::SemanticRelation::DeclaresInModule)
+        .find(|edge| {
+            edge.relation == crate::layers::meta::semantic::SemanticRelation::DeclaresInModule
+        })
         .unwrap()
         .clone();
-    let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &mut peer_edge.object.canonical else {
+    let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &mut peer_edge.object.canonical
+    else {
         panic!("expected a source-owned Angular declaration");
     };
     declaration.source = root.join("foreign.ts");
     enrolled_peer.push(peer_edge);
-    let compared = shadow.compare(artifact.typescript_authority(), source, &enrolled_peer).unwrap();
-    assert_eq!(compared.relationships.unresolved, results.relationships.unresolved + 1);
-    assert_eq!(compared.relationships.missing, results.relationships.missing);
+    let compared = shadow
+        .compare(artifact.typescript_authority(), source, &enrolled_peer)
+        .unwrap();
+    assert_eq!(
+        compared.relationships.unresolved,
+        results.relationships.unresolved + 1
+    );
+    assert_eq!(
+        compared.relationships.missing,
+        results.relationships.missing
+    );
     let mut shifted = artifact.semantic_edges().to_vec();
     let site = shifted
         .iter_mut()
@@ -393,8 +435,11 @@ import {Component as Foreign} from './foreign';
     assert_eq!(removed.relationships.missing, 0);
     assert!(removed.uncovered_fields.is_empty());
     let mut incomplete = artifact.typescript_authority().clone();
-    let label = incomplete.declaration_facets.iter_mut()
-        .find(|facet| facet.declaration.name == "Label").unwrap();
+    let label = incomplete
+        .declaration_facets
+        .iter_mut()
+        .find(|facet| facet.declaration.name == "Label")
+        .unwrap();
     let mut unresolved = label.decorators[0].clone();
     unresolved.callee.value =
         ExpressionValue::Reference(Resolution::Unresolved("missing runtime binding".into()));
@@ -406,7 +451,9 @@ import {Component as Foreign} from './foreign';
     assert_eq!(unresolved.different + 1, removed.different);
 
     let mut without_module = package.clone();
-    without_module.rules.retain(|rule| rule.export != "NgModule");
+    without_module
+        .rules
+        .retain(|rule| rule.export != "NgModule");
     shadow.active.plan = Arc::new(compile(without_module));
     let removed_module = shadow
         .compare(
@@ -546,41 +593,8 @@ import {Component as Foreign} from './foreign';
     assert_eq!(uncovered.relationships.agreed, 1);
     assert_eq!(uncovered.relationships.unresolved, 3);
     assert_eq!(uncovered.relationships.missing, 0);
-    let authority = artifact.typescript_authority();
-    let recapture = |fields: &BTreeSet<String>| {
-        assert_eq!(
-            fields.iter().map(String::as_str).collect::<Vec<_>>(),
-            ["uncapturedProfileField"]
-        );
-        authority.recapture_with_fields(source, &scopes, None, fields, None)
-    };
-    let work = || crate::work_observations_af_perf_002::snapshot().angular_catalog_graph_comparisons;
-    let before = work();
-    let admitted = shadow
-        .compare_with_acquisition(authority, source, artifact.semantic_edges(), recapture)
-        .unwrap();
-    assert!(admitted.recapture_attempted && admitted.recapture_admitted);
-    assert_eq!(work() - before, 1);
-    assert_eq!(
-        (admitted.agreed, admitted.competing, admitted.unresolved),
-        (5, 1, 1)
-    );
-    assert_eq!(admitted.uncovered_boolean_demands, 0);
-    assert!(!authority.covers_acquisition(
-        crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
-        &["uncapturedProfileField"],
-        &[],
-    ));
-
-    let before = work();
-    let refused = shadow
-        .compare_with_acquisition(authority, source, artifact.semantic_edges(), |fields| {
-            let mut extended = recapture(fields)?;
-            extended.declaration_facets.clear();
-            Some(extended)
-        })
-        .unwrap();
-    assert!(refused.recapture_attempted && !refused.recapture_admitted);
-    assert_eq!(work() - before, 1);
-    assert_eq!(refused.uncovered_boolean_demands, 3);
+    recapture::check_field_recapture(&shadow, &artifact, source, &scopes);
 }
+
+#[path = "shadow_angular_recapture.rs"]
+mod recapture;

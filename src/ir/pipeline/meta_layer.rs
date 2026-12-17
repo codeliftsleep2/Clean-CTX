@@ -171,7 +171,9 @@ impl IRPass for MetaLayerPass {
         if let Some(roles) = state.installed_angular_roles.as_ref()
             && roles.scope.admits(&file_provenance)
         {
-            state.semantic_dependencies.extend(roles.dependencies.iter().cloned());
+            state
+                .semantic_dependencies
+                .extend(roles.dependencies.iter().cloned());
         }
         Ok(())
     }

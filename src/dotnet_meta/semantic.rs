@@ -210,10 +210,16 @@ pub(crate) fn project_resolved_aspnet_edges(
     source: &str,
     fidelity: Fidelity,
 ) -> Vec<SemanticEdge> {
-    project_resolved_aspnet_edges_with_actions(classes, file, source, fidelity, |span, attributes| {
-        aspnet_http::action_attributes(span, file, attributes)
-            .any(|attribute| aspnet_http_profile::resolved_method(attribute).is_some())
-    })
+    project_resolved_aspnet_edges_with_actions(
+        classes,
+        file,
+        source,
+        fidelity,
+        |span, attributes| {
+            aspnet_http::action_attributes(span, file, attributes)
+                .any(|attribute| aspnet_http_profile::resolved_method(attribute).is_some())
+        },
+    )
 }
 
 #[cfg(feature = "csharp")]

@@ -174,7 +174,12 @@ impl TypeScriptAuthority {
         fn bindings(
             authority: &TypeScriptAuthority,
         ) -> impl Iterator<
-            Item = (&DeclarationId, usize, usize, &super::declaration_facets::ExpressionFacet),
+            Item = (
+                &DeclarationId,
+                usize,
+                usize,
+                &super::declaration_facets::ExpressionFacet,
+            ),
         > {
             authority.declaration_facets.iter().flat_map(|facet| {
                 facet

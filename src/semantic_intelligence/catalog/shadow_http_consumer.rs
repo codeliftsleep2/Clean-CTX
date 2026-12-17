@@ -43,10 +43,17 @@ pub(super) fn find_bound_dispatch<'a, T>(
 ) -> Option<T> {
     let bindings = shadow.http_bindings.0.get(&fact.invocation)?;
     let dispatch = dispatch_key(fact);
-    shadow.active.plan.http_slots("@angular/common", &dispatch).filter_map(|(_, output)| {
-        let Output::HttpConsumerToEndpoint(descriptor) = output else { return None };
-        bindings.get(&descriptor.domain_revision)
-    }).find_map(select)
+    shadow
+        .active
+        .plan
+        .http_slots("@angular/common", &dispatch)
+        .filter_map(|(_, output)| {
+            let Output::HttpConsumerToEndpoint(descriptor) = output else {
+                return None;
+            };
+            bindings.get(&descriptor.domain_revision)
+        })
+        .find_map(select)
 }
 
 impl<'a> Observer<'a> {

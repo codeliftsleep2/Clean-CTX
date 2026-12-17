@@ -300,7 +300,9 @@ impl<Claim: Eq> Plan<Claim> {
             .into_iter()
             .flat_map(|exports| exports.values().flatten())
             .map(|(_, slot)| slot)
-            .filter(|slot| self.outputs.get(*slot) == Some(&Output::HttpEndpoint { domain_revision }))
+            .filter(|slot| {
+                self.outputs.get(*slot) == Some(&Output::HttpEndpoint { domain_revision })
+            })
             .collect();
         let mut digest = Sha256::new();
         digest.update(b"mvc-action-plan-v1");
@@ -378,7 +380,12 @@ fn index_definition_revisions(
     let mut rules: BTreeMap<_, _> = package
         .descriptors
         .iter()
-        .filter(|descriptor| matches!(descriptor.output, Output::Classification | Output::HttpEndpoint { .. }))
+        .filter(|descriptor| {
+            matches!(
+                descriptor.output,
+                Output::Classification | Output::HttpEndpoint { .. }
+            )
+        })
         .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
         .collect();
     if rules.is_empty() {

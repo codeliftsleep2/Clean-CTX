@@ -1,8 +1,6 @@
 //! Decode and validate the enrolled Java compiler and build receipts.
 use super::super::reload;
-use super::{
-    Capture, DependencyReceipt, Enrollment, Member, MethodOwner, Occurrence, TypeOwner,
-};
+use super::{Capture, DependencyReceipt, Enrollment, Member, MethodOwner, Occurrence, TypeOwner};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -46,7 +44,11 @@ impl Deployment {
         SemanticDependency::revisions_current(
             std::iter::once(witness)
                 .chain(&self.runtime_witnesses)
-                .chain(self.registrations.iter().flat_map(|row| [&row.image, &row.runtime_configuration]))
+                .chain(
+                    self.registrations
+                        .iter()
+                        .flat_map(|row| [&row.image, &row.runtime_configuration]),
+                )
                 .map(|input| (input.file_path.as_str(), input.source_hash.as_deref())),
         )
     }
@@ -92,67 +94,9 @@ fn hash_valid(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn descriptor_field(input: &str) -> Option<&str> {
-    let field = input.trim_start_matches('[');
-    let tail = field.get(1..)?;
-    match field.as_bytes()[0] {
-        b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => Some(tail),
-        b'L' => {
-            let (name, remaining) = tail.split_once(';')?;
-            (!name.contains(['.', '[', '(', ')']) && name.split('/').all(|part| !part.is_empty()))
-                .then_some(remaining)
-        }
-        _ => None,
-    }
-}
-
-fn descriptor_parameter_matches(mut field: &str, mut erased: &str) -> bool {
-    while let Some(element) = field.strip_prefix('[') {
-        let Some(erased_element) = erased.strip_suffix("[]") else {
-            return false;
-        };
-        field = element;
-        erased = erased_element;
-    }
-    match field {
-        "B" => erased == "byte",
-        "C" => erased == "char",
-        "D" => erased == "double",
-        "F" => erased == "float",
-        "I" => erased == "int",
-        "J" => erased == "long",
-        "S" => erased == "short",
-        "Z" => erased == "boolean",
-        _ => field
-            .strip_prefix('L')
-            .and_then(|name| name.strip_suffix(';'))
-            .is_some_and(|binary| {
-                binary.len() == erased.len()
-                    && binary.bytes().zip(erased.bytes()).all(|(left, right)| {
-                        left == right || (matches!(left, b'/' | b'$') && right == b'.')
-                    })
-            }),
-    }
-}
-
-fn descriptor_valid(descriptor: &str, erased_parameters: &[String]) -> bool {
-    let Some((mut parameters, result)) = descriptor
-        .strip_prefix('(')
-        .and_then(|text| text.split_once(')'))
-    else {
-        return false;
-    };
-    for erased in erased_parameters {
-        let Some(remaining) = descriptor_field(parameters) else {
-            return false;
-        };
-        if !descriptor_parameter_matches(&parameters[..parameters.len() - remaining.len()], erased) {
-            return false;
-        }
-        parameters = remaining;
-    }
-    parameters.is_empty() && (result == "V" || descriptor_field(result) == Some(""))
-}
+#[path = "shadow_java_descriptor.rs"]
+mod descriptor;
+use descriptor::descriptor_valid;
 
 fn witness(path: &str, hash: &str) -> Option<crate::layers::meta::semantic::SemanticDependency> {
     let path = decode_text(path)?;
@@ -234,10 +178,14 @@ impl Capture {
         if deployment.schema != 1
             || deployment.service.trim().is_empty()
             || deployment.compiler_capture_sha256 != capture_revision
-            || self.evaluated_target.as_ref().map(|target| target.identity.as_str())
+            || self
+                .evaluated_target
+                .as_ref()
+                .map(|target| target.identity.as_str())
                 != Some(deployment.target.as_str())
             || (deployment.registrations.is_empty() && deployment.inventory.is_none())
-            || !deployment::matches_capture(self, &deployment.registrations) || !deployment::valid_runtime_witnesses(&deployment.runtime_witnesses)
+            || !deployment::matches_capture(self, &deployment.registrations)
+            || !deployment::valid_runtime_witnesses(&deployment.runtime_witnesses)
             || deployment.registrations.iter().any(|registration| {
                 [&registration.image, &registration.runtime_configuration]
                     .into_iter()
@@ -257,7 +205,11 @@ impl Capture {
             source_hash: Some(format!("{digest:x}")),
         });
         for (index, row) in deployment.registrations.iter().enumerate() {
-            deployment.by_method.entry((row.declaration.start, row.method)).or_default().push(index);
+            deployment
+                .by_method
+                .entry((row.declaration.start, row.method))
+                .or_default()
+                .push(index);
         }
         self.deployment = Some(deployment);
     }
@@ -315,7 +267,11 @@ impl Capture {
         if indexed.len() != self.archives.len() {
             return;
         }
-        if !receipt.inputs.iter().any(|input| self.demand_witness_matches(input)) {
+        if !receipt
+            .inputs
+            .iter()
+            .any(|input| self.demand_witness_matches(input))
+        {
             return;
         }
         if let Some(mut target) = receipt.evaluated_target {
@@ -323,10 +279,15 @@ impl Capture {
                 return;
             }
             for source in &mut target.sources {
-                source.file_path = crate::dictionary::path::canonical_identity_key(&source.file_path);
+                source.file_path =
+                    crate::dictionary::path::canonical_identity_key(&source.file_path);
             }
-            target.sources.sort_unstable_by(|a, b| a.file_path.cmp(&b.file_path));
-            let Ok(bytes) = serde_json::to_vec(&target.sources) else { return };
+            target
+                .sources
+                .sort_unstable_by(|a, b| a.file_path.cmp(&b.file_path));
+            let Ok(bytes) = serde_json::to_vec(&target.sources) else {
+                return;
+            };
             target.membership_revision = crate::cache::content_hash(&bytes);
             self.evaluated_target = Some(target);
         }

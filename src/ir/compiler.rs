@@ -101,7 +101,8 @@ pub struct IRCompiler {
     #[cfg(feature = "typescript")]
     pub(crate) typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
     #[cfg(feature = "angular")]
-    pub(crate) installed_angular_roles: Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    pub(crate) installed_angular_roles:
+        Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
     #[cfg(feature = "angular")]
     pub(crate) angular_role_digest: Option<Option<[u8; 32]>>,
 
@@ -293,9 +294,15 @@ impl IRCompiler {
         {
             ctx.installed_angular_roles = self.installed_angular_roles.take();
             self.angular_role_digest = ctx.installed_angular_roles.as_ref().map(|roles| {
-                roles.plan.as_ref().and_then(|plan| {
-                    plan.classification_revision(crate::angular_meta::class_role_authority::SLOT)
-                }).map(|revision| revision.digest)
+                roles
+                    .plan
+                    .as_ref()
+                    .and_then(|plan| {
+                        plan.classification_revision(
+                            crate::angular_meta::class_role_authority::SLOT,
+                        )
+                    })
+                    .map(|revision| revision.digest)
             });
         }
         ctx.config = self.config.clone();

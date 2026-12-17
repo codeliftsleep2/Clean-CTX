@@ -337,8 +337,12 @@ fn query_options(
             });
         match name.as_deref() {
             Some("read") => read.record(property.child_by_field_name("value")),
-            Some("descendants") if content => descendants.record(property.child_by_field_name("value")),
-            Some("static") if legacy_singular => static_option.record(property.child_by_field_name("value")),
+            Some("descendants") if content => {
+                descendants.record(property.child_by_field_name("value"))
+            }
+            Some("static") if legacy_singular => {
+                static_option.record(property.child_by_field_name("value"))
+            }
             Some(_) => {}
             None => return unsupported(),
         }
@@ -353,22 +357,23 @@ fn query_options(
         declaration["state"] = json!("established");
         declaration
     });
-    let boolean = |field: crate::semantic_intelligence::WrittenProperty<Node<'_>>, duplicate, nonliteral| {
-        field.qualify().map(|result| {
-            let Ok(node) = result else {
-                return unresolved(options, duplicate);
-            };
-            let value = match node.kind() {
-                "true" => true,
-                "false" => false,
-                _ => return unresolved(node, nonliteral),
-            };
-            json!({
-                "state": "established", "value": value,
-                "span": super::angular_host_directives::node_span(node),
+    let boolean =
+        |field: crate::semantic_intelligence::WrittenProperty<Node<'_>>, duplicate, nonliteral| {
+            field.qualify().map(|result| {
+                let Ok(node) = result else {
+                    return unresolved(options, duplicate);
+                };
+                let value = match node.kind() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return unresolved(node, nonliteral),
+                };
+                json!({
+                    "state": "established", "value": value,
+                    "span": super::angular_host_directives::node_span(node),
+                })
             })
-        })
-    };
+        };
     QueryOptions {
         read_token,
         descendants: boolean(
@@ -395,7 +400,8 @@ fn declaration_reference(authority: &TypeScriptAuthority, node: Node<'_>) -> Opt
     }
     let id = crate::semantic_intelligence::established(
         crate::semantic_intelligence::typescript::value_reference(authority, span(node)?),
-    ).ok()?;
+    )
+    .ok()?;
     Some(json!({
         "kind": "declaration", "name": id.name, "file": id.source, "source_hash": id.source_hash,
         "declaration_span": {"start_byte": id.start, "end_byte": id.end},

@@ -1,10 +1,10 @@
 //! Endpoint catalog comparison against compiler evidence.
 use super::{CapturedReference, Evidence};
+use crate::layers::meta::http::{EndpointRecipeTarget, Method};
 use crate::semantic_intelligence::{
     Refusal,
     catalog::{Output, Plan, Resolved, receipt::CatalogClaimReceipt},
 };
-use crate::layers::meta::http::{EndpointRecipeTarget, Method};
 
 const CONTRACT: &str = "docs/architecture/contracts/http-durable-relationships.md";
 const MVC_AUTHORITY_SOURCE: &[u8] =
@@ -20,9 +20,15 @@ pub(crate) fn mvc_action_plan_identity(
         return None;
     }
     let admitted = reader.pin(owner).and_then(|shadow| {
-        shadow.mvc_actions.as_ref().map(|actions| actions.plan_digest)
+        shadow
+            .mvc_actions
+            .as_ref()
+            .map(|actions| actions.plan_digest)
     });
-    Some(admitted.map_or(MvcActionPlanIdentity::Withheld, MvcActionPlanIdentity::Admitted))
+    Some(admitted.map_or(
+        MvcActionPlanIdentity::Withheld,
+        MvcActionPlanIdentity::Admitted,
+    ))
 }
 
 struct PreparedMvcActions {
@@ -47,13 +53,21 @@ impl PreparedMvcActions {
         use crate::layers::meta::semantic::SemanticDependency;
 
         let enrollment = &self.shadow.mvc_actions.as_ref()?.enrollment;
-        let project = self.shadow.evaluated_references.as_ref()?.evaluated
+        let project = self
+            .shadow
+            .evaluated_references
+            .as_ref()?
+            .evaluated
             .project_sources(&enrollment.project, owner)?;
         super::reader()?.with_current(&self.shadow, |ticket_current| {
-            let protected = self.authority.source_dependencies(&self.shadow.workspace, CONTRACT)?;
+            let protected = self
+                .authority
+                .source_dependencies(&self.shadow.workspace, CONTRACT)?;
             let membership_current =
                 crate::mcp::tool_handlers::hydration::csharp_project_membership_is_current(
-                    state, project.project.parent()?, project.sources,
+                    state,
+                    project.project.parent()?,
+                    project.sources,
                 );
             let mut dependencies = self.dependencies.clone();
             dependencies.extend(protected);
@@ -61,8 +75,10 @@ impl PreparedMvcActions {
                 (&left.file_path, &left.source_hash).cmp(&(&right.file_path, &right.source_hash))
             });
             dependencies.dedup();
-            (membership_current && SemanticDependency::all_current(&dependencies) && ticket_current())
-                .then(|| consume(&self.snapshot, &dependencies))
+            (membership_current
+                && SemanticDependency::all_current(&dependencies)
+                && ticket_current())
+            .then(|| consume(&self.snapshot, &dependencies))
         })?
     }
 }
@@ -86,7 +102,9 @@ fn prepare_mvc_actions(
     let enrollment = &admitted.enrollment;
     let action_plan_digest = admitted.plan_digest;
     let references = shadow.evaluated_references.as_ref()?;
-    let project = references.evaluated.project_sources(&enrollment.project, owner)?;
+    let project = references
+        .evaluated
+        .project_sources(&enrollment.project, owner)?;
     if project.sources.len() > state.config.resource_limits.max_workspace_files {
         return None;
     }
@@ -106,7 +124,11 @@ fn prepare_mvc_actions(
         .pcg
         .documents
         .as_ref()?
-        .protected_authority(&shadow.workspace, "AUTH.HTTP_DURABLE_RELATIONSHIPS", CONTRACT)
+        .protected_authority(
+            &shadow.workspace,
+            "AUTH.HTTP_DURABLE_RELATIONSHIPS",
+            CONTRACT,
+        )
         .ok()??;
     if !authority.matches_contract_source(MVC_AUTHORITY_SOURCE) {
         return None;
@@ -114,15 +136,22 @@ fn prepare_mvc_actions(
     let mut actions = BTreeMap::<_, MvcActionClaim>::new();
     let mut dispatch_absences = 0;
     let mut unproved_attributes = 0;
-    for class in classes.iter().filter(|class| is_resolved_aspnet_controller(class)) {
+    for class in classes
+        .iter()
+        .filter(|class| is_resolved_aspnet_controller(class))
+    {
         for method in class.methods.iter().filter(|method| method.file == owner) {
             let mut attributes =
                 aspnet_http::action_attributes(method.span, owner, &method.attributes).peekable();
             if attributes.peek().is_none() {
                 continue;
             }
-            let action =
-                aspnet_http::canonical_action(owner, artifact.source_hash(), method.span, &method.name);
+            let action = aspnet_http::canonical_action(
+                owner,
+                artifact.source_hash(),
+                method.span,
+                &method.name,
+            );
             for attribute in attributes {
                 let proof = match references.qualify_action_method(
                     &shadow.active.plan,
@@ -157,12 +186,14 @@ fn prepare_mvc_actions(
         }
     }
     let mut dependencies = reader.activation_dependencies(&shadow)?;
-    dependencies.extend(verified.into_iter().map(|(path, source_hash)| {
-        SemanticDependency {
-            file_path: path.to_owned(),
-            source_hash,
-        }
-    }));
+    dependencies.extend(
+        verified
+            .into_iter()
+            .map(|(path, source_hash)| SemanticDependency {
+                file_path: path.to_owned(),
+                source_hash,
+            }),
+    );
     Some(PreparedMvcActions {
         shadow,
         authority,
@@ -209,54 +240,74 @@ pub(crate) fn project_mvc_generation(
 
     let owner = artifact.canonical_owner();
     if !super::reader().is_some_and(|reader| reader.mvc_action_enrolled(owner)) {
-        return artifact.project_csharp_generation_semantics_for_fidelity(declarations, classes, fidelity)
+        return artifact
+            .project_csharp_generation_semantics_for_fidelity(declarations, classes, fidelity)
             .map(|edges| (edges, None));
     }
     let prepared = (fidelity != crate::compression::Fidelity::Low)
-        .then(|| prepare_mvc_actions(state, artifact, classes)).flatten();
-    let spans = prepared.as_ref().map(|prepared| prepared.snapshot.action_spans()).unwrap_or_default();
+        .then(|| prepare_mvc_actions(state, artifact, classes))
+        .flatten();
+    let spans = prepared
+        .as_ref()
+        .map(|prepared| prepared.snapshot.action_spans())
+        .unwrap_or_default();
     let projected = artifact.project_csharp_generation_with_actions(
-        declarations, classes, fidelity, Some(&spans),
+        declarations,
+        classes,
+        fidelity,
+        Some(&spans),
     )?;
     let Some(prepared) = prepared else {
         return Ok((projected, None));
     };
-    if !prepared.snapshot.matches_projection(artifact.source_hash(), &projected) {
+    if !prepared
+        .snapshot
+        .matches_projection(artifact.source_hash(), &projected)
+    {
         return Err("Enrolled MVC claims disagree with their projection".into());
     }
     let embedded = tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE)
-        .then(|| crate::dotnet_meta::semantic::project_resolved_aspnet_edges(
-            classes, owner, artifact.source_snapshot(), fidelity,
-        ));
-    prepared.with_current(state, owner, |snapshot, checked_dependencies| {
-        if let Some(embedded) = &embedded {
-        let installed: BTreeSet<_> = projected.iter()
-            .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
-            .map(|edge| (edge.subject.name.as_str(), edge.object.name.as_str()))
-            .collect();
-        let embedded: BTreeSet<_> = embedded.iter()
-            .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
-            .map(|edge| (edge.subject.name.as_str(), edge.object.name.as_str()))
-            .collect();
-        tracing::trace!(
-            target: "clean_ctx::semantic_http",
-            owner,
-            catalog_epoch = prepared.shadow.active.epoch,
-            action_plan_digest = ?snapshot.plan_digest,
-            selected_actions = snapshot.claims.len(),
-            current_dependencies = checked_dependencies.len(),
-            dispatch_absences = prepared.dispatch_absences,
-            unproved_attributes = prepared.unproved_attributes,
-            catalog_only = installed.difference(&embedded).count(),
-            embedded_only = embedded.difference(&installed).count(),
-            catalog_claims = snapshot.claims.iter().flat_map(|action| &action.evidence)
-                .map(|evidence| evidence.claims.len()).sum::<usize>(),
-            "Enrolled MVC action comparison"
-        );
-        }
-        dependencies.extend_from_slice(checked_dependencies);
-        (projected, Some(snapshot.clone()))
-    }).ok_or_else(|| "Enrolled MVC authority changed during reconciliation".to_owned())
+        .then(|| {
+            crate::dotnet_meta::semantic::project_resolved_aspnet_edges(
+                classes,
+                owner,
+                artifact.source_snapshot(),
+                fidelity,
+            )
+        });
+    prepared
+        .with_current(state, owner, |snapshot, checked_dependencies| {
+            if let Some(embedded) = &embedded {
+                let installed: BTreeSet<_> = projected
+                    .iter()
+                    .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
+                    .map(|edge| (edge.subject.name.as_str(), edge.object.name.as_str()))
+                    .collect();
+                let embedded: BTreeSet<_> = embedded
+                    .iter()
+                    .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
+                    .map(|edge| (edge.subject.name.as_str(), edge.object.name.as_str()))
+                    .collect();
+                tracing::trace!(
+                    target: "clean_ctx::semantic_http",
+                    owner,
+                    catalog_epoch = prepared.shadow.active.epoch,
+                    action_plan_digest = ?snapshot.plan_digest,
+                    selected_actions = snapshot.claims.len(),
+                    current_dependencies = checked_dependencies.len(),
+                    dispatch_absences = prepared.dispatch_absences,
+                    unproved_attributes = prepared.unproved_attributes,
+                    catalog_only = installed.difference(&embedded).count(),
+                    embedded_only = embedded.difference(&installed).count(),
+                    catalog_claims = snapshot.claims.iter().flat_map(|action| &action.evidence)
+                        .map(|evidence| evidence.claims.len()).sum::<usize>(),
+                    "Enrolled MVC action comparison"
+                );
+            }
+            dependencies.extend_from_slice(checked_dependencies);
+            (projected, Some(snapshot.clone()))
+        })
+        .ok_or_else(|| "Enrolled MVC authority changed during reconciliation".to_owned())
 }
 
 /// Retained claims are historical evidence until the current owner has reproved them.
@@ -305,7 +356,10 @@ impl MvcActionSnapshot {
             claims.insert((claim.controller.as_str(), source, declaration.name.as_str()));
         }
         let mut projected = BTreeSet::new();
-        for edge in edges.iter().filter(|edge| edge.relation == SemanticRelation::ControllerAction) {
+        for edge in edges
+            .iter()
+            .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
+        {
             let Some(source) = edge.object.file.as_deref() else {
                 return false;
             };
@@ -316,7 +370,11 @@ impl MvcActionSnapshot {
             {
                 return false;
             }
-            projected.insert((edge.subject.name.as_str(), source, edge.object.name.as_str()));
+            projected.insert((
+                edge.subject.name.as_str(),
+                source,
+                edge.object.name.as_str(),
+            ));
         }
         claims == projected
     }
@@ -373,10 +431,15 @@ impl super::ReferenceEvidence {
         checked: &mut Option<bool>,
     ) -> Option<super::EndpointMethodProof<'a>> {
         self.qualify_action_method(
-            plan, ActionProofMode::Relationship(domain_revision), occurrence, sources, verified, checked,
+            plan,
+            ActionProofMode::Relationship(domain_revision),
+            occurrence,
+            sources,
+            verified,
+            checked,
         )
-            .ok()
-            .flatten()
+        .ok()
+        .flatten()
     }
 
     pub(super) fn qualify_action_method<'a>(
@@ -389,7 +452,9 @@ impl super::ReferenceEvidence {
         checked: &mut Option<bool>,
     ) -> Result<Option<super::EndpointMethodProof<'a>>, Refusal> {
         let domain_revision = match mode {
-            ActionProofMode::Relationship(revision) | ActionProofMode::Ordinary(revision) => revision,
+            ActionProofMode::Relationship(revision) | ActionProofMode::Ordinary(revision) => {
+                revision
+            }
         };
         let slots = |identity: &str| {
             method_slots(plan, identity)
@@ -416,12 +481,24 @@ impl super::ReferenceEvidence {
         let reference = reference.ok_or(Refusal::MissingProof)?;
         let identity = reference.attribute.type_name();
         let Some((method, claims)) = reconcile_method_qualified(
-            plan, identity, slots(identity), &reference, matches!(mode, ActionProofMode::Ordinary(_)),
-        )? else {
+            plan,
+            identity,
+            slots(identity),
+            &reference,
+            matches!(mode, ActionProofMode::Ordinary(_)),
+        )?
+        else {
             return Ok(None);
         };
-        let proof = super::EndpointMethodProof { method, claims, reference };
-        let (_, identity) = proof.reference.action_operation.ok_or(Refusal::MissingProof)?;
+        let proof = super::EndpointMethodProof {
+            method,
+            claims,
+            reference,
+        };
+        let (_, identity) = proof
+            .reference
+            .action_operation
+            .ok_or(Refusal::MissingProof)?;
         self.symbols
             .as_ref()
             .ok_or(Refusal::MissingProof)?
@@ -442,7 +519,8 @@ impl super::ReferenceEvidence {
                 .is_some_and(|project| {
                     project.target.framework == enrollment.target_framework
                         && project.target.configuration == enrollment.configuration.as_deref()
-                        && project.target.runtime_identifier == enrollment.runtime_identifier.as_deref()
+                        && project.target.runtime_identifier
+                            == enrollment.runtime_identifier.as_deref()
                 })
     }
 }

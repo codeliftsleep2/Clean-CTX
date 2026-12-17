@@ -27,7 +27,11 @@ pub(super) fn project_endpoint<'a>(
     dependency: &ResolvedDependency,
     domain: Option<u64>,
     retain_claim: bool,
-    mut selected: impl FnMut(EndpointProjection<'a>, &[&'a super::super::super::Origin], Option<CatalogClaimReceipt>),
+    mut selected: impl FnMut(
+        EndpointProjection<'a>,
+        &[&'a super::super::super::Origin],
+        Option<CatalogClaimReceipt>,
+    ),
 ) {
     use crate::layers::meta::http::{EndpointRecipeTarget, RouteShape};
     let target = if occurrence.type_owner.is_some() {

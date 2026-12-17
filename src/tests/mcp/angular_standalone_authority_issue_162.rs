@@ -101,7 +101,9 @@ fn issue_162_standalone_authority_version_mutation_retracts_only_default_eligibi
         },
     )
     .unwrap();
-    let owners: std::collections::BTreeSet<_> = artifact.semantic_edges().iter()
+    let owners: std::collections::BTreeSet<_> = artifact
+        .semantic_edges()
+        .iter()
         .filter(|edge| {
             edge.relation == crate::layers::meta::semantic::SemanticRelation::ImportsModule
                 && edge.object.name == "Leaf"
@@ -109,7 +111,10 @@ fn issue_162_standalone_authority_version_mutation_retracts_only_default_eligibi
         })
         .map(|edge| edge.subject.name.as_str())
         .collect();
-    assert_eq!(owners, std::collections::BTreeSet::from(["Dashboard", "Summary"]));
+    assert_eq!(
+        owners,
+        std::collections::BTreeSet::from(["Dashboard", "Summary"])
+    );
     assert_eq!(
         crate::work_observations_af_perf_002::snapshot().angular_standalone_target_evaluations,
         1

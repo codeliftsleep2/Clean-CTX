@@ -1,17 +1,24 @@
 use super::super::super::java;
 use super::{
-    Binding, BoundedBuckets, Candidate, CandidateScope, Comparison, HttpPath, Key, Method, Outcome, RouteShape,
-    partitions, select_with_partitions,
+    Binding, BoundedBuckets, Candidate, CandidateScope, Comparison, HttpPath, Key, Method, Outcome,
+    RouteShape, partitions, select_with_partitions,
 };
 
 pub(super) fn index_target<'capture, 'artifact>(
     shadow: &'capture super::Shadow,
     project: &std::path::Path,
     domain: u64,
-    artifacts: impl IntoIterator<Item = &'artifact crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact>,
+    artifacts: impl IntoIterator<
+        Item = &'artifact crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact,
+    >,
     current: &mut std::collections::HashMap<&'artifact str, Option<bool>>,
-) -> Result<BoundedBuckets<Key, Candidate<'capture, java::EndpointOccurrence<'capture>>>, crate::semantic_intelligence::Refusal> {
-    let project = project.to_str().ok_or(crate::semantic_intelligence::Refusal::MissingProof)?;
+) -> Result<
+    BoundedBuckets<Key, Candidate<'capture, java::EndpointOccurrence<'capture>>>,
+    crate::semantic_intelligence::Refusal,
+> {
+    let project = project
+        .to_str()
+        .ok_or(crate::semantic_intelligence::Refusal::MissingProof)?;
     let project = crate::dictionary::path::canonical_identity_key(project);
     let project = std::path::Path::new(&project);
     let mut index = BoundedBuckets::empty();
@@ -23,7 +30,11 @@ pub(super) fn index_target<'capture, 'artifact>(
             domain,
             current.entry(artifact.canonical_owner()).or_default(),
             |(method, shape, evidence)| {
-                index.insert_scoped((method, shape.arity()), (shape, evidence), shadow.http_candidates)
+                index.insert_scoped(
+                    (method, shape.arity()),
+                    (shape, evidence),
+                    shadow.http_candidates,
+                )
             },
         )?;
     }
@@ -39,10 +50,13 @@ pub(super) fn shaped_partition_revision<'a, Evidence, Member: Ord + serde::Seria
         let route = match shape {
             RouteShape::Unqualified => None,
             RouteShape::Fixed(segments) => Some(
-                segments.iter().map(|segment| match segment {
-                    Segment::Literal(text) => Some(*text),
-                    Segment::Parameter => None,
-                }).collect::<Vec<_>>(),
+                segments
+                    .iter()
+                    .map(|segment| match segment {
+                        Segment::Literal(text) => Some(*text),
+                        Segment::Parameter => None,
+                    })
+                    .collect::<Vec<_>>(),
             ),
         };
         (identity(endpoint), route)
@@ -57,7 +71,10 @@ pub(super) fn compare_without_deployment(
     method: Method,
     path: &HttpPath,
     corroborate: impl FnOnce(&java::EndpointOccurrence<'_>, &RouteShape<'_>, &[&str]),
-    mut revision: impl FnMut(Key, &[Candidate<'_, java::EndpointOccurrence<'_>>]) -> (String, Option<String>),
+    mut revision: impl FnMut(
+        Key,
+        &[Candidate<'_, java::EndpointOccurrence<'_>>],
+    ) -> (String, Option<String>),
 ) -> Comparison {
     let mut partitions = [None, None];
     let outcome = select_with_partitions(
@@ -97,6 +114,8 @@ pub(super) fn compare_without_deployment(
             }
         },
     );
-    Comparison { outcome, partitions }
+    Comparison {
+        outcome,
+        partitions,
+    }
 }
-

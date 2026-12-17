@@ -24,9 +24,9 @@ pub(crate) struct RoleDecisions<'source, 'a> {
 
 #[path = "class_role_embedded.rs"]
 mod embedded;
-pub(crate) use embedded::RoleEvidence;
 #[cfg(feature = "angular")]
 pub(crate) use embedded::InstalledRolePlan;
+pub(crate) use embedded::RoleEvidence;
 
 impl<'source, 'a> RoleDecisions<'source, 'a> {
     pub(crate) fn new(source: &'source str, authority: &'a TypeScriptAuthority) -> Self {
@@ -469,22 +469,26 @@ fn select_class_decorator(
     use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 
     let mut refusal = None;
-    let mut recognized = owner.decorators.iter().enumerate().filter_map(|(index, decorator)| {
-        let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
-            refusal.get_or_insert(Refusal::MissingProof);
-            return None;
-        };
-        match role_for(index, resolution) {
-            Ok(kind) => Some((decorator, kind)),
-            Err(Refusal::NoApplicableRule | Refusal::DifferentIdentity) => None,
-            Err(reason) => {
-                if refusal.is_none() || reason == Refusal::CompetingProof {
-                    refusal = Some(reason);
+    let mut recognized = owner
+        .decorators
+        .iter()
+        .enumerate()
+        .filter_map(|(index, decorator)| {
+            let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
+                refusal.get_or_insert(Refusal::MissingProof);
+                return None;
+            };
+            match role_for(index, resolution) {
+                Ok(kind) => Some((decorator, kind)),
+                Err(Refusal::NoApplicableRule | Refusal::DifferentIdentity) => None,
+                Err(reason) => {
+                    if refusal.is_none() || reason == Refusal::CompetingProof {
+                        refusal = Some(reason);
+                    }
+                    None
                 }
-                None
             }
-        }
-    });
+        });
     let Some((decorator, kind)) = recognized.next() else {
         return refusal.map_or(Ok(None), Err);
     };

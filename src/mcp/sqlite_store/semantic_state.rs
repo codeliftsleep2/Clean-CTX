@@ -483,7 +483,10 @@ fn semantic_config_json(
         let mvc_actions = snapshot.authority.mvc_actions.as_ref();
         #[cfg(feature = "csharp")]
         let has_mvc_actions = mvc_actions.is_some()
-            || identities.semantic_config.dotnet.as_ref()
+            || identities
+                .semantic_config
+                .dotnet
+                .as_ref()
                 .is_some_and(|dotnet| dotnet.mvc_action_plan.is_some());
         #[cfg(not(feature = "csharp"))]
         let has_mvc_actions = false;
@@ -509,14 +512,18 @@ fn semantic_config_json(
                         == Some(MvcActionPlanIdentity::Admitted(*actions.plan_digest())) => {}
                 None if snapshot.edges.iter().all(|edge| {
                     SemanticEdge::try_from(edge).is_ok_and(|edge| {
-                        edge.relation != crate::layers::meta::semantic::SemanticRelation::ControllerAction
+                        edge.relation
+                            != crate::layers::meta::semantic::SemanticRelation::ControllerAction
                     })
-                }) => {
+                }) =>
+                {
                     dotnet.mvc_action_plan = Some(MvcActionPlanIdentity::Withheld);
                 }
-                _ => return Err(<serde_json::Error as serde::ser::Error>::custom(
-                    "MVC action publication disagrees with the current catalog plan",
-                )),
+                _ => {
+                    return Err(<serde_json::Error as serde::ser::Error>::custom(
+                        "MVC action publication disagrees with the current catalog plan",
+                    ));
+                }
             }
         }
         serde_json::to_string(&semantic)

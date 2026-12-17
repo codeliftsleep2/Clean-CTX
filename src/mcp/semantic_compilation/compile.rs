@@ -45,7 +45,11 @@ pub(crate) fn compile_source_artifact_in_operation(
     #[cfg(feature = "typescript")] operation: Option<
         std::sync::Arc<crate::ir::typescript_resolution::shared_acquisition::Operation>,
     >,
-    #[cfg(feature = "angular")] installed_roles: impl FnOnce(&str) -> Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    #[cfg(feature = "angular")] installed_roles: impl FnOnce(
+        &str,
+    ) -> Option<
+        crate::angular_meta::class_role_authority::InstalledRolePlan,
+    >,
 ) -> Result<SemanticCompilationArtifact, crate::error::CleanCtxError> {
     #[cfg(test)]
     if let Ok(injected) = TEST_INJECTED_IR_FAILURE.lock()
@@ -102,15 +106,21 @@ pub(crate) fn compile_source_artifact_in_operation(
                     request.source,
                     request.authorized_roots,
                     request.typescript_project,
-                    (crate::angular_meta::module_metadata::DECLARATION_FIELDS,
-                    crate::angular_meta::bootstrap_references::DEMANDED_APIS),
+                    (
+                        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
+                        crate::angular_meta::bootstrap_references::DEMANDED_APIS,
+                    ),
                     operation.clone(),
                 );
             }
             if operation.is_some() {
                 return crate::ir::typescript_resolution::TypeScriptAuthority::capture_in_operation(
-                    path, request.source, request.authorized_roots,
-                    request.typescript_project, (&[], &[]), operation.clone(),
+                    path,
+                    request.source,
+                    request.authorized_roots,
+                    request.typescript_project,
+                    (&[], &[]),
+                    operation.clone(),
                 );
             }
             if let Some(project) = request.typescript_project {
@@ -134,7 +144,10 @@ pub(crate) fn compile_source_artifact_in_operation(
         compiler.set_csharp_declaration_authority(authority.to_vec());
     }
     #[cfg(feature = "angular")]
-    if compiler.typescript_authority.as_ref().is_some_and(|authority| {
+    if compiler
+        .typescript_authority
+        .as_ref()
+        .is_some_and(|authority| {
             authority.declaration_facets.iter().any(|facet| {
                 facet.declaration.source == authority.source && !facet.decorators.is_empty()
             })
@@ -158,16 +171,19 @@ pub(crate) fn compile_source_artifact_in_operation(
         crate::ir::patterns::CompressingPatternRecognizer::new(),
     ));
     #[cfg(feature = "angular")]
-    let shadow = compiler.typescript_authority.as_ref()
-        .filter(|_| compiler.installed_angular_roles.is_none()).and_then(|authority| {
-        crate::semantic_intelligence::catalog::shadow::CompilationShadow::pin(
-            authority,
-            request.canonical_owner,
-            request.authorized_roots,
-            request.typescript_project,
-            operation,
-        )
-    });
+    let shadow = compiler
+        .typescript_authority
+        .as_ref()
+        .filter(|_| compiler.installed_angular_roles.is_none())
+        .and_then(|authority| {
+            crate::semantic_intelligence::catalog::shadow::CompilationShadow::pin(
+                authority,
+                request.canonical_owner,
+                request.authorized_roots,
+                request.typescript_project,
+                operation,
+            )
+        });
     let mut compiled = compiler.compile_focused(
         request.source,
         request.path_alias,

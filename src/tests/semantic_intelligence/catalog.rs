@@ -327,9 +327,9 @@ fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_version
     use crate::angular_meta::class_role_authority::{
         RolePackages, resolve_facet_role, resolve_written_role,
     };
-    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
     use crate::ir::typescript_resolution::Resolution;
     use crate::ir::typescript_resolution::TypeScriptAuthority;
+    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
     use crate::semantic_intelligence::Refusal;
     use crate::semantic_intelligence::typescript::Operation;
 
@@ -496,13 +496,9 @@ fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_version
         (wrong_span, Refusal::MissingProof),
     ] {
         assert_eq!(
-            resolve_written_role(
-                &first.plan,
-                &mut packages,
-                &owner,
-                0,
-                |_, _| panic!("an incompatible owner must not request property proof"),
-            )
+            resolve_written_role(&first.plan, &mut packages, &owner, 0, |_, _| panic!(
+                "an incompatible owner must not request property proof"
+            ),)
             .err(),
             Some(refusal),
         );
@@ -546,7 +542,10 @@ fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_version
         classify(&first.plan, &legacy, "Component").as_deref(),
         Ok("Component")
     );
-    assert_eq!(classify(&first.plan, &current, "Directive"), Err(Refusal::NoApplicableRule));
+    assert_eq!(
+        classify(&first.plan, &current, "Directive"),
+        Err(Refusal::NoApplicableRule)
+    );
     assert_eq!(
         classify(&first.plan, &current, "Component").as_deref(),
         Ok("Component")
@@ -573,13 +572,22 @@ fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_version
         classify(&second.plan, &legacy, "Component").as_deref(),
         Ok("Component")
     );
-    assert_eq!(classify(&second.plan, &legacy, "Directive"), Err(Refusal::NoApplicableRule));
-    assert_eq!(classify(&second.plan, &current, "Component"), Err(Refusal::NoApplicableRule));
+    assert_eq!(
+        classify(&second.plan, &legacy, "Directive"),
+        Err(Refusal::NoApplicableRule)
+    );
+    assert_eq!(
+        classify(&second.plan, &current, "Component"),
+        Err(Refusal::NoApplicableRule)
+    );
     assert_eq!(
         classify(&second.plan, &current, "Directive").as_deref(),
         Ok("Directive")
     );
-    assert_eq!(classify(&first.plan, &current, "Directive"), Err(Refusal::NoApplicableRule));
+    assert_eq!(
+        classify(&first.plan, &current, "Directive"),
+        Err(Refusal::NoApplicableRule)
+    );
     assert_eq!(
         classify(&first.plan, &current, "Component").as_deref(),
         Ok("Component")

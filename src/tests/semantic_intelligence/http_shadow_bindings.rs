@@ -106,7 +106,13 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
             sha256: Sha256::digest(&bytes).into(),
         }
     };
-    endpoint_claim_retirement::check_new_endpoint_identity(&artifact, &classes, &evaluated, &log, receipt.clone());
+    endpoint_claim_retirement::check_new_endpoint_identity(
+        &artifact,
+        &classes,
+        &evaluated,
+        &log,
+        receipt.clone(),
+    );
     let evaluated_pin = pin(&evaluated_file, &evaluated);
     let enrolled = load_references(
         Some(ReferenceEnrollment {
@@ -295,21 +301,38 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     competing.rules.push(contrary);
     let compile_endpoint_plan = |definition| {
         crate::semantic_intelligence::catalog::Plan::compile(
-            [definition, crate::semantic_intelligence::catalog::http_domain_fixture(1)],
+            [
+                definition,
+                crate::semantic_intelligence::catalog::http_domain_fixture(1),
+            ],
             limit,
             limit,
             |claim| Some(claim.to_owned()),
         )
         .unwrap()
     };
-    endpoint_claim_retirement::check_other_endpoint_version(&evidence, &binding, fact, competing.clone(), compile_endpoint_plan);
+    endpoint_claim_retirement::check_other_endpoint_version(
+        &evidence,
+        &binding,
+        fact,
+        competing.clone(),
+        compile_endpoint_plan,
+    );
     let mut equivalent = competing.clone();
     equivalent.rules[1].claim = package.rules[0].claim.clone();
     let conflict = compile_endpoint_plan(competing);
-    assert!(evidence.deployment_matches(
-        &conflict, &binding, fact, (Method::Get, &["orders", "42"]),
-        &mut verified, &mut checked,
-    ).is_none());
+    assert!(
+        evidence
+            .deployment_matches(
+                &conflict,
+                &binding,
+                fact,
+                (Method::Get, &["orders", "42"]),
+                &mut verified,
+                &mut checked,
+            )
+            .is_none()
+    );
     let plan = compile_endpoint_plan(equivalent);
     let proof = evidence
         .deployment_matches(
@@ -321,58 +344,12 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
             &mut checked,
         )
         .unwrap();
-    let legacy = match &proof {
-        DeploymentProof::Clr(legacy) => legacy,
-        #[cfg(feature = "java")]
-        DeploymentProof::Jvm(_) => panic!("the CLR capture must produce the legacy proof"),
-    };
-    assert_eq!(legacy.endpoint_claims.len(), 2);
-    endpoint_claim_retirement::check_endpoint_claim_retirement(&proof, package, compile_endpoint_plan);
-    let legacy_bytes = serde_json::to_vec(legacy).unwrap();
-    assert_eq!(serde_json::to_vec(&proof).unwrap(), legacy_bytes);
-    let restored: DeploymentProof = serde_json::from_slice(&legacy_bytes).unwrap();
-    assert_eq!(restored, proof);
-    #[cfg(feature = "java")]
-    {
-        let image = crate::layers::meta::semantic::SemanticDependency {
-            file_path: "Orders.class".into(),
-            source_hash: Some("a".repeat(64)),
-        };
-        let jvm = DeploymentProof::Jvm(Box::new(JvmDeploymentProof {
-            jvm_registration: JvmRegistration {
-                declaration: binding.destination.clone(),
-                binary_owner: "Orders".into(),
-                method_name: "read".into(),
-                descriptor: "(I)Ljava/lang/String;".into(),
-                method: Method::Get,
-                route_template: "/orders/{id}".into(),
-                image: image.clone(),
-                runtime_configuration: image,
-            },
-            endpoint_claims: legacy.endpoint_claims.clone(),
-            authority_inputs: vec![crate::layers::meta::semantic::SemanticDependency {
-                file_path: "runtime-classpath.txt".into(),
-                source_hash: Some("c".repeat(64)),
-            }],
-        }));
-        let serialized = serde_json::to_value(&jvm).unwrap();
-        let restored: DeploymentProof = serde_json::from_value(serialized.clone()).unwrap();
-        assert!(jvm.reproved_by(&restored));
-        assert!(!jvm.reproved_by(&proof));
-        for field in ["image", "runtime_configuration"] {
-            let mut stale = serialized.clone();
-            stale["jvm_registration"][field]["source_hash"] = serde_json::json!("b".repeat(64));
-            let stale = serde_json::from_value(stale).unwrap();
-            assert!(!jvm.reproved_by(&stale), "{field} revision changed");
-        }
-        let mut stale_classpath = serialized.clone();
-        stale_classpath["authority_inputs"][0]["source_hash"] = serde_json::json!("d".repeat(64));
-        let stale_classpath = serde_json::from_value(stale_classpath).unwrap();
-        assert!(!jvm.reproved_by(&stale_classpath));
-        let mut ambiguous = serialized;
-        ambiguous["registration"] = serde_json::to_value(&legacy.registration).unwrap();
-        assert!(serde_json::from_value::<DeploymentProof>(ambiguous).is_err());
-    }
+    endpoint_claim_retirement::check_endpoint_claim_retirement(
+        &proof,
+        package,
+        compile_endpoint_plan,
+    );
+    deployment_proof_roundtrip::check_roundtrip(&proof, &binding);
     let mut member_recipe = revised.clone();
     member_recipe.rules[0].claim = r#"{"method":"GET","path_members":["path"]}"#.into();
     let member_plan = crate::semantic_intelligence::catalog::Plan::compile(
@@ -411,7 +388,14 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
         revised_plan.http_endpoint_method("POST"),
         Some(Method::Post)
     );
-    endpoint_claim_retirement::check_installed_method(&evidence, &revised_plan, &binding, fact, evaluated_project.sources, true);
+    endpoint_claim_retirement::check_installed_method(
+        &evidence,
+        &revised_plan,
+        &binding,
+        fact,
+        evaluated_project.sources,
+        true,
+    );
     let native = evidence
         .bind_occurrence(
             owner,
@@ -424,14 +408,21 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
         .unwrap();
     for (plan, expected) in [(&plan, Method::Get), (&revised_plan, Method::Post)] {
         let projected = crate::dotnet_meta::semantic::aspnet_http::project_with_verbs(
-            &classes, owner, artifact.source_hash(), artifact.source_snapshot(),
+            &classes,
+            owner,
+            artifact.source_hash(),
+            artifact.source_snapshot(),
             |_, identity, attribute| {
                 (attribute.span == fact.attribute).then_some(())?;
                 let slot = endpoint::method_slots(plan, identity).next()?;
-                endpoint::evaluate(plan, identity, slot, Some(&native)).ok()?.1
+                endpoint::evaluate(plan, identity, slot, Some(&native))
+                    .ok()?
+                    .1
             },
         );
-        let [projected] = projected.as_slice() else { panic!("expected one catalog projection") };
+        let [projected] = projected.as_slice() else {
+            panic!("expected one catalog projection")
+        };
         assert_eq!(projected.method, expected);
         assert_eq!(projected.action, fact.action);
         assert_eq!(projected.template, fact.template);
@@ -519,7 +510,14 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     );
     std::fs::write(peer, b"class Peer {}").unwrap();
     std::fs::write(&evidence_file, "superseded capture").unwrap();
-    endpoint_claim_retirement::check_installed_method(&evidence, &revised_plan, &binding, fact, evaluated_project.sources, false);
+    endpoint_claim_retirement::check_installed_method(
+        &evidence,
+        &revised_plan,
+        &binding,
+        fact,
+        evaluated_project.sources,
+        false,
+    );
     assert!(evidence.bind(owner, fact, &mut HashMap::new()).is_some());
     assert!(
         evidence
@@ -561,55 +559,13 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     std::fs::write(&assembly, b"changed reference image").unwrap();
     assert!(evidence.bind(owner, fact, &mut HashMap::new()).is_none());
 }
-use crate::workspace::scope::WorkspaceScope;
-
-#[test]
-fn semantic_http_shadow_binding_is_exact_scoped_and_unique() {
-    let workspace = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let root = workspace.path();
-    let project = root.join("server");
-    std::fs::create_dir(&project).unwrap();
-    let scope = WorkspaceScope::new(root.to_str(), &[]).unwrap();
-    let consumer = CanonicalInvocation {
-        source: root.join("client.ts"),
-        source_hash: "client-revision".into(),
-        start: 10,
-        end: 25,
-    };
-    let binding = || Binding {
-        consumer: consumer.clone(),
-        destination: CanonicalDeclaration {
-            source: project.join("Api.cs"),
-            source_hash: "server-revision".into(),
-            start: 30,
-            end: 55,
-            name: "Handle".into(),
-            kind: "method_declaration".into(),
-        },
-        project: project.clone(),
-        service: "orders".into(),
-        domain_revision: 3,
-    };
-    let pinned = Bindings::admit(vec![binding()], &scope).unwrap();
-    assert_eq!(
-        pinned.get(&consumer, 3).unwrap().binding.destination,
-        binding().destination
-    );
-    let mut edited = consumer.clone();
-    edited.source_hash.push_str("-edited");
-    assert!(pinned.get(&edited, 3).is_none());
-    assert!(pinned.get(&consumer, 4).is_none());
-    assert!(Bindings::admit(vec![binding(), binding()], &scope).is_none());
-
-    let mut outside = binding();
-    outside.destination.source = other.path().join("Api.cs");
-    assert!(Bindings::admit(vec![outside], &scope).is_none());
-    let mut foreign_project = binding();
-    foreign_project.destination.source = root.join("DifferentProject.cs");
-    assert!(Bindings::admit(vec![foreign_project], &scope).is_none());
-}
+#[path = "http_binding_scope.rs"]
+mod binding_scope;
 
 #[cfg(all(feature = "csharp", feature = "dotnet"))]
 #[path = "http_endpoint_claim_retirement.rs"]
 mod endpoint_claim_retirement;
+
+#[cfg(all(feature = "csharp", feature = "dotnet"))]
+#[path = "http_deployment_proof_roundtrip.rs"]
+mod deployment_proof_roundtrip;

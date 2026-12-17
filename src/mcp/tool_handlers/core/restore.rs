@@ -245,14 +245,25 @@ pub(crate) fn handle_restore_context(id: &Value, params: &Value, state: &McpStat
                         crate::workspace::index::SemanticFidelity::High,
                     ),
                 )
-                .is_ok() && state.prepare_exact_csharp_calls().is_ok());
-            let compile = |path: &str| crate::mcp::tool_helpers::compile_file_ir_candidate(
-                path, canonical.fidelity, state, workspace_root,
-            );
+                .is_ok()
+                    && state.prepare_exact_csharp_calls().is_ok());
+            let compile = |path: &str| {
+                crate::mcp::tool_helpers::compile_file_ir_candidate(
+                    path,
+                    canonical.fidelity,
+                    state,
+                    workspace_root,
+                )
+            };
             if let Ok(consumer) = compile(&durable_path) {
                 // Failed JVM acquisitions stay absent from the target index.
-                let peers: Vec<_> = sources.jvm.iter().filter_map(|source| compile(source).ok()).collect();
-                let batch = http::prepare_restore_artifacts(state, &consumer, &peers, clr_current, sources);
+                let peers: Vec<_> = sources
+                    .jvm
+                    .iter()
+                    .filter_map(|source| compile(source).ok())
+                    .collect();
+                let batch =
+                    http::prepare_restore_artifacts(state, &consumer, &peers, clr_current, sources);
                 if let Some(batch) = batch {
                     batch.reprove_and_commit(state, &owner, &http_observations);
                 }

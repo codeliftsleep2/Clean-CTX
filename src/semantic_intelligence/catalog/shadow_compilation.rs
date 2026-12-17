@@ -10,7 +10,9 @@ use std::{
 };
 
 pub(crate) fn is_role_enrolled(owner: &str) -> bool {
-    http::reader().and_then(|reader| reader.role_scope(owner)).is_some()
+    http::reader()
+        .and_then(|reader| reader.role_scope(owner))
+        .is_some()
 }
 
 pub(crate) fn installed_role_plan(
@@ -26,8 +28,9 @@ pub(crate) fn installed_role_plan(
         let shadow = reader.pin_qualified(owner).ok()?;
         shadow.active.plan.classification_revision(super::SLOT)?;
         let documents = documents?;
-        let started = tracing::enabled!(target: "clean_ctx::semantic_angular", tracing::Level::TRACE)
-            .then(std::time::Instant::now);
+        let started =
+            tracing::enabled!(target: "clean_ctx::semantic_angular", tracing::Level::TRACE)
+                .then(std::time::Instant::now);
         let result = documents.protected_authority(&shadow.workspace, AUTHORITY, CONTRACT);
         if let Some(started) = started {
             tracing::trace!(
@@ -48,14 +51,22 @@ pub(crate) fn installed_role_plan(
         || (None, Vec::new()),
         |(plan, dependencies)| (Some(plan), dependencies),
     );
-    Some(InstalledRolePlan { plan, scope, dependencies })
+    Some(InstalledRolePlan {
+        plan,
+        scope,
+        dependencies,
+    })
 }
 
 pub(crate) fn role_compatibility_digest(owner: &str) -> Option<Option<[u8; 32]>> {
     let reader = http::reader()?;
     reader.role_scope(owner)?;
     Some(reader.pin_qualified(owner).ok().and_then(|shadow| {
-        shadow.active.plan.classification_revision(super::SLOT).map(|revision| revision.digest)
+        shadow
+            .active
+            .plan
+            .classification_revision(super::SLOT)
+            .map(|revision| revision.digest)
     }))
 }
 
@@ -92,7 +103,13 @@ impl<'a> CompilationShadow<'a> {
         if authority.source.to_str() != Some(canonical_owner) {
             return None;
         }
-        match Self::pin_with_reader(http::reader()?, authority, authorized_roots, project, operation) {
+        match Self::pin_with_reader(
+            http::reader()?,
+            authority,
+            authorized_roots,
+            project,
+            operation,
+        ) {
             Ok(pin) => Some(pin),
             Err(Refusal::OutsideScope | Refusal::NoApplicableRule) => None,
             Err(reason) => {
@@ -109,7 +126,9 @@ impl<'a> CompilationShadow<'a> {
         project: Option<&'a Path>,
         operation: Option<Arc<Operation>>,
     ) -> Result<Self, Refusal> {
-        let (root, additional) = authorized_roots.split_first().ok_or(Refusal::OutsideScope)?;
+        let (root, additional) = authorized_roots
+            .split_first()
+            .ok_or(Refusal::OutsideScope)?;
         let additional: Vec<_> = additional
             .iter()
             .filter_map(|path| path.to_str().map(str::to_owned))
@@ -121,7 +140,10 @@ impl<'a> CompilationShadow<'a> {
             .filter(|owner| scope.admits(owner))
             .ok_or(Refusal::OutsideScope)?;
         let shadow = reader.pin_qualified(owner)?;
-        let role_revision = shadow.active.plan.classification_revision(super::SLOT)
+        let role_revision = shadow
+            .active
+            .plan
+            .classification_revision(super::SLOT)
             .ok_or(Refusal::NoApplicableRule)?;
         Ok(Self {
             shadow,

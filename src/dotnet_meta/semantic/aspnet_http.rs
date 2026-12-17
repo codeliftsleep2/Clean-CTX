@@ -156,7 +156,9 @@ fn class_prefix<'a>(
 }
 
 fn absolute_marker(template: &str) -> &str {
-    template.strip_prefix("~/").map_or(template, |_| &template[1..])
+    template
+        .strip_prefix("~/")
+        .map_or(template, |_| &template[1..])
 }
 
 fn normalized_prefix(template: &str) -> Option<&str> {
@@ -231,8 +233,7 @@ pub(crate) fn project_with_verbs<'a>(
     file: &str,
     revision: &str,
     source: &'a str,
-    mut resolve_verb: impl FnMut(CSharpSourceSpan, &str, &CSharpResolvedAttribute)
-        -> Option<Method>,
+    mut resolve_verb: impl FnMut(CSharpSourceSpan, &str, &CSharpResolvedAttribute) -> Option<Method>,
 ) -> Vec<EndpointFact<'a>> {
     project_occurrences(classes, file, revision, source, |action, attribute| {
         let identity =
@@ -240,12 +241,12 @@ pub(crate) fn project_with_verbs<'a>(
         let method = resolve_verb(action, identity, attribute)?;
         Some((identity.to_owned(), method))
     })
-        .map(|(occurrence, (attribute_identity, method))| EndpointFact {
-            occurrence,
-            attribute_identity,
-            method,
-        })
-        .collect()
+    .map(|(occurrence, (attribute_identity, method))| EndpointFact {
+        occurrence,
+        attribute_identity,
+        method,
+    })
+    .collect()
 }
 
 fn project_occurrences<'a, 'input, Evidence>(
@@ -289,47 +290,49 @@ fn project_occurrences<'a, 'input, Evidence>(
             action_attributes(method.span, file, &method.attributes)
                 .map(move |attribute| (method, prefix, exact_fallback, sibling_route, attribute))
         })
-        .filter_map(move |(method, prefix, exact_fallback, sibling_route, attribute)| {
-            let span = attribute.span;
-            let evidence = select(method.span, attribute)?;
-            let action = canonical_action(file, revision, method.span, &method.name);
-            let allows_route_fallback = attribute.without_arguments && exact_fallback;
-            let argument = positional_literal(attribute, file, source).or_else(|| {
-                if !allows_route_fallback {
-                    return None;
-                }
-                let route = sibling_route.filter(|candidate| candidate.span != span)?;
-                positional_literal(route, file, source)
-            });
-            let mut prefix_literal = None;
-            let suffix = argument.map(|(text, _)| text).or_else(|| {
-                (allows_route_fallback && sibling_route.is_none()).then_some("")
-            });
-            let template = suffix.and_then(|suffix| {
-                let suffix = absolute_marker(suffix);
-                if suffix.starts_with('/') {
-                    return (!suffix.starts_with("//")).then_some(Cow::Borrowed(suffix));
-                }
-                let (prefix, span) = prefix?;
-                let prefix = normalized_prefix(prefix)?;
-                prefix_literal = Some(span);
-                Some(Cow::Owned(if suffix.is_empty() {
-                    format!("/{prefix}")
-                } else if prefix.is_empty() {
-                    format!("/{suffix}")
-                } else {
-                    format!("/{prefix}/{suffix}")
-                }))
-            });
-            Some((
-                EndpointOccurrence {
-                    action,
-                    attribute: span,
-                    literal: argument.map(|(_, span)| span),
-                    prefix_literal,
-                    template,
-                },
-                evidence,
-            ))
-        })
+        .filter_map(
+            move |(method, prefix, exact_fallback, sibling_route, attribute)| {
+                let span = attribute.span;
+                let evidence = select(method.span, attribute)?;
+                let action = canonical_action(file, revision, method.span, &method.name);
+                let allows_route_fallback = attribute.without_arguments && exact_fallback;
+                let argument = positional_literal(attribute, file, source).or_else(|| {
+                    if !allows_route_fallback {
+                        return None;
+                    }
+                    let route = sibling_route.filter(|candidate| candidate.span != span)?;
+                    positional_literal(route, file, source)
+                });
+                let mut prefix_literal = None;
+                let suffix = argument
+                    .map(|(text, _)| text)
+                    .or_else(|| (allows_route_fallback && sibling_route.is_none()).then_some(""));
+                let template = suffix.and_then(|suffix| {
+                    let suffix = absolute_marker(suffix);
+                    if suffix.starts_with('/') {
+                        return (!suffix.starts_with("//")).then_some(Cow::Borrowed(suffix));
+                    }
+                    let (prefix, span) = prefix?;
+                    let prefix = normalized_prefix(prefix)?;
+                    prefix_literal = Some(span);
+                    Some(Cow::Owned(if suffix.is_empty() {
+                        format!("/{prefix}")
+                    } else if prefix.is_empty() {
+                        format!("/{suffix}")
+                    } else {
+                        format!("/{prefix}/{suffix}")
+                    }))
+                });
+                Some((
+                    EndpointOccurrence {
+                        action,
+                        attribute: span,
+                        literal: argument.map(|(_, span)| span),
+                        prefix_literal,
+                        template,
+                    },
+                    evidence,
+                ))
+            },
+        )
 }

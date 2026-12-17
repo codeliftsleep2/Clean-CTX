@@ -56,8 +56,7 @@ pub(super) struct SemanticCoverage {
 
 #[cfg(all(feature = "angular", feature = "csharp"))]
 pub(crate) struct ResolvedHttpEndpoints {
-    pub(crate) facts:
-        std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint]>,
+    pub(crate) facts: std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint]>,
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
 }
 

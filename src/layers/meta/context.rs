@@ -72,7 +72,8 @@ pub struct MetaLayerContext<'a> {
     #[cfg(feature = "angular")]
     pub(crate) typescript_tree: Option<&'a tree_sitter::Tree>,
     #[cfg(feature = "angular")]
-    pub(crate) installed_angular_roles: Option<&'a crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    pub(crate) installed_angular_roles:
+        Option<&'a crate::angular_meta::class_role_authority::InstalledRolePlan>,
     #[cfg(feature = "typescript")]
     pub(crate) angular_initializers:
         Option<&'a [crate::angular_meta::inject_evidence::ClassInitializerEvidence]>,

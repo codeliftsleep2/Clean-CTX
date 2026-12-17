@@ -43,8 +43,12 @@ pub(crate) fn restore_project_sources(
         return None;
     }
     let shadow = super::super::reader()?.pin(owner)?;
-    let authority = state.pcg.documents.as_ref()?
-        .protected_authority(&shadow.workspace, AUTHORITY_ID, CONTRACT).ok()??;
+    let authority = state
+        .pcg
+        .documents
+        .as_ref()?
+        .protected_authority(&shadow.workspace, AUTHORITY_ID, CONTRACT)
+        .ok()??;
     let source_limit = state.config.resource_limits.max_workspace_files;
     let mut clr_sources = std::collections::BTreeSet::new();
     let mut jvm_sources = std::collections::BTreeSet::new();
@@ -53,13 +57,16 @@ pub(crate) fn restore_project_sources(
     let mut visited_java_targets = HashSet::new();
     for (is_jvm, target) in observations.iter().filter_map(|observation| {
         let occurrence = observation.owner();
-        if occurrence.source.to_str() != Some(owner) || occurrence.source_hash != revision
+        if occurrence.source.to_str() != Some(owner)
+            || occurrence.source_hash != revision
             || !observation.authority.same_contract(&authority)
         {
             return None;
         }
         let old = &observation.observation;
-        let admitted = shadow.http_bindings.get(occurrence, old.binding.domain_revision)?;
+        let admitted = shadow
+            .http_bindings
+            .get(occurrence, old.binding.domain_revision)?;
         let current = &admitted.binding;
         if &old.binding != current || old.binding_revision != admitted.revision {
             return None;
@@ -100,16 +107,27 @@ pub(crate) fn restore_project_sources(
                 use super::super::super::java;
                 let capture = shadow.java_captures.get(destination)?;
                 let identity = java::target_identity(capture)?;
-                if identity.0 != current.project.as_path() || !visited_java_targets.insert(identity) {
+                if identity.0 != current.project.as_path() || !visited_java_targets.insert(identity)
+                {
                     return None;
                 }
                 java::target_capture_coverage(capture, &shadow.java_captures, source_limit)?;
-                Some((true, java::target_sources(capture).map(str::to_owned).collect()))
+                Some((
+                    true,
+                    java::target_sources(capture).map(str::to_owned).collect(),
+                ))
             }
         }
     }) {
-        if target.iter().all(|owner| shadow.scope.admits(owner) && !state.config.is_excluded(owner)) {
-            if is_jvm { jvm_sources.extend(target); } else { clr_sources.extend(target); }
+        if target
+            .iter()
+            .all(|owner| shadow.scope.admits(owner) && !state.config.is_excluded(owner))
+        {
+            if is_jvm {
+                jvm_sources.extend(target);
+            } else {
+                clr_sources.extend(target);
+            }
         }
         if clr_sources.len() + jvm_sources.len() > source_limit {
             return None;
@@ -161,9 +179,13 @@ pub(crate) fn prepare_restore_artifacts(
 ) -> Option<PreparedBatch> {
     super::super::reader()?.with_current(&sources.shadow, |_| ())?;
     let artifacts: Vec<_> = std::iter::once(consumer).chain(peers).collect();
-    let mut prepared = prepare_artifacts(state, &artifacts, clr_current, Some(sources.shadow), || {
-        artifacts.iter().map(|artifact| artifact.canonical_owner().to_owned()).collect()
-    })?;
+    let mut prepared =
+        prepare_artifacts(state, &artifacts, clr_current, Some(sources.shadow), || {
+            artifacts
+                .iter()
+                .map(|artifact| artifact.canonical_owner().to_owned())
+                .collect()
+        })?;
     prepared.restore_authority = Some(sources.authority);
     Some(prepared)
 }
@@ -177,10 +199,12 @@ fn prepare_artifacts(
 ) -> Option<PreparedBatch> {
     let reader = super::super::reader()?;
     let compiled = compiled.iter().copied();
-    let shadow = pinned.or_else(|| compiled
-        .clone()
-        .filter(|artifact| !artifact.http_requests().is_empty())
-        .find_map(|artifact| reader.pin(artifact.canonical_owner())))?;
+    let shadow = pinned.or_else(|| {
+        compiled
+            .clone()
+            .filter(|artifact| !artifact.http_requests().is_empty())
+            .find_map(|artifact| reader.pin(artifact.canonical_owner()))
+    })?;
     let generation = state.csharp_authority_generation();
     let project = if clr_current {
         demanded_project(compiled.clone(), &shadow).filter(|project| {
@@ -241,20 +265,29 @@ fn prepare_artifacts(
                 .entry(key)
                 .or_insert_with(|| revision.to_owned());
             if let Some(guard) = guard {
-                if membership_guards.iter().any(|prior| Arc::ptr_eq(prior, guard)) {
+                if membership_guards
+                    .iter()
+                    .any(|prior| Arc::ptr_eq(prior, guard))
+                {
                     return;
                 }
                 membership_guards.push(Arc::clone(guard));
             } else {
                 used_clr_project = true;
             }
-            refresh.witnesses.extend(witnesses.iter().filter(|witness| {
-                let revision = (witness.file_path.clone(), witness.source_hash.clone());
-                retained_witnesses.insert(revision)
-            }).cloned());
+            refresh.witnesses.extend(
+                witnesses
+                    .iter()
+                    .filter(|witness| {
+                        let revision = (witness.file_path.clone(), witness.source_hash.clone());
+                        retained_witnesses.insert(revision)
+                    })
+                    .cloned(),
+            );
         },
     );
-    let clr_project = project.filter(|_| used_clr_project)
+    let clr_project = project
+        .filter(|_| used_clr_project)
         .map(|project| (project.project.to_owned(), project.sources.clone()));
     (!contradictory && (!by_owner.is_empty() || !refresh.revisions.is_empty())).then_some(
         PreparedBatch {
@@ -280,8 +313,14 @@ impl PreparedBatch {
             .retain(|source, _| source.to_str() == Some(owner));
         let mut by_slot = HashMap::new();
         for receipt in previous {
-            let eligible = !receipt.observation.consumer_claim.removed_by(&self.shadow.active)
-                && !receipt.observation.deployment.claims_removed_by(&self.shadow.active);
+            let eligible = !receipt
+                .observation
+                .consumer_claim
+                .removed_by(&self.shadow.active)
+                && !receipt
+                    .observation
+                    .deployment
+                    .claims_removed_by(&self.shadow.active);
             by_slot
                 .entry(receipt.slot_key())
                 .and_modify(|entry| *entry = None)
@@ -314,20 +353,29 @@ impl PreparedBatch {
             tracing::trace!(target: "clean_ctx::semantic_http", ?authority, "HTTP publication authority unavailable");
             return;
         };
-        if restore_authority.as_ref().is_some_and(|prior| !prior.same_contract(&authority)) {
+        if restore_authority
+            .as_ref()
+            .is_some_and(|prior| !prior.same_contract(&authority))
+        {
             return;
         }
-        let clr_membership_current = || clr_project.as_ref().is_none_or(|(project, sources)| {
-            project.parent().is_some_and(|root| {
-                crate::mcp::tool_handlers::hydration::csharp_project_membership_is_current(state, root, sources)
+        let clr_membership_current = || {
+            clr_project.as_ref().is_none_or(|(project, sources)| {
+                project.parent().is_some_and(|root| {
+                    crate::mcp::tool_handlers::hydration::csharp_project_membership_is_current(
+                        state, root, sources,
+                    )
+                })
             })
-        });
+        };
         reader.with_current(&shadow, |ticket_current| {
             let clr_generation = clr_project.as_ref().map(|_| generation);
-            let current =
-                || clr_membership_current() && membership_guards.iter().all(|guard| guard())
+            let current = || {
+                clr_membership_current()
+                    && membership_guards.iter().all(|guard| guard())
                     && authority.source_is_current(&shadow.workspace, CONTRACT)
-                    && ticket_current();
+                    && ticket_current()
+            };
             for (owner, observations) in by_owner {
                 if let Some(owner) = owner.to_str() {
                     let receipts: Vec<_> = observations
@@ -362,7 +410,9 @@ impl PreparedBatch {
             if !refresh.revisions.is_empty() {
                 let refresh = || state.refresh_http_partitions(&refresh, &current);
                 if let Some(generation) = clr_generation {
-                    state.csharp_call_authority.with_current_generation(generation, refresh);
+                    state
+                        .csharp_call_authority
+                        .with_current_generation(generation, refresh);
                 } else {
                     refresh();
                 }
@@ -424,12 +474,14 @@ fn demanded_project<'a, 'source>(
     let evidence = shadow.evaluated_references.as_ref()?;
     compiled
         .flat_map(SemanticCompilationArtifact::http_requests)
-        .find_map(|fact| super::super::consumer::find_bound_dispatch(shadow, fact, |admitted| {
-            let binding = &admitted.binding;
-            evidence
-                .evaluated
-                .project_sources(&binding.project, binding.destination.source.to_str()?)
-        }))
+        .find_map(|fact| {
+            super::super::consumer::find_bound_dispatch(shadow, fact, |admitted| {
+                let binding = &admitted.binding;
+                evidence
+                    .evaluated
+                    .project_sources(&binding.project, binding.destination.source.to_str()?)
+            })
+        })
 }
 
 fn retained_project_inputs(

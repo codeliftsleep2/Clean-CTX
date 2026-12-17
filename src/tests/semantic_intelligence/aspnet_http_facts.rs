@@ -151,8 +151,13 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
     let facts = artifact.csharp_http_endpoint_facts(&classes);
     assert_eq!(facts.len(), 21);
     for (name, without_arguments) in [
-        ("Named", false), ("Omitted", true), ("Empty", true), ("Compound", false),
-        ("CommentedEmpty", true), ("LineCommentEmpty", true), ("CommentedNamed", false),
+        ("Named", false),
+        ("Omitted", true),
+        ("Empty", true),
+        ("Compound", false),
+        ("CommentedEmpty", true),
+        ("LineCommentEmpty", true),
+        ("CommentedNamed", false),
     ] {
         let method = classes
             .iter()
@@ -210,7 +215,10 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
         .collect();
     assert_eq!(actions, endpoint_actions);
 
-    let read = facts.iter().find(|fact| fact.action.name == "Read").unwrap();
+    let read = facts
+        .iter()
+        .find(|fact| fact.action.name == "Read")
+        .unwrap();
     let selected_spans = std::collections::BTreeSet::from([(read.action.start, read.action.end)]);
     let project = |spans| {
         artifact
@@ -239,9 +247,11 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
     assert!(selected_edges.iter().any(|edge| {
         edge.relation == SemanticRelation::HasRoute && edge.object.name == "~/api"
     }));
-    assert!(project(&std::collections::BTreeSet::new())
-        .iter()
-        .all(|edge| edge.relation != SemanticRelation::ControllerAction));
+    assert!(
+        project(&std::collections::BTreeSet::new())
+            .iter()
+            .all(|edge| edge.relation != SemanticRelation::ControllerAction)
+    );
 
     let selected = super::project_with_verbs(
         &classes,
@@ -316,20 +326,66 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
             Some(3),
         ),
         ("Named", "GET", None, None, None, None),
-        ("ExplicitMethod", "GET", Some("/explicit"), Some("/explicit"), None, Some(1)),
+        (
+            "ExplicitMethod",
+            "GET",
+            Some("/explicit"),
+            Some("/explicit"),
+            None,
+            Some(1),
+        ),
         ("Omitted", "GET", Some("/api"), None, Some("~/api"), Some(1)),
         ("Empty", "GET", Some("/api"), None, Some("~/api"), Some(1)),
-        ("EmptyTemplate", "GET", Some("/api"), Some(""), Some("~/api"), Some(1)),
-        ("CommentedEmpty", "GET", Some("/api"), None, Some("~/api"), Some(1)),
-        ("LineCommentEmpty", "GET", Some("/api"), None, Some("~/api"), Some(1)),
+        (
+            "EmptyTemplate",
+            "GET",
+            Some("/api"),
+            Some(""),
+            Some("~/api"),
+            Some(1),
+        ),
+        (
+            "CommentedEmpty",
+            "GET",
+            Some("/api"),
+            None,
+            Some("~/api"),
+            Some(1),
+        ),
+        (
+            "LineCommentEmpty",
+            "GET",
+            Some("/api"),
+            None,
+            Some("~/api"),
+            Some(1),
+        ),
         ("CommentedNamed", "GET", None, None, None, None),
         (
-            "SeparateRoute", "GET", Some("/api/elsewhere"),
-            Some("elsewhere"), Some("~/api"), Some(2),
+            "SeparateRoute",
+            "GET",
+            Some("/api/elsewhere"),
+            Some("elsewhere"),
+            Some("~/api"),
+            Some(2),
         ),
         ("CompetingRoutes", "GET", None, None, None, None),
-        ("SharedRoute", "GET", Some("/api/shared"), Some("shared"), Some("~/api"), Some(2)),
-        ("SharedRoute", "POST", Some("/api/shared"), Some("shared"), Some("~/api"), Some(2)),
+        (
+            "SharedRoute",
+            "GET",
+            Some("/api/shared"),
+            Some("shared"),
+            Some("~/api"),
+            Some(2),
+        ),
+        (
+            "SharedRoute",
+            "POST",
+            Some("/api/shared"),
+            Some("shared"),
+            Some("~/api"),
+            Some(2),
+        ),
         ("Compound", "GET", None, None, None, None),
         ("Escaped", "GET", None, None, None, None),
         ("Root", "GET", Some("/"), Some(""), Some(""), Some(0)),

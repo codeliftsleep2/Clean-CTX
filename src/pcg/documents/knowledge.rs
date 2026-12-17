@@ -362,7 +362,10 @@ impl Session {
             == Some("docs/architecture/contracts/angular-class-role-catalog.md")
             && q.id.as_deref() == Some("AUTH.ANGULAR_CLASS_ROLE_CATALOG");
         let retained = if angular_lookup {
-            self.protected_capture.lock().ok().and_then(|mut slot| slot.take())
+            self.protected_capture
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take())
         } else {
             None
         };

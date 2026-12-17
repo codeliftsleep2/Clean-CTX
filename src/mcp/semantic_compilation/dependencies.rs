@@ -180,7 +180,12 @@ impl<'a> CurrentPublication<'a> {
 }
 
 type CurrentParts = (
-    (CompiledIR, Vec<SemanticEdge>, Vec<SemanticDependency>, String),
+    (
+        CompiledIR,
+        Vec<SemanticEdge>,
+        Vec<SemanticDependency>,
+        String,
+    ),
     super::retained::RetainedAuthority,
 );
 
@@ -204,29 +209,42 @@ pub(crate) fn reprove_mvc_snapshot(
             detail: "MVC action claims disagree with the stored projection".into(),
         });
     }
-    let path = path.to_str().ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    let path = path
+        .to_str()
+        .ok_or(CompatibilityFailure::SemanticDependencyStale)?;
     let artifact = crate::mcp::tool_helpers::compile_source_ir_candidate(
-        path, source, loaded.fidelity, state, None,
-    ).map_err(|_| CompatibilityFailure::SemanticDependencyStale)?;
+        path,
+        source,
+        loaded.fidelity,
+        state,
+        None,
+    )
+    .map_err(|_| CompatibilityFailure::SemanticDependencyStale)?;
     if artifact.source_hash() != loaded.source_hash {
         return Err(CompatibilityFailure::SemanticDependencyStale);
     }
     // Cold restore has no published exact-call generation. Reprove the MVC
     // owner against the compiler-backed project witnesses without publishing
     // a provisional generation into the workspace index.
-    let unit = artifact.csharp_resolution_unit()
+    let unit = artifact
+        .csharp_resolution_unit()
         .ok_or(CompatibilityFailure::SemanticDependencyStale)?;
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
     let (classes, _) = resolve_units_and_owner_obligations(
-        std::slice::from_ref(unit), artifact.canonical_owner(), &external,
+        std::slice::from_ref(unit),
+        artifact.canonical_owner(),
+        &external,
     );
     let dependencies = crate::semantic_intelligence::catalog::shadow::http::reprove_mvc_actions(
         state, &artifact, &classes, historical,
-    ).ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    )
+    .ok_or(CompatibilityFailure::SemanticDependencyStale)?;
     loaded.semantic_dependencies.extend(dependencies);
-    loaded.semantic_dependencies.sort_unstable_by(|left, right| {
-        (&left.file_path, &left.source_hash).cmp(&(&right.file_path, &right.source_hash))
-    });
+    loaded
+        .semantic_dependencies
+        .sort_unstable_by(|left, right| {
+            (&left.file_path, &left.source_hash).cmp(&(&right.file_path, &right.source_hash))
+        });
     loaded.semantic_dependencies.dedup();
     loaded.authority.mvc_actions_reproved = true;
     Ok(loaded)

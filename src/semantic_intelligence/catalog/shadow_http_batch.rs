@@ -9,9 +9,9 @@ use crate::{
     semantic_intelligence::{Refusal, candidates::BoundedBuckets},
     workspace::index::ResolvedHttpEndpoints,
 };
-use std::{collections::HashMap, path::Path, sync::Arc};
 #[cfg(all(test, feature = "dotnet"))]
 use std::num::NonZeroUsize;
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[cfg(all(test, feature = "dotnet"))]
 #[path = "../../tests/semantic_intelligence/http_shadow_batch.rs"]
@@ -23,9 +23,11 @@ use partitions::{CandidateScope, ConsultedPartition, Key, ProjectPartitionRevisi
 type Candidate<'a, Evidence> = (RouteShape<'a>, Evidence);
 #[path = "shadow_http_clr_candidates.rs"]
 mod clr_candidates;
-use clr_candidates::{Bucket, ClrCandidate, Endpoints, bucket_revision, embedded_occurrence, index_facts};
 #[cfg(all(test, feature = "dotnet"))]
 use clr_candidates::endpoints;
+use clr_candidates::{
+    Bucket, ClrCandidate, Endpoints, bucket_revision, embedded_occurrence, index_facts,
+};
 type PartitionRevisions<'a> = HashMap<(CandidateScope<'a>, u64, Key), String>;
 
 fn covers_project(scope: CandidateScope<'_>, observed: usize, expected: usize) -> bool {
@@ -60,8 +62,8 @@ fn byte_range(span: super::SourceSpan) -> (usize, usize) {
 
 #[path = "shadow_http_acquisition.rs"]
 mod acquisition;
-pub(crate) use acquisition::{prepare_artifact, prepare_batch, restore_project_sources};
 pub(crate) use acquisition::prepare_restore_artifacts;
+pub(crate) use acquisition::{prepare_artifact, prepare_batch, restore_project_sources};
 
 fn compare_batch<'a>(
     compiled: impl Iterator<Item = &'a SemanticCompilationArtifact> + Clone,
@@ -70,7 +72,12 @@ fn compare_batch<'a>(
     shadow: Arc<Shadow>,
     source_work_limit: usize,
     mut observed: impl FnMut(Outcome, Option<&RelationshipObservation>),
-    mut complete_partition: impl FnMut(&str, &ProjectPartitionRevision, &[SemanticDependency], Option<&super::MembershipGuard>),
+    mut complete_partition: impl FnMut(
+        &str,
+        &ProjectPartitionRevision,
+        &[SemanticDependency],
+        Option<&super::MembershipGuard>,
+    ),
 ) -> (usize, usize, usize, usize) {
     if shadow.http_bindings.0.is_empty() {
         return (0, 0, 0, 0);
@@ -108,7 +115,9 @@ fn compare_batch<'a>(
         let bound: Vec<_> = artifact
             .http_requests()
             .iter()
-            .filter(|fact| super::consumer::find_bound_dispatch(&shadow, fact, |_| Some(())).is_some())
+            .filter(|fact| {
+                super::consumer::find_bound_dispatch(&shadow, fact, |_| Some(())).is_some()
+            })
             .collect();
         if bound.is_empty() {
             continue;
@@ -120,18 +129,25 @@ fn compare_batch<'a>(
         else {
             continue;
         };
-        let demanded: std::collections::HashSet<_> = bound.iter()
+        let demanded: std::collections::HashSet<_> = bound
+            .iter()
             .map(|fact| (fact.invocation.start, fact.invocation.end))
             .collect();
-        let Some(observer) = Observer::with_shadow(shadow.clone(), &view, |span| demanded.contains(&span)) else {
+        let Some(observer) =
+            Observer::with_shadow(shadow.clone(), &view, |span| demanded.contains(&span))
+        else {
             continue;
         };
         invocation_slots += observer.invocations.len();
         for fact in bound {
             let current = || {
-                let hash = manifests.entry(fact.package_manifest.as_path()).or_insert_with(|| {
-                    fact.package_manifest.to_str().and_then(SemanticDependency::read_hash)
-                });
+                let hash = manifests
+                    .entry(fact.package_manifest.as_path())
+                    .or_insert_with(|| {
+                        fact.package_manifest
+                            .to_str()
+                            .and_then(SemanticDependency::read_hash)
+                    });
                 let current = hash.as_deref() == Some(fact.package_manifest_hash.as_str());
                 if !current {
                     tracing::trace!(target: "clean_ctx::semantic_http", invocation_start = fact.invocation.start,
@@ -428,7 +444,12 @@ fn compare_batch<'a>(
         capture_validations = java_capture_current.values().filter(|result| result.is_some()).count(),
         "Java HTTP candidate work"
     );
-    (literal_selections, comparisons, invocation_slots, literal_decodes)
+    (
+        literal_selections,
+        comparisons,
+        invocation_slots,
+        literal_decodes,
+    )
 }
 
 #[cfg(feature = "java")]

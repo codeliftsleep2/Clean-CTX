@@ -32,9 +32,9 @@ impl<'a> Visibility<'a> {
         };
         let mut module_roles = BTreeMap::new();
         let mut is_module = |id: &DeclarationId| {
-            *module_roles
-                .entry(id.clone())
-                .or_insert_with(|| roles::declaration_role(authority, id) == Some(ClassKind::Module))
+            *module_roles.entry(id.clone()).or_insert_with(|| {
+                roles::declaration_role(authority, id) == Some(ClassKind::Module)
+            })
         };
         if module {
             let declarations = result.field(root, "declarations", &mut metadata_current);

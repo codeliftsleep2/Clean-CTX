@@ -86,7 +86,8 @@ impl TypeScriptAuthority {
                 continue;
             }
             for (index, &span) in spans.iter().enumerate() {
-                if span.0 < span.1 && span == (site.start, site.end)
+                if span.0 < span.1
+                    && span == (site.start, site.end)
                     && results[index].replace(site).is_some()
                 {
                     return Err(Refusal::CompetingProof);
