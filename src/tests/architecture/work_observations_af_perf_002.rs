@@ -36,6 +36,7 @@ pub(crate) struct Counts {
     pub spring_detection_parse_bytes: usize,
     pub spring_method_scan_calls: usize,
     pub spring_method_route_decodes: usize,
+    pub spring_class_route_decodes: usize,
     pub spring_method_scan_bytes: usize,
     pub traversal_node_builds: usize,
     pub traversal_source_keys: usize,

@@ -539,6 +539,16 @@ impl MetaLayer for SpringBootMetaLayer {
             semantic_dependencies: Vec::new(),
         }
     }
+
+    fn evaluate_if_applicable(
+        &self,
+        context: &MetaLayerContext<'_>,
+    ) -> Option<MetaLayerEvaluation> {
+        context
+            .spring_applicable
+            .unwrap_or_else(|| self.is_applicable(context.source, context.path, context.config))
+            .then(|| self.evaluate_context(context))
+    }
 }
 
 #[cfg(not(feature = "spring_boot"))]

@@ -88,6 +88,10 @@ impl IRPass for MetaLayerPass {
             .expect("compilation-local evidence matches its source");
         // Some(empty) is authoritative: never reparse a production source.
         context.invocation_evidence = Some(&invocation_view);
+        #[cfg(feature = "spring_boot")]
+        {
+            context.spring_applicable = state.spring_applicable;
+        }
         #[cfg(feature = "angular")]
         {
             context.typescript_tree = state.typescript_tree.as_ref();

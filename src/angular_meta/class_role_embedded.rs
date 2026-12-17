@@ -1,10 +1,14 @@
 use super::{
     ClassKind, DeclarationFacet, DeclarationId, DecoratorFacet, Refusal, TypeScriptAuthority,
-    embedded_endpoint, embedded_role_proof, select_class_decorator,
+    embedded_role_proof, select_class_decorator,
 };
 #[cfg(feature = "angular")]
 use super::{RolePackages, declaration_facet_role};
 use crate::semantic_intelligence::typescript::PackageObservation;
+
+#[cfg(all(test, feature = "angular"))]
+#[path = "../tests/angular_meta/class_role_package_reuse.rs"]
+mod tests;
 
 #[cfg(feature = "angular")]
 #[derive(Clone)]
@@ -115,12 +119,12 @@ impl<'a> RoleEvidence<'a> {
                 role => role,
             };
         }
-        select_class_decorator(owner, |_, resolution| {
-            self.endpoint(embedded_endpoint(resolution)?)
-        })
+        select_class_decorator(owner, |endpoint| self.endpoint(endpoint))
     }
 
     fn endpoint_proof(&mut self, endpoint: &DeclarationId) -> Result<&EndpointProof<'a>, Refusal> {
+        #[cfg(feature = "angular")]
+        let installed_packages = &mut self.installed_packages;
         self.endpoints
             .entry(endpoint.clone())
             .or_insert_with(|| {
@@ -128,6 +132,12 @@ impl<'a> RoleEvidence<'a> {
                 crate::work_observations_af_perf_002::update(|work| {
                     work.angular_embedded_dispatches += 1
                 });
+                #[cfg(feature = "angular")]
+                if let Some(packages) = installed_packages {
+                    let proof = *packages.observation(endpoint)?;
+                    let role = super::classify_embedded_role(endpoint, &proof)?;
+                    return Ok((role, proof));
+                }
                 embedded_role_proof(self.authority, endpoint)
             })
             .as_ref()

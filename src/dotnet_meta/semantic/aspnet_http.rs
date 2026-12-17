@@ -108,12 +108,8 @@ pub(crate) fn retain_occurrences(
     .map(|(occurrence, embedded)| {
         let occurrence = occurrence.into_owned();
         match embedded {
-            Some((identity, method)) => {
-                let fact = EndpointFact {
-                    occurrence,
-                    attribute_identity: identity.to_owned(),
-                    method,
-                };
+            Some(verb) => {
+                let fact = embedded_fact(occurrence, verb);
                 trace_endpoint(&fact);
                 RetainedEndpoint::Embedded(fact)
             }
@@ -175,13 +171,26 @@ pub(crate) fn project<'a>(
     revision: &str,
     source: &'a str,
 ) -> Vec<EndpointFact<'a>> {
-    let facts = project_with_verbs(classes, file, revision, source, |_, identity, _| {
-        aspnet_http_profile::method_for_identity(identity).map(|(_, method)| method)
-    });
+    let facts: Vec<_> = project_occurrences(classes, file, revision, source, |_, attribute| {
+        aspnet_http_profile::resolved_method(attribute)
+    })
+    .map(|(occurrence, verb)| embedded_fact(occurrence, verb))
+    .collect();
     for fact in &facts {
         trace_endpoint(fact);
     }
     facts
+}
+
+fn embedded_fact<'a>(
+    occurrence: EndpointOccurrence<'a>,
+    (identity, method): (&str, Method),
+) -> EndpointFact<'a> {
+    EndpointFact {
+        occurrence,
+        attribute_identity: identity.to_owned(),
+        method,
+    }
 }
 
 pub(crate) fn action_attributes<'a>(
@@ -228,6 +237,7 @@ fn trace_endpoint(fact: &EndpointFact<'_>) {
     );
 }
 
+#[cfg(test)]
 pub(crate) fn project_with_verbs<'a>(
     classes: &[CSharpResolvedClass],
     file: &str,

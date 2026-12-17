@@ -1,6 +1,6 @@
 //! Field-level Spring annotation parsing.
 
-use super::AnnotationKind;
+use super::{AnnotationKind, next_written_annotation};
 use crate::meta_util::consume_call_expression;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,23 +15,10 @@ pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField> {
     let bytes = body.as_bytes();
     let mut cursor = 0;
 
-    while cursor < bytes.len() {
-        if bytes[cursor] != b'@' {
-            cursor += 1;
+    while let Some(kind) = next_written_annotation(body, &mut cursor) {
+        if !matches!(kind, AnnotationKind::Autowired | AnnotationKind::Value) {
             continue;
         }
-        cursor += 1;
-        let name_start = cursor;
-        while cursor < bytes.len()
-            && (bytes[cursor].is_ascii_alphanumeric() || matches!(bytes[cursor], b'_' | b'$'))
-        {
-            cursor += 1;
-        }
-        let kind = match &body[name_start..cursor] {
-            "Autowired" => AnnotationKind::Autowired,
-            "Value" => AnnotationKind::Value,
-            _ => continue,
-        };
 
         cursor = skip_whitespace(bytes, cursor);
         if cursor < bytes.len() && bytes[cursor] == b'(' {

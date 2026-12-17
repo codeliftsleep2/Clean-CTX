@@ -67,9 +67,28 @@ pub(crate) fn evaluate_captures(
             edges.extend(semantic::project_edges(&capture, fidelity));
         }
     } else {
-        block = run_meta_layer_for_applicable_source(marker_captures, fidelity).unwrap_or_default();
+        // The two views may overlap without having identical membership or order.
+        // Reuse written evidence by exact capture text while preserving both
+        // output sequences and repeated occurrences.
+        let mut captures = std::collections::HashMap::new();
+        for text in marker_captures {
+            let capture = captures
+                .entry(text.as_str())
+                .or_insert_with(|| annotations::Capture::new(text));
+            if let Some(result) = capture
+                .as_ref()
+                .and_then(|capture| annotations::project_annotations(capture, fidelity))
+            {
+                block.lines.extend(result.lines);
+            }
+        }
         for (_, text) in semantic_captures {
-            edges.extend(semantic::extract_spring_semantic_edges(text, fidelity));
+            let capture = captures
+                .entry(text.as_str())
+                .or_insert_with(|| annotations::Capture::new(text));
+            if let Some(capture) = capture.as_ref() {
+                edges.extend(semantic::project_edges(capture, fidelity));
+            }
         }
     }
     (block, edges)
@@ -154,7 +173,7 @@ pub fn run_meta_layer(
     run_meta_layer_for_applicable_source(class_captures, fidelity)
 }
 
-pub(crate) fn run_meta_layer_for_applicable_source(
+fn run_meta_layer_for_applicable_source(
     class_captures: &[String],
     fidelity: Fidelity,
 ) -> Option<MetaBlock> {

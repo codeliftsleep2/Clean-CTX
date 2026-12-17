@@ -22,7 +22,7 @@ mod ci_runtime_query_tests;
 mod csharp;
 pub(crate) use csharp::CSharpDeclarationInputs;
 mod typescript;
-use csharp::{apply_csharp_declaration_names, emit_csharp_class_base_type};
+use csharp::emit_csharp_class_base_type;
 
 /// Pass 1: Core IR emission from tree-sitter captures.
 pub struct CoreIRPass;
@@ -65,6 +65,12 @@ impl IRPass for CoreIRPass {
         // call facts are captured by the walk that already parses the file.
         let retain_typescript_tree = query_string == crate::queries::TS_QUERY
             && crate::compression::language::safe_typescript_language().as_ref() == Some(&language);
+        #[cfg(feature = "spring_boot")]
+        let spring_java = if query_string == crate::queries::JAVA_QUERY {
+            crate::compression::language::safe_java_language().filter(|java| java == &language)
+        } else {
+            None
+        };
         let (mut captures, tree) = run_core_capture_pipeline_with_tree(
             language,
             &query_string,
@@ -90,24 +96,16 @@ impl IRPass for CoreIRPass {
             pass_name: self.name().to_string(),
             message: format!("capture pipeline error: {error}"),
         })?;
+        #[cfg(feature = "spring_boot")]
+        {
+            state.spring_applicable = spring_java.as_ref().map(|java| {
+                crate::spring_meta::detect::is_spring_java_capture(&source, java, &tree)
+            });
+        }
         state.typescript_tree = retain_typescript_tree.then_some(tree);
 
         if query_string == crate::queries::CS_QUERY {
-            apply_csharp_declaration_names(&mut captures);
-            state.csharp_declarations.collect_class_arities(&captures);
-            state
-                .csharp_declarations
-                .collect_attribute_evidence(&captures);
-            captures.retain(|capture| {
-                !capture.name.starts_with("csharp.attribute_string")
-                    && capture.name != "csharp.attribute_explicit_target"
-                    && capture.name != "csharp.attribute_method_target"
-                    && capture.name != "csharp.attribute_type_target"
-                    && capture.name != "csharp.attribute_without_arguments"
-                    && capture.name != "_attribute_arguments"
-                    && capture.name != "csharp.method_attribute_owner"
-                    && capture.name != "csharp.class_attribute_owner"
-            });
+            state.csharp_declarations.prepare_captures(&mut captures);
         }
         if query_string == crate::queries::TS_QUERY {
             typescript::apply_declaration_names(&mut captures);

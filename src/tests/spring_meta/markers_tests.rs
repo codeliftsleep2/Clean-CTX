@@ -101,7 +101,7 @@ fn test_expand_phi_in_line_partial() {
 }
 
 #[test]
-fn test_phi_line_kind_from_token() {
+fn spring_marker_kind_from_token() {
     assert_eq!(
         PhiLineKind::from_token("Φrest"),
         Some(PhiLineKind::RestController)

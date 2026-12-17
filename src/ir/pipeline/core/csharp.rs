@@ -17,6 +17,22 @@ pub(crate) struct CSharpDeclarationInputs {
 }
 
 impl CSharpDeclarationInputs {
+    pub(super) fn prepare_captures(&mut self, captures: &mut Vec<CapturedNode>) {
+        apply_csharp_declaration_names(captures);
+        self.collect_class_arities(captures);
+        self.collect_attribute_evidence(captures);
+        captures.retain(|capture| {
+            !capture.name.starts_with("csharp.attribute_string")
+                && capture.name != "csharp.attribute_explicit_target"
+                && capture.name != "csharp.attribute_method_target"
+                && capture.name != "csharp.attribute_type_target"
+                && capture.name != "csharp.attribute_without_arguments"
+                && capture.name != "_attribute_arguments"
+                && capture.name != "csharp.method_attribute_owner"
+                && capture.name != "csharp.class_attribute_owner"
+        });
+    }
+
     pub(super) fn collect_attribute_evidence(&mut self, captures: &[CapturedNode]) {
         self.attribute_owners.clear();
         self.attribute_strings.clear();

@@ -18,15 +18,24 @@ fn spring_rest_controller_with_mappings_e2e() {
 @RequestMapping("/api/users")
 public class UserController {
 
-    @GetMapping
+    @GetMapping("/read")
     public List<String> getUsers() {
         return new ArrayList<>();
     }
 
-    @PostMapping
+    @PostMapping("/create")
     public String createUser() {
         return "created";
     }
+
+    @PutMapping("/replace")
+    public void replaceUser() {}
+
+    @DeleteMapping("/delete")
+    public void deleteUser() {}
+
+    @PatchMapping("/update")
+    public void updateUser() {}
 }"#;
 
     let result = extract_annotations(raw_class, Fidelity::Medium);
@@ -46,6 +55,16 @@ public class UserController {
         "should contain Φmap markers: {:?}",
         lines
     );
+    let mapping = lines.iter().find(|line| line.starts_with("Φmap:")).unwrap();
+    for (method, path) in [
+        ("GET", "/read"),
+        ("POST", "/create"),
+        ("PUT", "/replace"),
+        ("DELETE", "/delete"),
+        ("PATCH", "/update"),
+    ] {
+        assert!(mapping.contains(&format!("{method} {path}")), "{mapping}");
+    }
     assert!(
         !lines.iter().any(|l| l.starts_with("SP_REST_")),
         "should not contain old SP_ prefix"

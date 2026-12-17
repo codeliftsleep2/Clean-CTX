@@ -130,11 +130,10 @@ pub struct PassContext {
     /// Tree-sitter captures produced by the capture pipeline.
     pub captures: Vec<CapEntry>,
     pub(crate) csharp_declarations: CSharpDeclarationInputs,
-    /// Ephemeral structural invocation evidence assembled during this compile.
-    /// Phase 1 establishes ownership only; language adapters populate it later.
     pub(crate) invocation_occurrences: Vec<InvocationOccurrence>,
+    #[cfg(feature = "spring_boot")]
+    pub(crate) spring_applicable: Option<bool>,
     pub(crate) typescript_tree: Option<tree_sitter::Tree>,
-    /// TypeScript-local evidence; consumed only during this compilation.
     pub(crate) angular_initializers:
         Vec<crate::angular_meta::inject_evidence::ClassInitializerEvidence>,
     #[cfg(feature = "typescript")]
@@ -218,6 +217,8 @@ impl PassContext {
             #[cfg(feature = "angular")]
             installed_angular_roles: None,
             invocation_occurrences: Vec::new(),
+            #[cfg(feature = "spring_boot")]
+            spring_applicable: None,
             typescript_tree: None,
             angular_initializers: Vec::new(),
             #[cfg(feature = "typescript")]

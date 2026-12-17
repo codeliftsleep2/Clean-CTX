@@ -11,9 +11,7 @@
 
 use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
-use crate::spring_meta::annotations::{
-    AnnotationKind, Capture, MethodAnnotation, parse_request_mappings,
-};
+use crate::spring_meta::annotations::{AnnotationKind, Capture, MethodAnnotation};
 use crate::spring_meta::markers::RequestMappingMapping;
 
 /// Extract Spring semantic edges from a single class capture.
@@ -40,16 +38,10 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
         match anno.kind {
             AnnotationKind::RestController | AnnotationKind::Controller => {
                 is_controller = true;
-                let submappings = parse_request_mappings(&anno.arg);
-                for mapping in &submappings {
-                    request_mappings.push(mapping.clone());
-                }
+                request_mappings.extend_from_slice(anno.request_mappings());
             }
             AnnotationKind::RequestMapping => {
-                let submappings = parse_request_mappings(&anno.arg);
-                for mapping in &submappings {
-                    request_mappings.push(mapping.clone());
-                }
+                request_mappings.extend_from_slice(anno.request_mappings());
             }
             AnnotationKind::Configuration => {
                 is_configuration = true;
@@ -82,15 +74,11 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     if maps_endpoints {
         let controller = EntityRef::new("spring", "Controller", class_name);
         for mapping in &request_mappings {
-            let endpoint_str = if let Some(ref method) = mapping.method {
-                format!("{} {}", method, mapping.path)
-            } else {
-                mapping.path.clone()
-            };
+            let endpoint = mapping.to_string();
             edges.push(SemanticEdge {
                 relation: SemanticRelation::EndpointMapsTo,
                 subject: controller.clone(),
-                object: EntityRef::new("spring", "Endpoint", &endpoint_str),
+                object: EntityRef::new("spring", "Endpoint", &endpoint),
                 layer: "spring",
                 call_evidence: None,
             });

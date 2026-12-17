@@ -8,7 +8,7 @@
 // the Spring Boot Meta-Layer emits `Φ` markers for Spring annotations.
 // They are:
 //   - emitted by `run_meta_layer` after the compacted class entry
-//   - collapsed by `expand_phi_in_line` on decompression
+//   - checked by marker expansion fixtures in tests
 //
 // # Marker vocabulary (single source of truth: [`PhiLineKind`])
 //
@@ -44,6 +44,7 @@
 /// for the marker vocabulary — adding a new marker means adding one variant
 /// here plus its `marker_prefix` / `expansion` arms (and optionally a
 /// [`PhiLine`] impl if it has a builder).
+#[cfg(all(test, feature = "spring_boot"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhiLineKind {
     RestController,
@@ -62,12 +63,11 @@ pub enum PhiLineKind {
     PropertiesFile,
 }
 
+#[cfg(all(test, feature = "spring_boot"))]
 impl PhiLineKind {
     /// The `Φ` marker prefix for this kind (e.g. `"Φrest:"`).
     /// For prefix-less tokens (`ΦBUNDLE`, `ΦMAP`) the colon is omitted.
-    /// Used by `expand_phi_in_line` (production when `spring_boot` is
-    /// enabled) and by tests (`src/tests/spring_meta/markers_tests.rs`).
-    #[cfg_attr(not(feature = "spring_boot"), allow(dead_code))]
+    /// Used by the test-only expansion check.
     pub fn marker_prefix(self) -> &'static str {
         match self {
             Self::RestController => "Φrest:",
@@ -113,7 +113,6 @@ impl PhiLineKind {
     /// replacement (defensive — the current vocabulary has no overlaps,
     /// but this ordering is cheap insurance).
     /// Used by `expand_phi_in_line` and by tests.
-    #[cfg_attr(not(feature = "spring_boot"), allow(dead_code))]
     pub fn all_in_expand_order() -> &'static [PhiLineKind] {
         &[
             Self::RestController,          // Φrest:   (6 chars)
@@ -135,8 +134,6 @@ impl PhiLineKind {
 
     /// Look up a [`PhiLineKind`] by its marker token string (without
     /// the trailing colon/binding). Returns `None` for unknown tokens.
-    /// Consumed only by `expand_phi` below, which is test-facing.
-    #[allow(dead_code)]
     pub fn from_token(token: &str) -> Option<PhiLineKind> {
         match token {
             "Φrest" => Some(Self::RestController),
@@ -156,28 +153,6 @@ impl PhiLineKind {
             _ => None,
         }
     }
-
-    /// Returns the token string (without trailing `:`) for a given kind.
-    /// Used by tests (`src/tests/spring_meta/markers_tests.rs`).
-    #[allow(dead_code)]
-    pub fn token(self) -> &'static str {
-        match self {
-            Self::RestController => "Φrest",
-            Self::Controller => "Φctrl",
-            Self::Service => "Φsvc",
-            Self::Repository => "Φrepo",
-            Self::Configuration => "Φconf",
-            Self::RequestMapping => "Φmap",
-            Self::Autowired => "Φaut",
-            Self::Value => "Φval",
-            Self::Bean => "Φbean",
-            Self::ConfigurationProperties => "Φprop",
-            Self::Graph => "Φgraph",
-            Self::Bundle => "ΦBUNDLE",
-            Self::Map => "ΦMAP",
-            Self::PropertiesFile => "Φpropf",
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -190,11 +165,6 @@ impl PhiLineKind {
 /// formatting self-contained. The `build_*` free functions become thin
 /// wrappers that create the struct and call `.render()`.
 pub trait PhiLine {
-    /// The kind of this marker.
-    /// Used by tests to verify marker round-trips.
-    #[allow(dead_code)]
-    fn kind(&self) -> PhiLineKind;
-
     /// Render the full marker line (e.g. `"Φrest:UserController map=[GET /api/users]"`).
     fn render(&self) -> String;
 }
@@ -210,10 +180,6 @@ pub struct RestControllerLine<'a> {
 }
 
 impl PhiLine for RestControllerLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::RestController
-    }
-
     fn render(&self) -> String {
         if self.mappings.is_empty() {
             format!("Φrest:{}", self.class_name)
@@ -231,10 +197,6 @@ pub struct ControllerLine<'a> {
 }
 
 impl PhiLine for ControllerLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Controller
-    }
-
     fn render(&self) -> String {
         if self.mappings.is_empty() {
             format!("Φctrl:{}", self.class_name)
@@ -251,10 +213,6 @@ pub struct ServiceLine<'a> {
 }
 
 impl PhiLine for ServiceLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Service
-    }
-
     fn render(&self) -> String {
         format!("Φsvc:{}", self.class_name)
     }
@@ -266,10 +224,6 @@ pub struct RepositoryLine<'a> {
 }
 
 impl PhiLine for RepositoryLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Repository
-    }
-
     fn render(&self) -> String {
         format!("Φrepo:{}", self.class_name)
     }
@@ -281,10 +235,6 @@ pub struct ConfigurationLine<'a> {
 }
 
 impl PhiLine for ConfigurationLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Configuration
-    }
-
     fn render(&self) -> String {
         format!("Φconf:{}", self.class_name)
     }
@@ -297,10 +247,6 @@ pub struct RequestMappingLine<'a> {
 }
 
 impl PhiLine for RequestMappingLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::RequestMapping
-    }
-
     fn render(&self) -> String {
         if self.mappings.is_empty() {
             format!("Φmap:{}", self.class_name)
@@ -317,10 +263,6 @@ pub struct AutowiredLine<'a> {
 }
 
 impl PhiLine for AutowiredLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Autowired
-    }
-
     fn render(&self) -> String {
         format!("Φaut:{}", self.field_name)
     }
@@ -332,10 +274,6 @@ pub struct ValueLine<'a> {
 }
 
 impl PhiLine for ValueLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Value
-    }
-
     fn render(&self) -> String {
         format!("Φval:{}", self.field_name)
     }
@@ -347,10 +285,6 @@ pub struct BeanLine<'a> {
 }
 
 impl PhiLine for BeanLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::Bean
-    }
-
     fn render(&self) -> String {
         format!("Φbean:{}", self.method_name)
     }
@@ -362,10 +296,6 @@ pub struct ConfigurationPropertiesLine<'a> {
 }
 
 impl PhiLine for ConfigurationPropertiesLine<'_> {
-    fn kind(&self) -> PhiLineKind {
-        PhiLineKind::ConfigurationProperties
-    }
-
     fn render(&self) -> String {
         format!("Φprop:{}", self.class_name)
     }
@@ -462,7 +392,7 @@ pub fn build_configuration_properties_line(class_name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Expand every recognised `Φ…` marker in a line back to its
-/// annotation form. Used by the decompressor.
+/// annotation form for marker tests.
 ///
 /// This is the round-trip counterpart to the `build_*` helpers
 /// above. It is **deliberately conservative**: only the marker
@@ -477,7 +407,7 @@ pub fn build_configuration_properties_line(class_name: &str) -> String {
 /// [`PhiLineKind`] — this function is generic and needs no edits.
 /// Called by `decompression::markers::expand_phi_in_line` (retired in Phase C1);
 /// kept for test-only round-trip validation.
-#[allow(dead_code)]
+#[cfg(all(test, feature = "spring_boot"))]
 pub fn expand_phi_in_line(line: &str) -> String {
     let mut s = line.to_string();
     for &kind in PhiLineKind::all_in_expand_order() {
@@ -490,15 +420,4 @@ pub fn expand_phi_in_line(line: &str) -> String {
         }
     }
     s
-}
-
-/// Expand a single `Φ` marker token to its annotation form. Returns
-/// `None` for unknown markers so the caller can pass them through.
-///
-/// Adding a new marker to the vocabulary only requires updating
-/// [`PhiLineKind`] — this function is generic and needs no edits.
-/// Used by tests (`src/tests/spring_meta/markers_tests.rs`).
-#[allow(dead_code)]
-pub fn expand_phi(token: &str) -> Option<&'static str> {
-    PhiLineKind::from_token(token).map(|k| k.expansion())
 }

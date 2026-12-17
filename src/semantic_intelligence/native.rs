@@ -201,6 +201,7 @@ pub(crate) mod typescript {
 
     /// An adapter-owned package observation is scoped to the exact native
     /// declaration. The manifest witness is retained with the version.
+    #[derive(Clone, Copy)]
     pub(crate) struct PackageObservation<'a> {
         endpoint: &'a DeclarationId,
         version: &'a str,

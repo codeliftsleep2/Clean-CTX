@@ -121,6 +121,10 @@ try {
         knowledge_integrity_does_not_depend_on_a_legacy_response_projection = 1
         knowledge_publication_detects_index_corruption_instead_of_silently_repairing_it = 1
         issue_192_spring_semantic_members_are_scanned_once_for_combined_roles = 1
+        spring_rest_controller_with_mappings_e2e = 1
+        test_all_mapping_annotations = 1
+        spring_marker_kind_from_token = 1
+        issue_192_spring_capture_detection_matches_source_only = 1
         issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin = 1
         issue_192_java_route_recipe_preserves_missing_and_competing_members = 1
         issue_192_java_endpoint_projections_coalesce_only_agreeing_routes = 1
@@ -150,6 +154,7 @@ try {
         semantic_catalog_shadow_owner_roles_coalesce_or_refuse = 1
         semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles = 1
         issue_192_angular_role_is_shared_by_constructor_injection_and_members = 1
+        issue_192_angular_mixed_owners_share_package_observation = 1
         issue_192_class_role_generation_preserves_canonical_compatibility = 1
         issue_192_mvc_action_plan_changes_only_semantic_compatibility = 1
         semantic_catalog_knowledge_release_changes_rules_over_retained_native_versions = 1

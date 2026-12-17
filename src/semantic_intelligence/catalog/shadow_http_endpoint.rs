@@ -235,9 +235,6 @@ pub(crate) fn project_mvc_generation(
     dependencies: &mut Vec<crate::layers::meta::semantic::SemanticDependency>,
     fidelity: crate::compression::Fidelity,
 ) -> Result<MvcGeneration, String> {
-    use crate::layers::meta::semantic::SemanticRelation;
-    use std::collections::BTreeSet;
-
     let owner = artifact.canonical_owner();
     if !super::reader().is_some_and(|reader| reader.mvc_action_enrolled(owner)) {
         return artifact
@@ -266,44 +263,21 @@ pub(crate) fn project_mvc_generation(
     {
         return Err("Enrolled MVC claims disagree with their projection".into());
     }
-    let embedded = tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE)
-        .then(|| {
-            crate::dotnet_meta::semantic::project_resolved_aspnet_edges(
-                classes,
-                owner,
-                artifact.source_snapshot(),
-                fidelity,
-            )
-        });
     prepared
         .with_current(state, owner, |snapshot, checked_dependencies| {
-            if let Some(embedded) = &embedded {
-                let installed: BTreeSet<_> = projected
-                    .iter()
-                    .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
-                    .map(|edge| (edge.subject.name.as_str(), edge.object.name.as_str()))
-                    .collect();
-                let embedded: BTreeSet<_> = embedded
-                    .iter()
-                    .filter(|edge| edge.relation == SemanticRelation::ControllerAction)
-                    .map(|edge| (edge.subject.name.as_str(), edge.object.name.as_str()))
-                    .collect();
-                tracing::trace!(
-                    target: "clean_ctx::semantic_http",
-                    owner,
-                    catalog_epoch = prepared.shadow.active.epoch,
-                    action_plan_digest = ?snapshot.plan_digest,
-                    selected_actions = snapshot.claims.len(),
-                    current_dependencies = checked_dependencies.len(),
-                    dispatch_absences = prepared.dispatch_absences,
-                    unproved_attributes = prepared.unproved_attributes,
-                    catalog_only = installed.difference(&embedded).count(),
-                    embedded_only = embedded.difference(&installed).count(),
-                    catalog_claims = snapshot.claims.iter().flat_map(|action| &action.evidence)
-                        .map(|evidence| evidence.claims.len()).sum::<usize>(),
-                    "Enrolled MVC action comparison"
-                );
-            }
+            tracing::trace!(
+                target: "clean_ctx::semantic_http",
+                owner,
+                catalog_epoch = prepared.shadow.active.epoch,
+                action_plan_digest = ?snapshot.plan_digest,
+                selected_actions = snapshot.claims.len(),
+                current_dependencies = checked_dependencies.len(),
+                dispatch_absences = prepared.dispatch_absences,
+                unproved_attributes = prepared.unproved_attributes,
+                catalog_claims = snapshot.claims.iter().flat_map(|action| &action.evidence)
+                    .map(|evidence| evidence.claims.len()).sum::<usize>(),
+                "Enrolled MVC action projection"
+            );
             dependencies.extend_from_slice(checked_dependencies);
             (projected, Some(snapshot.clone()))
         })

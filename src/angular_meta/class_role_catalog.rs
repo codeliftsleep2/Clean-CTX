@@ -244,7 +244,8 @@ fn resolve_bound_facet_role<'a, Claim: Eq>(
     resolve_role_claim(plan, endpoint, |atom| {
         role_evidence(
             atom,
-            |version| observation.applies(endpoint, version),
+            endpoint,
+            observation,
             |property| {
                 if let Some(observed) = booleans.get(property).copied() {
                     return observed;

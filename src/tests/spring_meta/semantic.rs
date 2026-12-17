@@ -12,8 +12,9 @@ fn issue_192_spring_semantic_members_are_scanned_once_for_combined_roles() {
     let source = r#"
 @RestController
 @Configuration
+@RequestMapping({value: "/old", path: "/api", method: "POST"})
 class Orders {
-    @GetMapping("/orders")
+    @GetMapping({value: "/orders", path: "/orders,archive"})
     String read() { return ""; }
 
     @Bean
@@ -22,6 +23,7 @@ class Orders {
 "#;
     let (language, query) = crate::compression::language::language_for_extension("java").unwrap();
     let mut compiler = crate::ir::compiler::IRCompiler::new();
+    crate::compression::capture_pipeline::reset_parse_count();
     crate::work_observations_af_perf_002::reset();
     compiler
         .compile_focused(
@@ -43,14 +45,51 @@ class Orders {
             .map(|edge| (edge.relation, edge.object.name.as_str()))
             .collect::<Vec<_>>(),
         [
+            (SemanticRelation::EndpointMapsTo, "POST /api"),
             (SemanticRelation::EndpointMapsTo, "GET /orders"),
+            (SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
             (SemanticRelation::BeanProduces, "service"),
         ]
     );
     // Both projections consume the same captured method annotations.
     let observed = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(crate::compression::capture_pipeline::parse_count(), 1);
+    assert_eq!(observed.spring_detection_parses, 0);
     assert_eq!(observed.spring_method_scan_calls, 1);
     assert_eq!(observed.spring_method_route_decodes, 1);
+    assert_eq!(observed.spring_class_route_decodes, 2);
+
+    let markers = [source.to_owned()];
+    let paired = [
+        ("Orders".to_owned(), source.to_owned()),
+        ("Ordinary".to_owned(), "class Ordinary {}".to_owned()),
+    ];
+    crate::work_observations_af_perf_002::reset();
+    let (block, edges) = crate::spring_meta::evaluate_captures(&markers, &paired, Fidelity::High);
+    let observed = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(observed.spring_method_scan_calls, 1);
+    assert_eq!(observed.spring_method_route_decodes, 1);
+    assert_eq!(observed.spring_class_route_decodes, 2);
+    assert_eq!(
+        Some(block),
+        crate::spring_meta::run_meta_layer(source, &markers, Fidelity::High)
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().spring_detection_parses,
+        1
+    );
+    assert_eq!(
+        edges
+            .iter()
+            .map(|edge| (edge.relation, edge.object.name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SemanticRelation::EndpointMapsTo, "POST /api"),
+            (SemanticRelation::EndpointMapsTo, "GET /orders"),
+            (SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
+            (SemanticRelation::BeanProduces, "service"),
+        ]
+    );
 }
 
 // ── Controller → EndpointMapsTo ──────────────────────────────────────

@@ -1,16 +1,17 @@
 //! Operation-local written annotations shared by Spring marker and edge projection.
 use super::{
-    AnnotatedField, Annotation, AnnotationKind, annotation_kind_to_http_method,
-    collect_annotations, collect_field_annotations, collect_method_annotations, extract_class_name,
-    find_class_body_open, find_class_head_end, parse_mapping_paths,
+    AnnotatedField, Annotation, AnnotationKind, collect_annotations, collect_field_annotations,
+    collect_method_annotations, decode_verb_mappings, extract_class_name, find_class_body_open,
+    find_class_head_end,
 };
+use crate::layers::meta::http::Method;
 use crate::spring_meta::markers::RequestMappingMapping;
 use std::cell::OnceCell;
 
 pub(crate) enum MethodAnnotation {
     Bean(String),
     Mapping {
-        kind: AnnotationKind,
+        method: Method,
         arguments: String,
         decoded: OnceCell<Vec<RequestMappingMapping>>,
     },
@@ -19,7 +20,7 @@ pub(crate) enum MethodAnnotation {
 impl MethodAnnotation {
     pub(crate) fn mappings(&self) -> &[RequestMappingMapping] {
         let Self::Mapping {
-            kind,
+            method,
             arguments,
             decoded,
         } = self
@@ -31,14 +32,7 @@ impl MethodAnnotation {
             crate::work_observations_af_perf_002::update(|counts| {
                 counts.spring_method_route_decodes += 1;
             });
-            let method = annotation_kind_to_http_method(*kind);
-            parse_mapping_paths(arguments)
-                .into_iter()
-                .map(|path| RequestMappingMapping {
-                    method: Some(method.clone()),
-                    path,
-                })
-                .collect()
+            decode_verb_mappings(*method, arguments)
         })
     }
 }
@@ -86,15 +80,14 @@ impl<'a> Capture<'a> {
             self.body()
                 .into_iter()
                 .flat_map(collect_method_annotations)
-                .map(|(name, kind, arguments)| {
-                    if kind == AnnotationKind::Bean {
-                        return MethodAnnotation::Bean(name);
-                    }
-                    MethodAnnotation::Mapping {
-                        kind,
+                .filter_map(|(name, kind, arguments)| match kind {
+                    AnnotationKind::Bean => Some(MethodAnnotation::Bean(name)),
+                    AnnotationKind::Verb(method) => Some(MethodAnnotation::Mapping {
+                        method,
                         arguments,
                         decoded: OnceCell::new(),
-                    }
+                    }),
+                    _ => None,
                 })
                 .collect()
         })

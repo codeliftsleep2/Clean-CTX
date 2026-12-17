@@ -69,6 +69,8 @@ pub struct MetaLayerContext<'a> {
     /// Compiler-owned evidence; absence means no upstream parse was supplied.
     pub(crate) invocation_evidence:
         Option<&'a crate::ir::invocation_evidence::InvocationEvidenceView<'a>>,
+    #[cfg(feature = "spring_boot")]
+    pub(crate) spring_applicable: Option<bool>,
     #[cfg(feature = "angular")]
     pub(crate) typescript_tree: Option<&'a tree_sitter::Tree>,
     #[cfg(feature = "angular")]
@@ -122,6 +124,8 @@ impl<'a> MetaLayerContext<'a> {
             config,
             lexical_regions,
             invocation_evidence: None,
+            #[cfg(feature = "spring_boot")]
+            spring_applicable: None,
             #[cfg(feature = "angular")]
             typescript_tree: None,
             #[cfg(feature = "angular")]

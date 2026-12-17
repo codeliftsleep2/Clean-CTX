@@ -185,3 +185,27 @@ fn rejects_string_literal_with_annotation_name() {
         "String literal with @Service should not trigger detection"
     );
 }
+#[test]
+fn issue_192_spring_capture_detection_matches_source_only() {
+    use crate::spring_meta::detect::is_spring_java_capture;
+
+    let language = crate::compression::language::safe_java_language().unwrap();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).unwrap();
+    for source in [
+        "class Ordinary {}",
+        "@RestController class Controller {}",
+        "@Autowired class Weak {}",
+        "import org.springframework.Bean; @Bean class Config {}",
+        "// @GetMapping\nclass Commented {}",
+        r#"class Quoted { String text = "@PatchMapping"; }"#,
+        "@RequestMapping( class Incomplete {",
+    ] {
+        let tree = parser.parse(source, None).unwrap();
+        assert_eq!(
+            is_spring_java_capture(source, &language, &tree),
+            is_spring_file(source),
+            "{source}"
+        );
+    }
+}

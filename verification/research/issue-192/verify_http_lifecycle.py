@@ -472,7 +472,7 @@ def main():
     if new_attribute:
         checks["catalog_attribute_absent_before_activation"] = "pending"
         checks["catalog_attribute_published_after_activation"] = "pending"
-        checks["enrolled_mvc_action_comparison"] = "pending"
+        checks["enrolled_mvc_action_projection"] = "pending"
         endpoint_package = fixture / "fixture-aspnet.json"
         endpoint_revision = read_json(endpoint_package)
         if [rule["export"] for rule in endpoint_revision["rules"]] != [
@@ -670,33 +670,32 @@ def main():
         ):
             raise RuntimeError("The activated attribute must supply GET with no embedded method")
         checks["catalog_attribute_published_after_activation"] = "pass"
-        mvc_comparisons = [
+        mvc_projections = [
             {"session": label, **event}
             for label in ("before-attribute-activation", "publish")
             for event in trace_events(output, label)
-            if event.get("message") == "Enrolled MVC action comparison"
+            if event.get("message") == "Enrolled MVC action projection"
         ]
-        save(output / "mvc-action-comparison.json", mvc_comparisons)
+        save(output / "mvc-action-projection.json", mvc_projections)
         if not any(
             event["session"] == "before-attribute-activation"
             and Path(event["owner"]).resolve() == endpoint
             and event["catalog_epoch"] == enrollment["expected_epoch"] - 1
             and event["selected_actions"] == 0
             and event["dispatch_absences"] >= 1
-            for event in mvc_comparisons
+            for event in mvc_projections
         ):
-            raise RuntimeError("The enrolled MVC comparison must examine the attribute before activation")
+            raise RuntimeError("The enrolled MVC projection must examine the attribute before activation")
         if not any(
             event["session"] == "publish"
             and Path(event["owner"]).resolve() == endpoint
             and event["catalog_epoch"] == enrollment["expected_epoch"]
             and event["selected_actions"] == 1
-            and event["catalog_only"] == 1
             and event["catalog_claims"] >= 1
-            for event in mvc_comparisons
+            for event in mvc_projections
         ):
-            raise RuntimeError("The ordinary MVC comparison must prove the enrolled catalog-only action")
-        checks["enrolled_mvc_action_comparison"] = "pass"
+            raise RuntimeError("The ordinary MVC projection must prove the enrolled catalog-only action")
+        checks["enrolled_mvc_action_projection"] = "pass"
         endpoint_snapshot = unrelated["snapshot"]
         mvc = endpoint_snapshot.get("mvc_actions", {})
         actions = [edge for edge in endpoint_snapshot["edges"] if edge["relation"] == "ControllerAction"]

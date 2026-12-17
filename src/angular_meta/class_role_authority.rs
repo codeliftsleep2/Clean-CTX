@@ -11,7 +11,7 @@ use crate::semantic_intelligence::{
     Refusal,
     catalog::{Atom, Plan, Resolved},
     recognition::Evidence,
-    typescript::Operation,
+    typescript::{Operation, PackageObservation},
 };
 
 pub(crate) struct RoleDecisions<'source, 'a> {
@@ -189,16 +189,10 @@ fn embedded_role_from_snapshot(
 fn embedded_role_proof<'a>(
     authority: &'a TypeScriptAuthority,
     endpoint: &DeclarationId,
-) -> Result<
-    (
-        ClassKind,
-        crate::semantic_intelligence::typescript::PackageObservation<'a>,
-    ),
-    Refusal,
-> {
+) -> Result<(ClassKind, PackageObservation<'a>), Refusal> {
     let proof =
         crate::semantic_intelligence::typescript::package_observation(authority, endpoint, CORE)?;
-    let role = classify_embedded_role(endpoint, |version| proof.applies(endpoint, version))?;
+    let role = classify_embedded_role(endpoint, &proof)?;
     Ok((role, proof))
 }
 
@@ -230,10 +224,10 @@ fn embedded_endpoint(resolution: &Resolution) -> Result<&DeclarationId, Refusal>
 
 pub(crate) fn classify_embedded_role(
     endpoint: &DeclarationId,
-    mut applicable: impl FnMut(Option<&str>) -> Evidence,
+    observation: &PackageObservation<'_>,
 ) -> Result<ClassKind, Refusal> {
     let (role, _) = resolve_role_claim(native_plan(), endpoint, |atom| {
-        role_evidence(atom, &mut applicable, |_| Evidence::Unknown)
+        role_evidence(atom, endpoint, observation, |_| Evidence::Unknown)
     })?
     .into_parts();
     Ok(*role)
@@ -241,12 +235,13 @@ pub(crate) fn classify_embedded_role(
 
 fn role_evidence(
     atom: &Atom,
-    mut package: impl FnMut(Option<&str>) -> Evidence,
+    endpoint: &DeclarationId,
+    observation: &PackageObservation<'_>,
     mut written_boolean: impl FnMut(&str) -> Evidence,
 ) -> Evidence {
     match atom {
-        Atom::PackageExport => package(None),
-        Atom::ExactVersion(version) => package(Some(version)),
+        Atom::PackageExport => observation.applies(endpoint, None),
+        Atom::ExactVersion(version) => observation.applies(endpoint, Some(version)),
         Atom::WrittenBoolean { property, value } => {
             let observed = written_boolean(property);
             if *value { observed } else { observed.negate() }
@@ -344,15 +339,10 @@ pub(crate) fn declaration_facet_role<'a>(
     facet: &'a crate::ir::typescript_resolution::declaration_facets::DeclarationFacet,
     mut role_for: impl FnMut(&'a DeclarationId) -> Result<ClassKind, Refusal>,
 ) -> Option<ClassKind> {
-    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
-
     let mut role = None;
-    for decorator in &facet.decorators {
-        let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
-            continue;
-        };
-        match embedded_endpoint(resolution).and_then(&mut role_for) {
-            Ok(kind) if role.is_none_or(|previous| previous == kind) => role = Some(kind),
+    for result in embedded_decorator_roles(facet, &mut role_for) {
+        match result {
+            Ok((_, kind)) if role.is_none_or(|previous| previous == kind) => role = Some(kind),
             Ok(_) | Err(Refusal::CompetingProof) => return None,
             Err(_) => {}
         }
@@ -365,8 +355,8 @@ pub(crate) fn unique_decorator_role<'a>(
     authority: &TypeScriptAuthority,
     facet: &'a DeclarationFacet,
 ) -> Option<(&'a DecoratorFacet, ClassKind)> {
-    select_class_decorator(facet, |_, resolution| {
-        embedded_role_from_snapshot(authority, embedded_endpoint(resolution)?)
+    select_class_decorator(facet, |endpoint| {
+        embedded_role_from_snapshot(authority, endpoint)
     })
     .ok()
     .flatten()
@@ -462,31 +452,36 @@ fn class_role_metadata<'a>(
     }
 }
 
-fn select_class_decorator(
-    owner: &DeclarationFacet,
-    mut role_for: impl FnMut(usize, &Resolution) -> Result<ClassKind, Refusal>,
-) -> Result<Option<(&DecoratorFacet, ClassKind)>, Refusal> {
+fn embedded_decorator_roles<'a>(
+    owner: &'a DeclarationFacet,
+    mut role_for: impl FnMut(&'a DeclarationId) -> Result<ClassKind, Refusal>,
+) -> impl Iterator<Item = Result<(&'a DecoratorFacet, ClassKind), Refusal>> {
     use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 
+    owner.decorators.iter().map(move |decorator| {
+        let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
+            return Err(Refusal::MissingProof);
+        };
+        embedded_endpoint(resolution)
+            .and_then(&mut role_for)
+            .map(|kind| (decorator, kind))
+    })
+}
+
+fn select_class_decorator<'a>(
+    owner: &'a DeclarationFacet,
+    role_for: impl FnMut(&'a DeclarationId) -> Result<ClassKind, Refusal>,
+) -> Result<Option<(&'a DecoratorFacet, ClassKind)>, Refusal> {
     let mut refusal = None;
-    let mut recognized = owner
-        .decorators
-        .iter()
-        .enumerate()
-        .filter_map(|(index, decorator)| {
-            let ExpressionValue::Reference(resolution) = &decorator.callee.value else {
-                refusal.get_or_insert(Refusal::MissingProof);
-                return None;
-            };
-            match role_for(index, resolution) {
-                Ok(kind) => Some((decorator, kind)),
-                Err(Refusal::NoApplicableRule | Refusal::DifferentIdentity) => None,
-                Err(reason) => {
-                    if refusal.is_none() || reason == Refusal::CompetingProof {
-                        refusal = Some(reason);
-                    }
-                    None
+    let mut recognized =
+        embedded_decorator_roles(owner, role_for).filter_map(|result| match result {
+            Ok(role) => Some(role),
+            Err(Refusal::NoApplicableRule | Refusal::DifferentIdentity) => None,
+            Err(reason) => {
+                if refusal.is_none() || reason == Refusal::CompetingProof {
+                    refusal = Some(reason);
                 }
+                None
             }
         });
     let Some((decorator, kind)) = recognized.next() else {

@@ -40,7 +40,7 @@ pub(super) fn resolved_method(
     method_for_identity(observed)
 }
 
-pub(super) fn method_for_identity(observed: &str) -> Option<(&'static str, Method)> {
+fn method_for_identity(observed: &str) -> Option<(&'static str, Method)> {
     profile()
         .iter()
         .copied()

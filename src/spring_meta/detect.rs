@@ -44,12 +44,15 @@ const STRONG_ANNOTATIONS: &[&str] = &[
     "@EnableAutoConfiguration",
     "@ComponentScan",
     "@RequestMapping",
-    "@GetMapping",
-    "@PostMapping",
-    "@PutMapping",
-    "@DeleteMapping",
-    "@PatchMapping",
 ];
+
+fn strong_annotations() -> impl Iterator<Item = &'static str> {
+    STRONG_ANNOTATIONS.iter().copied().chain(
+        super::annotations::written_http_verbs()
+            .iter()
+            .map(|&(annotation, _)| annotation),
+    )
+}
 
 /// Spring-specific annotation names that are NOT unique to Spring
 /// (e.g. `@Autowired` is also used in plain Spring, `@Value` can be
@@ -94,52 +97,36 @@ pub fn is_spring_file(source: &str) -> bool {
     #[cfg(test)]
     super::record_detection();
 
-    // A-11: Try AST-based detection first (eliminates false positives
-    // from comments and string literals).
-    //
-    // If AST parsing succeeds, we trust its result completely — even if
-    // it found no annotations. This prevents false positives from
-    // comments/string literals that would otherwise trigger the
-    // string-based fallback.
-    //
-    // Fall back to string matching if AST parsing fails OR if the query
-    // finds no annotations (query pattern may not match this grammar version).
-    match ast_based_spring_detect_with_status(source) {
-        AstResult::Detected => return true,
-        AstResult::NotFound | AstResult::ParseFailed => {} // fall through to string fallback
-    }
-
-    // Fallback: string-based detection for backward compatibility
-    // (only used when AST parsing fails).
-    string_based_spring_detect(source)
+    parse_and_detect(source) || string_based_spring_detect(source)
 }
 
-/// Result of AST-based detection.
-enum AstResult {
-    /// Found a matching annotation in the AST.
-    Detected,
-    /// Parsed successfully but found no matching annotations.
-    NotFound,
-    /// AST parsing failed (fall back to string-based detection).
-    ParseFailed,
+#[cfg(feature = "spring_boot")]
+pub(crate) fn is_spring_java_capture(
+    source: &str,
+    language: &tree_sitter::Language,
+    tree: &tree_sitter::Tree,
+) -> bool {
+    #[cfg(test)]
+    super::record_detection();
+
+    source.contains('@')
+        && (has_spring_annotation(source, language, tree) || string_based_spring_detect(source))
 }
 
-/// AST-based Spring detection with status reporting.
-/// Returns `AstResult` to distinguish between "not found" and "parse failed".
-fn ast_based_spring_detect_with_status(source: &str) -> AstResult {
+fn parse_and_detect(source: &str) -> bool {
     // Quick check: if source doesn't contain "@" at all, skip AST parsing
     if !source.contains('@') {
-        return AstResult::NotFound;
+        return false;
     }
 
     let mut parser = Parser::new();
     let language = match safe_java_language() {
         Some(lang) => lang,
-        None => return AstResult::ParseFailed, // Java feature not enabled
+        None => return false,
     };
 
     if parser.set_language(&language).is_err() {
-        return AstResult::ParseFailed;
+        return false;
     }
 
     #[cfg(test)]
@@ -147,16 +134,21 @@ fn ast_based_spring_detect_with_status(source: &str) -> AstResult {
         counts.spring_detection_parses += 1;
         counts.spring_detection_parse_bytes += source.len();
     });
-    let tree = match parser.parse(source, None) {
-        Some(tree) => tree,
-        None => return AstResult::ParseFailed,
-    };
+    parser
+        .parse(source, None)
+        .is_some_and(|tree| has_spring_annotation(source, &language, &tree))
+}
 
+fn has_spring_annotation(
+    source: &str,
+    language: &tree_sitter::Language,
+    tree: &tree_sitter::Tree,
+) -> bool {
     let query = match COMPILED_SPRING_ANNOTATION_QUERY
-        .get_or_init(|| Query::new(&language, SPRING_ANNOTATION_QUERY))
+        .get_or_init(|| Query::new(language, SPRING_ANNOTATION_QUERY))
     {
         Ok(query) => query,
-        Err(_) => return AstResult::ParseFailed,
+        Err(_) => return false,
     };
 
     let mut cursor = QueryCursor::new();
@@ -171,18 +163,11 @@ fn ast_based_spring_detect_with_status(source: &str) -> AstResult {
                 let text = annotation_text.trim();
 
                 // Try direct match with @ prefix
-                for &strong_anno in STRONG_ANNOTATIONS {
-                    if text == strong_anno || text.starts_with(strong_anno) {
-                        return AstResult::Detected;
-                    }
-                }
-
-                // Try match without @ prefix (tree-sitter may strip it)
-                for &strong_anno in STRONG_ANNOTATIONS {
-                    let anno_name = strong_anno.trim_start_matches('@');
-                    if text == anno_name || text.starts_with(anno_name) {
-                        return AstResult::Detected;
-                    }
+                let written_name = text.strip_prefix('@').unwrap_or(text);
+                if strong_annotations()
+                    .any(|annotation| written_name.starts_with(annotation.trim_start_matches('@')))
+                {
+                    return true;
                 }
 
                 // Check for weak annotations (need org.springframework import too)
@@ -190,7 +175,7 @@ fn ast_based_spring_detect_with_status(source: &str) -> AstResult {
                     if (text == weak_anno || text.starts_with(weak_anno))
                         && source.contains(SPRING_IMPORT)
                     {
-                        return AstResult::Detected;
+                        return true;
                     }
                 }
 
@@ -200,14 +185,14 @@ fn ast_based_spring_detect_with_status(source: &str) -> AstResult {
                     if (text == anno_name || text.starts_with(anno_name))
                         && source.contains(SPRING_IMPORT)
                     {
-                        return AstResult::Detected;
+                        return true;
                     }
                 }
             }
         }
     }
 
-    AstResult::NotFound
+    false
 }
 
 /// Original string-based Spring detection (fallback).
@@ -217,7 +202,7 @@ fn ast_based_spring_detect_with_status(source: &str) -> AstResult {
 /// false positives from commented-out code or documentation.
 fn string_based_spring_detect(source: &str) -> bool {
     // Tier 1: any strong annotation?
-    for anno in STRONG_ANNOTATIONS {
+    for anno in strong_annotations() {
         if source.contains(anno) {
             // Check if this match is in a comment or string literal
             if !is_in_comment_or_string(source, anno) {

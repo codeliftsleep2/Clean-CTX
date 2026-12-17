@@ -52,7 +52,7 @@ try {
         'publication', 'cold_restore', 'stale_runtime_refusal',
         'owner_retirement', 'unrelated_checkpoint_preservation',
         'catalog_attribute_absent_before_activation', 'catalog_attribute_published_after_activation',
-        'enrolled_mvc_action_comparison', 'mvc_stale_plan_restore_refused',
+        'enrolled_mvc_action_projection', 'mvc_stale_plan_restore_refused',
         'mvc_catalog_edge_and_cold_restore', 'producer_knowledge_retirement',
         'producer_knowledge_restore'
     )

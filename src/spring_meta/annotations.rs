@@ -6,6 +6,7 @@
 // reparsing. Field-level declarations are delegated to `annotations::fields`.
 
 use crate::compression::Fidelity;
+use crate::layers::meta::http::{Method, compile_reference};
 use crate::meta_util::{consume_call_expression, split_top_level};
 use crate::spring_meta::markers::{
     RequestMappingMapping, build_autowired_line, build_bean_line, build_configuration_line,
@@ -60,11 +61,11 @@ pub(crate) fn project_annotations(
     for anno in &capture.annotations {
         match anno.kind {
             AnnotationKind::RestController => {
-                request_mappings.extend(parse_request_mappings(&anno.arg));
+                request_mappings.extend_from_slice(anno.request_mappings());
                 class_kind = Some(AnnotationKind::RestController);
             }
             AnnotationKind::Controller => {
-                request_mappings.extend(parse_request_mappings(&anno.arg));
+                request_mappings.extend_from_slice(anno.request_mappings());
                 class_kind = Some(AnnotationKind::Controller);
             }
             AnnotationKind::Service => {
@@ -77,25 +78,14 @@ pub(crate) fn project_annotations(
                 lines.push(build_configuration_line(&class_name));
             }
             AnnotationKind::RequestMapping => {
-                request_mappings.extend(parse_request_mappings(&anno.arg));
+                request_mappings.extend_from_slice(anno.request_mappings());
                 // Don't set class_kind — @RequestMapping is supplementary to @RestController/@Controller
                 if class_kind.is_none() {
                     class_kind = Some(AnnotationKind::RequestMapping);
                 }
             }
-            AnnotationKind::GetMapping
-            | AnnotationKind::PostMapping
-            | AnnotationKind::PutMapping
-            | AnnotationKind::DeleteMapping
-            | AnnotationKind::PatchMapping => {
-                let method = annotation_kind_to_http_method(anno.kind);
-                let paths = parse_mapping_paths(&anno.arg);
-                for path in paths {
-                    request_mappings.push(RequestMappingMapping {
-                        method: Some(method.clone()),
-                        path,
-                    });
-                }
+            AnnotationKind::Verb(method) => {
+                request_mappings.extend(decode_verb_mappings(method, &anno.arg));
             }
             AnnotationKind::Autowired => {
                 if fidelity == Fidelity::High {
@@ -203,11 +193,7 @@ pub(crate) enum AnnotationKind {
     Repository,
     Configuration,
     RequestMapping,
-    GetMapping,
-    PostMapping,
-    PutMapping,
-    DeleteMapping,
-    PatchMapping,
+    Verb(Method),
     Autowired,
     Value,
     Bean,
@@ -221,25 +207,7 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation> {
     let len = bytes.len();
     let mut i = 0;
 
-    while i < len {
-        if bytes[i] != b'@' {
-            i += 1;
-            continue;
-        }
-        i += 1;
-        let name_start = i;
-        while i < len {
-            let c = bytes[i];
-            if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' {
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if i == name_start {
-            continue;
-        }
-        let name = &head[name_start..i];
+    while let Some(kind) = next_written_annotation(head, &mut i) {
         while i < len && (bytes[i] == b' ' || bytes[i] == b'\t' || bytes[i] == b'\n') {
             i += 1;
         }
@@ -252,11 +220,10 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation> {
                 i += 1;
             }
         }
-        let kind = classify_annotation(name);
         annotations.push(Annotation {
-            name: name.to_string(),
             arg,
             kind,
+            request_mappings: Default::default(),
         });
     }
 
@@ -265,10 +232,39 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Annotation {
-    #[allow(dead_code)]
-    pub(crate) name: String,
     pub(crate) arg: String,
     pub(crate) kind: AnnotationKind,
+    request_mappings: std::cell::OnceCell<Vec<RequestMappingMapping>>,
+}
+
+impl Annotation {
+    pub(crate) fn request_mappings(&self) -> &[RequestMappingMapping] {
+        self.request_mappings.get_or_init(|| {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|counts| {
+                counts.spring_class_route_decodes += 1;
+            });
+            parse_request_mappings(&self.arg)
+        })
+    }
+}
+
+fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<AnnotationKind> {
+    let bytes = source.as_bytes();
+    while let Some(offset) = bytes.get(*cursor..)?.iter().position(|&byte| byte == b'@') {
+        let start = *cursor + offset + 1;
+        *cursor = start;
+        while bytes
+            .get(*cursor)
+            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
+        {
+            *cursor += 1;
+        }
+        if *cursor > start {
+            return Some(classify_annotation(&source[start..*cursor]));
+        }
+    }
+    None
 }
 
 fn classify_annotation(name: &str) -> AnnotationKind {
@@ -279,99 +275,91 @@ fn classify_annotation(name: &str) -> AnnotationKind {
         "Repository" => AnnotationKind::Repository,
         "Configuration" => AnnotationKind::Configuration,
         "RequestMapping" => AnnotationKind::RequestMapping,
-        "GetMapping" => AnnotationKind::GetMapping,
-        "PostMapping" => AnnotationKind::PostMapping,
-        "PutMapping" => AnnotationKind::PutMapping,
-        "DeleteMapping" => AnnotationKind::DeleteMapping,
-        "PatchMapping" => AnnotationKind::PatchMapping,
         "Autowired" => AnnotationKind::Autowired,
         "Value" => AnnotationKind::Value,
         "Bean" => AnnotationKind::Bean,
         "ConfigurationProperties" => AnnotationKind::ConfigurationProperties,
-        _ => AnnotationKind::Other,
+        _ => written_verb(name).map_or(AnnotationKind::Other, AnnotationKind::Verb),
     }
 }
 
-pub(crate) fn annotation_kind_to_http_method(kind: AnnotationKind) -> String {
-    match kind {
-        AnnotationKind::GetMapping => "GET".to_string(),
-        AnnotationKind::PostMapping => "POST".to_string(),
-        AnnotationKind::PutMapping => "PUT".to_string(),
-        AnnotationKind::DeleteMapping => "DELETE".to_string(),
-        AnnotationKind::PatchMapping => "PATCH".to_string(),
-        _ => "UNKNOWN".to_string(),
+fn written_verb(name: &str) -> Option<Method> {
+    written_http_verbs()
+        .iter()
+        .find_map(|&(annotation, method)| {
+            (annotation.strip_prefix('@') == Some(name)).then_some(method)
+        })
+}
+
+pub(super) fn written_http_verbs() -> &'static [(&'static str, Method)] {
+    static VERBS: std::sync::OnceLock<Vec<(&'static str, Method)>> = std::sync::OnceLock::new();
+    VERBS.get_or_init(|| {
+        compile_reference(
+            include_str!("annotations/http-reference.json"),
+            |(name, method): (&'static str, &'static str)| {
+                name.strip_prefix('@').filter(|name| !name.is_empty())?;
+                Some((name, Method::from_token(method)?))
+            },
+        )
+        .expect("valid written Spring HTTP reference profile")
+    })
+}
+
+fn decode_verb_mappings(method: Method, arguments: &str) -> Vec<RequestMappingMapping> {
+    parse_mapping_paths(arguments)
+        .into_iter()
+        .map(|path| RequestMappingMapping {
+            method: Some(method.as_str().to_owned()),
+            path,
+        })
+        .collect()
+}
+
+fn visit_mapping_fields(arguments: &str, mut visit: impl FnMut(&str, &str)) {
+    let arguments = arguments.trim();
+    let Some(body) = arguments
+        .strip_prefix('{')
+        .and_then(|body| body.strip_suffix('}'))
+    else {
+        return;
+    };
+    for part in split_top_level(body, ',') {
+        if let Some((key, value)) = part.trim().split_once(':') {
+            visit(key.trim(), unquote(value.trim()));
+        }
     }
 }
 
-pub(crate) fn parse_request_mappings(arg: &str) -> Vec<RequestMappingMapping> {
-    let mut mappings = Vec::new();
-    let trimmed = arg.trim();
-
-    if trimmed.is_empty() {
-        return mappings;
-    }
-
-    // Parse the object literal: {value = "/path", method = "GET"}
-    // or just "/path"
-    if trimmed.starts_with('{') && trimmed.ends_with('}') {
-        let inner = &trimmed[1..trimmed.len() - 1];
-        let mut value = None;
-        let mut method = None;
-
-        for part in split_top_level(inner, ',') {
-            let part = part.trim();
-            if let Some(colon) = part.find(':') {
-                let key = part[..colon].trim();
-                let val = part[colon + 1..].trim();
-                match key {
-                    "value" | "path" => {
-                        value = Some(unquote(val).to_string());
-                    }
-                    "method" => {
-                        method = Some(unquote(val).to_string());
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        if let Some(v) = value {
-            mappings.push(RequestMappingMapping { method, path: v });
-        }
-    } else if trimmed.starts_with('"') || trimmed.starts_with('\'') {
-        mappings.push(RequestMappingMapping {
-            method: None,
-            path: unquote(trimmed).to_string(),
-        });
-    }
-
-    mappings
+fn mapping_literal(arguments: &str) -> Option<&str> {
+    let arguments = arguments.trim();
+    arguments
+        .starts_with(['"', '\''])
+        .then(|| unquote(arguments))
 }
 
-pub(crate) fn parse_mapping_paths(arg: &str) -> Vec<String> {
-    let mut paths = Vec::new();
-    let trimmed = arg.trim();
+fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
+    let mut path = mapping_literal(arguments).map(str::to_owned);
+    let mut method = None;
+    visit_mapping_fields(arguments, |key, value| match key {
+        "value" | "path" => path = Some(value.to_owned()),
+        "method" => method = Some(value.to_owned()),
+        _ => {}
+    });
+    path.map(|path| RequestMappingMapping { method, path })
+        .into_iter()
+        .collect()
+}
 
-    if trimmed.is_empty() {
-        return paths;
-    }
-
-    if trimmed.starts_with('{') && trimmed.ends_with('}') {
-        let inner = &trimmed[1..trimmed.len() - 1];
-        for part in split_top_level(inner, ',') {
-            let part = part.trim();
-            if let Some(colon) = part.find(':') {
-                let key = part[..colon].trim();
-                if key == "value" || key == "path" {
-                    let val = part[colon + 1..].trim();
-                    paths.push(unquote(val).to_string());
-                }
-            }
+fn parse_mapping_paths(arguments: &str) -> Vec<String> {
+    let mut paths: Vec<_> = mapping_literal(arguments)
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    visit_mapping_fields(arguments, |key, value| {
+        if matches!(key, "value" | "path") {
+            paths.push(value.to_owned());
         }
-    } else if trimmed.starts_with('"') || trimmed.starts_with('\'') {
-        paths.push(unquote(trimmed).to_string());
-    }
-
+    });
     paths
 }
 
@@ -386,34 +374,8 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
     let len = bytes.len();
     let mut i = 0;
 
-    while i < len {
-        if bytes[i] != b'@' {
-            i += 1;
-            continue;
-        }
-        i += 1;
-        let name_start = i;
-        while i < len {
-            let c = bytes[i];
-            if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' {
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if i == name_start {
-            continue;
-        }
-        let kind = classify_annotation(&body[name_start..i]);
-        if matches!(
-            kind,
-            AnnotationKind::Bean
-                | AnnotationKind::GetMapping
-                | AnnotationKind::PostMapping
-                | AnnotationKind::PutMapping
-                | AnnotationKind::DeleteMapping
-                | AnnotationKind::PatchMapping
-        ) {
+    while let Some(kind) = next_written_annotation(body, &mut i) {
+        if matches!(kind, AnnotationKind::Bean | AnnotationKind::Verb(_)) {
             // Extract annotation arguments
             let mut arg = String::new();
             if i < len && bytes[i] == b'(' {
@@ -529,38 +491,18 @@ pub(crate) fn find_class_body_open(raw: &str) -> Option<usize> {
     None
 }
 
-pub(crate) fn extract_class_name(raw: &str) -> Option<String> {
-    if let Some(class_pos) = raw.find("class ") {
-        let after = &raw[class_pos + 6..];
+fn extract_class_name(raw: &str) -> Option<String> {
+    for (keyword, delimiter) in [("class ", '<'), ("interface ", '<'), ("record ", '(')] {
+        let Some((_, after)) = raw.split_once(keyword) else {
+            continue;
+        };
         let trimmed = after.trim_start();
         let end = trimmed
-            .find(|c: char| c.is_whitespace() || c == '<' || c == '{' || c == ',')
+            .find(|c: char| c.is_whitespace() || c == delimiter || c == '{' || c == ',')
             .unwrap_or(trimmed.len());
-        let name = trimmed[..end].trim();
+        let name = &trimmed[..end];
         if !name.is_empty() {
-            return Some(name.to_string());
-        }
-    }
-    if let Some(iface_pos) = raw.find("interface ") {
-        let after = &raw[iface_pos + 10..];
-        let trimmed = after.trim_start();
-        let end = trimmed
-            .find(|c: char| c.is_whitespace() || c == '<' || c == '{' || c == ',')
-            .unwrap_or(trimmed.len());
-        let name = trimmed[..end].trim();
-        if !name.is_empty() {
-            return Some(name.to_string());
-        }
-    }
-    if let Some(record_pos) = raw.find("record ") {
-        let after = &raw[record_pos + 7..];
-        let trimmed = after.trim_start();
-        let end = trimmed
-            .find(|c: char| c.is_whitespace() || c == '(' || c == '{' || c == ',')
-            .unwrap_or(trimmed.len());
-        let name = trimmed[..end].trim();
-        if !name.is_empty() {
-            return Some(name.to_string());
+            return Some(name.to_owned());
         }
     }
     None

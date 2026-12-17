@@ -413,7 +413,7 @@ impl Shadow {
             let expected = declaration_facet_role(owner, |endpoint| {
                 *embedded_roles.entry(endpoint.clone()).or_insert_with(|| {
                     let proof = packages.observation(endpoint)?;
-                    classify_embedded_role(endpoint, |version| proof.applies(endpoint, version))
+                    classify_embedded_role(endpoint, proof)
                 })
             });
             let selection = packages.select_owner(
