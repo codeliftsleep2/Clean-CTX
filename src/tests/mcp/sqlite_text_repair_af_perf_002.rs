@@ -119,10 +119,15 @@ fn durable(store: &SqliteStore, file: &str) -> Value {
             // authority representation; never discard an applicable collection.
             assert_ne!(v.authority.resolver_registration_scope, Some(true));
             assert!(v.authority.resolver_registrations.is_none());
-            let authority = format!(
-                "RetainedAuthority {{ typescript_authority: {:?} }}",
-                v.authority.typescript_authority
+            assert!(
+                v.authority
+                    .typescript_authority
+                    .as_ref()
+                    .is_none_or(|authority| !authority.has_acquisition_scope())
             );
+            let typescript = format!("{:?}", v.authority.typescript_authority)
+                .replace(", demand_scope: None, disposition:", ", disposition:");
+            let authority = format!("RetainedAuthority {{ typescript_authority: {typescript} }}");
             json!({"authority":authority,
             "ir":{"file_id":file_id,"version":version,"instructions":format!("{instructions:?}")},
             "edges":v.semantic_edges,"dependencies":v.semantic_dependencies,"source_hash":v.source_hash,

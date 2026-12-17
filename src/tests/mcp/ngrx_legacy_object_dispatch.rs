@@ -205,7 +205,7 @@ fn exact_source_selection_shadowing_and_unsupported_imports_fail_closed() {
         (
             "barrel",
             DISPATCH.replace("'./legacy.actions'", "'./barrel'"),
-            false,
+            true,
         ),
     ] {
         let root = tempfile::tempdir().expect("workspace");
@@ -223,11 +223,8 @@ fn exact_source_selection_shadowing_and_unsupported_imports_fail_closed() {
         let state = state(root.path());
         publish(&state, root.path(), &actions);
         publish(&state, root.path(), &dispatch);
-        assert_eq!(
-            !dispatch_targets(&state, root.path()).is_empty(),
-            expected,
-            "{name}"
-        );
+        let expected: &[&str] = if expected { &["SET_AUDIT"] } else { &[] };
+        assert_eq!(dispatch_targets(&state, root.path()), expected, "{name}");
     }
 }
 

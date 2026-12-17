@@ -180,8 +180,6 @@ pub enum SemanticRelation {
     ExportsFromModule,
     /// A route maps to a component.
     RouteMapsTo,
-    /// A route lazily loads a declaration-proven Module or route configuration.
-    LoadsChildren,
     /// Canonical canActivate written use; noncanonical older rows remain legacy.
     GuardedBy,
     /// Exact resolve written use for canonical routes; no key or execution certification.
@@ -259,6 +257,8 @@ pub enum SemanticRelation {
     GuardedByCanLoad,
     /// Exact written canActivateChild use; no inherited applicability claim.
     GuardedByCanActivateChild,
+    /// A route lazily loads a declaration-proven Module or route configuration.
+    LoadsChildren,
 }
 
 /// Call-specific evidence carried by a `Calls` semantic edge.

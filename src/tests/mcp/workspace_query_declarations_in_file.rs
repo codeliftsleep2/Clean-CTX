@@ -249,36 +249,43 @@ fn declarations_in_file_selector_factory_qualification_and_multiple_declarations
             && !(entity["domain"] == "ngrx" && entity["entity_type"] == "Selector")
     }));
 
-    for (file, source) in [
+    for (file, source, expected) in [
         (
             "no-import.ts",
             "export const selectAudit = createSelector(selectState, state => state.audit);",
+            false,
         ),
         (
             "foreign-import.ts",
             "import { createSelector } from './fake'; export const selectAudit = createSelector(selectState, state => state.audit);",
+            false,
         ),
         (
             "aliased-import.ts",
             "import { createSelector as makeSelector } from '@ngrx/store'; export const selectAudit = makeSelector(selectState, state => state.audit);",
+            true,
         ),
         (
             "namespace-import.ts",
             "import * as Store from '@ngrx/store'; export const selectAudit = Store.createSelector(selectState, state => state.audit);",
+            true,
         ),
         (
             "ordinary-function.ts",
             "export function selectAudit() { return 'not a selector'; }",
+            false,
         ),
     ] {
         let path = root.path().join(file);
         std::fs::write(&path, source).unwrap();
         let result = response(&state, "declarations_in_file", root.path(), &path);
         assert!(result.get("error").is_none(), "{file}: {result}");
-        assert!(
-            ngrx_selectors(&result).is_empty(),
-            "unsupported factory/import form gained Selector authority in {file}: {result}"
-        );
+        let selectors = ngrx_selectors(&result);
+        assert_eq!(selectors.len(), usize::from(expected), "{file}: {result}");
+        if let Some(selector) = selectors.first() {
+            assert_eq!(selector["name"], "selectAudit");
+            assert_eq!(selector["file"], path.to_string_lossy().as_ref());
+        }
     }
 }
 

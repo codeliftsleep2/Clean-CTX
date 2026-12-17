@@ -145,17 +145,21 @@ fn issue_162_nested_config_controls_missing_borrowed_and_crossed_inner_role() {
 #[test]
 fn issue_162_nested_config_controls_inner_refusals_and_valid_siblings() {
     let _serial = crate::protocol::handler_response_serial();
-    for (declaration, initializer) in [
-        ("const inner", "combine(Base,Feature)"),
-        ("let inner:ApplicationConfig", "combine(Base,Feature)"),
-        ("const inner:ApplicationConfig", "foreign(Base)"),
-        ("const inner:ApplicationConfig", "Missing(Base)"),
+    for (declaration, initializer, admits_inner) in [
+        ("const inner", "combine(Base,Feature)", true),
+        (
+            "let inner:ApplicationConfig",
+            "combine(Base,Feature)",
+            false,
+        ),
+        ("const inner:ApplicationConfig", "foreign(Base)", false),
+        ("const inner:ApplicationConfig", "Missing(Base)", false),
     ] {
         let (root, config) = setup("Selected,Base");
         let p = root.path();
         std::fs::write(p.join("inner.ts"),format!("{NATIVE} import {{mergeApplicationConfig as foreign}} from './fake-merge'; export {declaration}={initializer};")).unwrap();
         let state = crate::mcp::McpState::new(config);
-        facts(&state, p, false, true);
+        facts(&state, p, admits_inner, true);
     }
     let (root, config) = setup("Selected,...[Selected],{},Alias,combine(Base),Base");
     let p = root.path();

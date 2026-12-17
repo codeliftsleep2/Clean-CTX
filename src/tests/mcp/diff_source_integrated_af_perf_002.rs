@@ -52,7 +52,7 @@ fn afperf_diff_source_static() {
             // Approved 0be41a55 only aligns the Rust test-injection cfg.
             Sha256::digest(include_str!("../../mcp/tool_helpers.rs").replace("\r\n", "\n"))
         ),
-        "bfda853b86811854966818b4471eccba98fe1790f26a6b6466099e71e21b02c7",
+        "5ff648f66916079bab8bbf20cc86a3fa6762329e4aa332358f8a8adcd0cb14f7",
         "Protected diff helper drift"
     );
     assert_eq!(

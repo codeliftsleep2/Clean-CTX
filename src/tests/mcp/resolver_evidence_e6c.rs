@@ -328,8 +328,10 @@ fn e6c_shared_batch_exhaustion_withholding_and_minimum_failure() {
     let root = fixture();
     let state = state();
     let mut a = args(root.path());
-    a["budget"]["response_bytes"] = json!(100000);
-    a["budget"]["finalization"]["response_bytes"] = json!(100000);
+    // The full matching record fits the current wire reservation at 100,000
+    // bytes. Exercise withholding with a smaller request-specific allowance.
+    a["budget"]["response_bytes"] = json!(75000);
+    a["budget"]["finalization"]["response_bytes"] = json!(75000);
     let response = call(&state, a);
     let v = dto(&response);
     assert_eq!(v["matching_records"]["established"], 1);
