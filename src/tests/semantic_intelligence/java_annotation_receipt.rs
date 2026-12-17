@@ -475,6 +475,44 @@ fn issue_192_java_route_recipe_preserves_missing_and_competing_members() {
     );
     let routes = select_written_route(&occurrence, &recipe).unwrap();
     assert_eq!(routes, ["/orders"]);
+    let prefixes = [
+        RouteShape::from_written("/current"),
+        RouteShape::from_written("/legacy"),
+    ];
+    let routes_with_duplicate = vec!["/orders".into(), "/orders".into()];
+    let mut projected = Vec::new();
+    assert_eq!(
+        project_route_alternatives(
+            &routes_with_duplicate, Some(&prefixes), std::num::NonZeroUsize::MIN,
+            |route| projected.push(route),
+        ),
+        Err(crate::semantic_intelligence::Refusal::CandidateLimit),
+    );
+    assert!(projected.is_empty());
+    project_route_alternatives(
+        &routes_with_duplicate, Some(&prefixes), std::num::NonZeroUsize::new(2).unwrap(),
+        |route| projected.push(route),
+    ).unwrap();
+    assert_eq!(projected, [
+        RouteShape::from_written("/current/orders"),
+        RouteShape::from_written("/legacy/orders"),
+    ]);
+    let alternatives = vec!["/orders".into(), "/returns".into()];
+    let mixed_prefixes = [RouteShape::from_written("/current"), RouteShape::Unqualified];
+    let mut projected = Vec::new();
+    project_route_alternatives(
+        &alternatives,
+        Some(&mixed_prefixes),
+        std::num::NonZeroUsize::new(4).unwrap(),
+        |route| projected.push(route),
+    )
+    .unwrap();
+    assert_eq!(projected, [
+        RouteShape::from_written("/current/orders"),
+        RouteShape::Unqualified,
+        RouteShape::from_written("/current/returns"),
+        RouteShape::Unqualified,
+    ]);
     let suffix = RouteShape::from_written(&routes[0]);
     let prefixed = suffix
         .clone()

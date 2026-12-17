@@ -100,6 +100,10 @@ pub struct IRCompiler {
     pub(crate) invocation_evidence: Option<InvocationEvidenceSet>,
     #[cfg(feature = "typescript")]
     pub(crate) typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
+    #[cfg(feature = "angular")]
+    pub(crate) installed_angular_roles: Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    #[cfg(feature = "angular")]
+    pub(crate) angular_role_digest: Option<Option<[u8; 32]>>,
 
     #[cfg(feature = "csharp")]
     csharp_declaration_authority: Option<Vec<crate::ir::csharp_exact_calls::Declaration>>,
@@ -126,6 +130,10 @@ impl IRCompiler {
             invocation_evidence: None,
             #[cfg(feature = "typescript")]
             typescript_authority: None,
+            #[cfg(feature = "angular")]
+            installed_angular_roles: None,
+            #[cfg(feature = "angular")]
+            angular_role_digest: None,
             #[cfg(feature = "csharp")]
             csharp_declaration_authority: None,
             #[cfg(feature = "csharp")]
@@ -280,6 +288,15 @@ impl IRCompiler {
         #[cfg(feature = "typescript")]
         {
             ctx.typescript_authority = self.typescript_authority.take();
+        }
+        #[cfg(feature = "angular")]
+        {
+            ctx.installed_angular_roles = self.installed_angular_roles.take();
+            self.angular_role_digest = ctx.installed_angular_roles.as_ref().map(|roles| {
+                roles.plan.as_ref().and_then(|plan| {
+                    plan.classification_revision(crate::angular_meta::class_role_authority::SLOT)
+                }).map(|revision| revision.digest)
+            });
         }
         ctx.config = self.config.clone();
         ctx.canonical_path = canonical_path.map(|p| p.to_string());

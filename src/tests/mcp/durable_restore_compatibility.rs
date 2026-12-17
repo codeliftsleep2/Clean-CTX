@@ -334,7 +334,14 @@ fn restore_rejects_csharp_semantic_projection_generation_mismatch() {
     let file = save_baseline(
         &root,
         "csharp-semantic-generation.cs",
-        "public class Child : ExternalBase {}\n",
+        r#"
+using Microsoft.AspNetCore.Mvc;
+[Route("/orders")]
+public class OrdersController : ControllerBase {
+    [HttpGet]
+    public int Read() => 42;
+}
+"#,
         |_| {},
     );
     let producer = state_with_config(&root, |_| {});
@@ -351,7 +358,7 @@ fn restore_rejects_csharp_semantic_projection_generation_mismatch() {
                 .expect("C# semantic projection generation");
             let current = crate::ir::semantic_projection::CSHARP_SEMANTIC_PROJECTION_GENERATION;
             assert_eq!(*generation, json!(current));
-            *generation = json!(current.checked_add(1).expect("next generation"));
+            *generation = json!(current.checked_sub(1).expect("previous generation"));
             serde_json::to_string(&identity).expect("rewritten semantic identity")
         },
     );

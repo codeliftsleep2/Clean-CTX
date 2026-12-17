@@ -9,32 +9,71 @@ pub(crate) struct CSharpDeclarationInputs {
     pub methods: HashMap<(usize, usize), (String, String)>,
     pub class_arities: HashMap<(usize, usize), usize>,
     pub attribute_strings: HashMap<(usize, usize), (usize, usize)>,
+    pub attributes_without_arguments: HashSet<(usize, usize)>,
     pub explicitly_targeted_attributes: HashSet<(usize, usize)>,
+    pub method_targeted_attributes: HashSet<(usize, usize)>,
+    pub type_targeted_attributes: HashSet<(usize, usize)>,
+    pub attribute_owners: HashMap<(usize, usize), (usize, usize)>,
 }
 
 impl CSharpDeclarationInputs {
-    pub(super) fn collect_attribute_strings(&mut self, captures: &[CapturedNode]) {
-        self.explicitly_targeted_attributes = captures
-            .iter()
-            .filter(|cap| cap.name == "csharp.attribute_explicit_target")
-            .map(|cap| (cap.start_byte, cap.end_byte))
-            .collect();
+    pub(super) fn collect_attribute_evidence(&mut self, captures: &[CapturedNode]) {
+        self.attribute_owners.clear();
+        self.attribute_strings.clear();
+        self.attributes_without_arguments.clear();
+        self.explicitly_targeted_attributes.clear();
+        self.method_targeted_attributes.clear();
+        self.type_targeted_attributes.clear();
+
+        // Query match identities link each payload to its parser-owned declaration.
         let owners: HashMap<_, _> = captures
             .iter()
-            .filter(|cap| cap.name == "csharp.attribute_string_owner")
+            .filter(|cap| {
+                matches!(
+                    cap.name.as_str(),
+                    "csharp.method_attribute_owner"
+                        | "csharp.class_attribute_owner"
+                        | "csharp.attribute_string_owner"
+                )
+            })
             .map(|cap| (cap.match_index, (cap.start_byte, cap.end_byte)))
             .collect();
-        self.attribute_strings = captures
-            .iter()
-            .filter(|cap| cap.name == "csharp.attribute_string")
-            .filter_map(|cap| {
-                Some((
-                    *owners.get(&cap.match_index)?,
-                    (cap.start_byte, cap.end_byte),
-                ))
-            })
-            .collect();
+
+        for cap in captures {
+            let span = (cap.start_byte, cap.end_byte);
+            match cap.name.as_str() {
+                "csharp.method_attribute" | "csharp.class_attribute" => {
+                    if let Some(&owner) = owners.get(&cap.match_index) {
+                        self.attribute_owners.insert(span, owner);
+                    }
+                }
+                "csharp.attribute_string" | "csharp.attribute_string_empty" => {
+                    if let Some(&owner) = owners.get(&cap.match_index) {
+                        let literal = if cap.name == "csharp.attribute_string_empty" {
+                            (cap.start_byte + 1, cap.end_byte - 1)
+                        } else {
+                            span
+                        };
+                        self.attribute_strings.insert(owner, literal);
+                    }
+                }
+                "csharp.attribute_without_arguments" => {
+                    self.attributes_without_arguments.insert(span);
+                }
+                "csharp.attribute_explicit_target" => {
+                    self.explicitly_targeted_attributes.insert(span);
+                }
+                "csharp.attribute_method_target" => {
+                    self.method_targeted_attributes.insert(span);
+                }
+                "csharp.attribute_type_target" => {
+                    self.type_targeted_attributes.insert(span);
+                }
+                _ => {}
+            }
+        }
     }
+
     pub(super) fn collect_class_arities(&mut self, captures: &[CapturedNode]) {
         self.class_arities.clear();
         let owners: HashMap<_, _> = captures

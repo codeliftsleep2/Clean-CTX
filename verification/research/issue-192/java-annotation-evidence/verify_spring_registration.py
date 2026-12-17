@@ -57,6 +57,7 @@ def main():
     parser.add_argument("--fixture", type=Path,
                         help="Disposable copy of the Spring control project with additional Java peers")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--multiple-prefixes", action="store_true")
     args = parser.parse_args()
     maven, javac, java = (which(tool) for tool in ("mvn", "javac", "java"))
     if not all((maven, javac, java)):
@@ -177,6 +178,8 @@ def main():
         ("OrdersController", "read", "(Ljava/lang/String;)Ljava/lang/String;", "GET", "/api/catalog/special"),
         ("OrdersController", "root", "()Ljava/lang/String;", "GET", "/api"),
     }
+    if args.multiple_prefixes:
+        expected |= {(*row[:4], "/legacy" + row[4].removeprefix("/api")) for row in expected}
     if len(rows) != len(expected) or set(rows) != expected or any(row[:3] not in operations for row in rows):
         raise RuntimeError(f"Unexpected registry or compiler operation mismatch: {rows!r}")
     build_observation_revision = None

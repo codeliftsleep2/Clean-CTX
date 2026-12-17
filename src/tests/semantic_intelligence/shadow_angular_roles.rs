@@ -146,6 +146,9 @@ import {Component as Foreign} from './foreign';
         .unwrap()
     };
     let mut shadow = Shadow {
+        approval_dependencies: Vec::new(),
+        #[cfg(feature = "csharp")]
+        mvc_actions: None,
         #[cfg(feature = "java")]
         java_captures: Default::default(),
         http_bindings: Default::default(),
@@ -162,6 +165,43 @@ import {Component as Foreign} from './foreign';
             plan: Arc::new(compile(package.clone())),
         },
     };
+    let mut successor = package.clone();
+    successor.rules.retain(|rule| rule.export != "Component");
+    // Keep the activation file outside the captured TypeScript directory inventory.
+    let catalog_state = tempfile::tempdir().unwrap();
+    let role_witness = catalog_state.path().join("catalog-activation");
+    std::fs::write(&role_witness, "admitted").unwrap();
+    let dependency = crate::layers::meta::semantic::SemanticDependency::current(
+        role_witness.to_str().unwrap().into(),
+    );
+    let mut compiler = crate::ir::compiler::IRCompiler::new();
+    compiler.set_config(config.clone());
+    let installed = crate::angular_meta::class_role_authority::InstalledRolePlan {
+        plan: Some(Arc::new(compile(successor))),
+        scope: shadow.scope.clone(),
+        dependencies: vec![dependency.clone()],
+    };
+    compiler.add_language_layer(Box::new(crate::ir::layers::typescript::TypeScriptLayer::new()));
+    let compile_installed = |compiler: &mut crate::ir::compiler::IRCompiler| {
+        compiler.typescript_authority = Some(artifact.typescript_authority().clone());
+        compiler.installed_angular_roles = Some(installed.clone());
+        let (language, query) = crate::compression::language::language_for_extension("ts").unwrap();
+        compiler.compile_focused(source, canonical, Some(canonical), language, query, Fidelity::High, None, None).unwrap();
+    };
+    compile_installed(&mut compiler);
+    assert!(!compiler.semantic_edges.iter().any(|edge| {
+        edge.layer == "angular" && edge.subject.entity_type == "Component" && edge.subject.name == "Panel"
+    }));
+    assert!(compiler.semantic_edges.iter().any(|edge| {
+        edge.layer == "angular" && edge.subject.entity_type == "Directive" && edge.subject.name == "Behavior"
+    }));
+    assert!(compiler.semantic_dependencies.contains(&dependency));
+    std::fs::write(&role_witness, "superseded").unwrap();
+    compile_installed(&mut compiler);
+    assert!(!compiler.semantic_edges.iter().any(|edge| {
+        edge.layer == "angular" && matches!(edge.subject.entity_type, "Component" | "Directive")
+    }));
+    assert!(compiler.semantic_edges.iter().any(|edge| edge.subject.domain == "builtin"));
     let results = shadow
         .compare(
             artifact.typescript_authority(),
@@ -236,7 +276,8 @@ import {Component as Foreign} from './foreign';
     let observed = shadow
         .compare(&duplicate, source, artifact.semantic_edges())
         .unwrap();
-    assert_eq!(observed.agreed, results.agreed);
+    assert_eq!(observed.agreed + 1, results.agreed);
+    assert_eq!(observed.competing, results.competing + 1);
     assert_eq!(observed.non_unique_role_owners, 1);
     let marker = "@Mark({standalone: true, uncapturedProfileField: true}) @Directive";
     let start = source.find(marker).unwrap();
@@ -263,6 +304,20 @@ import {Component as Foreign} from './foreign';
         (results.role_occurrence_proofs, results.role_rule_origins),
         (6, 6)
     );
+    let mut enrolled_peer = artifact.semantic_edges().to_vec();
+    let mut peer_edge = enrolled_peer
+        .iter()
+        .find(|edge| edge.relation == crate::layers::meta::semantic::SemanticRelation::DeclaresInModule)
+        .unwrap()
+        .clone();
+    let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &mut peer_edge.object.canonical else {
+        panic!("expected a source-owned Angular declaration");
+    };
+    declaration.source = root.join("foreign.ts");
+    enrolled_peer.push(peer_edge);
+    let compared = shadow.compare(artifact.typescript_authority(), source, &enrolled_peer).unwrap();
+    assert_eq!(compared.relationships.unresolved, results.relationships.unresolved + 1);
+    assert_eq!(compared.relationships.missing, results.relationships.missing);
     let mut shifted = artifact.semantic_edges().to_vec();
     let site = shifted
         .iter_mut()
@@ -499,10 +554,13 @@ import {Component as Foreign} from './foreign';
         );
         authority.recapture_with_fields(source, &scopes, None, fields, None)
     };
+    let work = || crate::work_observations_af_perf_002::snapshot().angular_catalog_graph_comparisons;
+    let before = work();
     let admitted = shadow
         .compare_with_acquisition(authority, source, artifact.semantic_edges(), recapture)
         .unwrap();
     assert!(admitted.recapture_attempted && admitted.recapture_admitted);
+    assert_eq!(work() - before, 1);
     assert_eq!(
         (admitted.agreed, admitted.competing, admitted.unresolved),
         (5, 1, 1)
@@ -514,6 +572,7 @@ import {Component as Foreign} from './foreign';
         &[],
     ));
 
+    let before = work();
     let refused = shadow
         .compare_with_acquisition(authority, source, artifact.semantic_edges(), |fields| {
             let mut extended = recapture(fields)?;
@@ -522,5 +581,6 @@ import {Component as Foreign} from './foreign';
         })
         .unwrap();
     assert!(refused.recapture_attempted && !refused.recapture_admitted);
+    assert_eq!(work() - before, 1);
     assert_eq!(refused.uncovered_boolean_demands, 3);
 }

@@ -173,7 +173,7 @@ fn is_resolved_signalr_hub(class: &crate::ir::csharp_resolution::CSharpResolvedC
 }
 
 #[cfg(feature = "csharp")]
-fn is_resolved_aspnet_controller(
+pub(crate) fn is_resolved_aspnet_controller(
     class: &crate::ir::csharp_resolution::CSharpResolvedClass,
 ) -> bool {
     matches!(
@@ -187,8 +187,9 @@ fn is_resolved_aspnet_controller(
                 && identity.origin
                     == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
     ) || class.attributes.iter().any(|attribute| {
-        resolved_attribute_is(attribute, ASPNET_API_CONTROLLER_ATTRIBUTE)
-            || resolved_attribute_is(attribute, ASPNET_CONTROLLER_ATTRIBUTE)
+        !attribute.explicit_target
+            && (resolved_attribute_is(attribute, ASPNET_API_CONTROLLER_ATTRIBUTE)
+                || resolved_attribute_is(attribute, ASPNET_CONTROLLER_ATTRIBUTE))
     })
 }
 
@@ -206,7 +207,25 @@ fn resolved_attribute_is(
 pub(crate) fn project_resolved_aspnet_edges(
     classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
     file: &str,
+    source: &str,
     fidelity: Fidelity,
+) -> Vec<SemanticEdge> {
+    project_resolved_aspnet_edges_with_actions(classes, file, source, fidelity, |span, attributes| {
+        aspnet_http::action_attributes(span, file, attributes)
+            .any(|attribute| aspnet_http_profile::resolved_method(attribute).is_some())
+    })
+}
+
+#[cfg(feature = "csharp")]
+pub(crate) fn project_resolved_aspnet_edges_with_actions(
+    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    file: &str,
+    source: &str,
+    fidelity: Fidelity,
+    mut is_action: impl FnMut(
+        crate::ir::csharp_resolution::CSharpSourceSpan,
+        &[crate::ir::csharp_resolution::CSharpResolvedAttribute],
+    ) -> bool,
 ) -> Vec<SemanticEdge> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|s| s.csharp_role_entries[3] += 1);
@@ -243,9 +262,11 @@ pub(crate) fn project_resolved_aspnet_edges(
         let mut controller = EntityRef::new("dotnet", "Controller", &class.owner);
         controller.file = Some(symbol_owner.clone());
         for attribute in class.attributes.iter().filter(|attribute| {
-            attribute.file == file && resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE)
+            attribute.file == file
+                && !attribute.explicit_target
+                && resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE)
         }) {
-            let Some(route) = first_quoted_argument(&attribute.raw) else {
+            let Some((route, _)) = aspnet_http::positional_literal(attribute, file, source) else {
                 continue;
             };
             let mut target = EntityRef::new("dotnet", "Route", route);
@@ -266,11 +287,7 @@ pub(crate) fn project_resolved_aspnet_edges(
                 });
                 method.file == file
             }) {
-                if !method
-                    .attributes
-                    .iter()
-                    .any(|attribute| aspnet_http_profile::resolved_method(attribute).is_some())
-                {
+                if !is_action(method.span, &method.attributes) {
                     continue;
                 }
                 let mut target = EntityRef::new("dotnet", "Action", &method.name);
@@ -286,13 +303,6 @@ pub(crate) fn project_resolved_aspnet_edges(
         }
     }
     edges
-}
-
-#[cfg(feature = "csharp")]
-fn first_quoted_argument(raw: &str) -> Option<&str> {
-    let start = raw.find('"')? + 1;
-    let end = raw[start..].find('"')?;
-    Some(&raw[start..start + end])
 }
 
 #[cfg(feature = "csharp")]

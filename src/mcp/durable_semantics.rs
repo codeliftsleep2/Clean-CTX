@@ -259,11 +259,11 @@ impl super::McpState {
             Err(_) => return Ok(()),
         };
         let required_fidelity = restored.fidelity;
-        let compatible = match crate::mcp::compatibility::validator::validate_current_context(
+        let compatible = match crate::mcp::compatibility::validator::reprove_current_context(
             restored,
             &source,
             std::path::Path::new(file_path),
-            &self.config,
+            self,
             required_fidelity,
         ) {
             Ok(compatible) => compatible,

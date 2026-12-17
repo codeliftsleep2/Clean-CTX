@@ -382,8 +382,7 @@ pub(super) fn endpoint_candidates<'a>(
                     return;
                 }
                 let route = match projection {
-                    Ok((method, Some([]))) => Some((method, "/")),
-                    Ok((method, Some([prefix]))) => Some((method, prefix.as_str())),
+                    Ok((method, Some(prefixes))) => Some((method, prefixes)),
                     _ => None,
                 };
                 if *projected.get_or_insert(route) != route {
@@ -400,11 +399,18 @@ pub(super) fn endpoint_candidates<'a>(
                 .entry(type_owner.binary_type.as_str())
                 .and_modify(|route| *route = None)
                 .or_insert_with(|| {
-                    route.map(|(method, path)| {
+                    route.map(|(method, paths)| {
                         (
                             type_owner,
                             method,
-                            RouteShape::from_written(path),
+                            {
+                                let mut seen = HashSet::new();
+                                paths.iter().map(String::as_str)
+                                    .chain(paths.is_empty().then_some("/"))
+                                    .filter(|path| seen.insert(*path))
+                                    .map(RouteShape::from_written)
+                                    .collect::<Vec<_>>()
+                            },
                             AnnotationProof {
                                 occurrence,
                                 dependency,
@@ -445,15 +451,19 @@ pub(super) fn endpoint_candidates<'a>(
                 }
             },
         );
+        let type_route = type_routes.get(method_owner.binary_type.as_str());
         for (method, (written, origins, claims)) in routes {
-            let (prefix, prefix_proof) = match type_routes.get(method_owner.binary_type.as_str()) {
-                None => (None, None),
+            let (prefix, prefix_proof, unresolved_prefix) = match type_route {
+                None => (None, None, false),
                 Some(Some((type_owner, prefix_method, prefix, proof)))
                     if *prefix_method == method && type_owner.owns(method_owner) =>
                 {
-                    (Some(prefix), Some(proof.clone()))
+                    (Some(prefix), Some(proof.clone()), false)
                 }
-                Some(_) => (Some(&RouteShape::Unqualified), None),
+                Some(_) => {
+                    // A present but unresolved prefix cannot establish a route.
+                    (None, None, true)
+                }
             };
             let method_proof = AnnotationProof {
                 occurrence,
@@ -480,29 +490,58 @@ pub(super) fn endpoint_candidates<'a>(
                     },
                 ))
             };
-            if !method_owner.direct_type {
+            if !method_owner.direct_type || unresolved_prefix {
                 push(RouteShape::Unqualified);
                 continue;
             }
             if let Some(written) = written {
-                let mut seen = HashSet::new();
-                let routes = written
-                    .iter()
-                    .map(String::as_str)
-                    .chain(written.is_empty().then_some("/"));
-                for route in routes.filter(|route| seen.insert(*route)) {
-                    let shape = RouteShape::from_written(route);
-                    push(match prefix {
-                        Some(prefix) => shape.prefixed(prefix.clone()),
-                        None => shape,
-                    });
-                }
+                project_route_alternatives(
+                    written, prefix.map(Vec::as_slice), shadow.http_candidates, push,
+                )?;
             } else {
                 push(RouteShape::Unqualified);
             }
         }
     }
     refusal.map_or(Ok(()), Err)
+}
+
+#[cfg(feature = "csharp")]
+fn project_route_alternatives<'a>(
+    written: &'a [String],
+    prefixes: Option<&[crate::layers::meta::http::RouteShape<'a>]>,
+    bound: std::num::NonZeroUsize,
+    mut push: impl FnMut(crate::layers::meta::http::RouteShape<'a>),
+) -> Result<(), crate::semantic_intelligence::Refusal> {
+    use crate::layers::meta::http::RouteShape;
+
+    let routes = written.iter().map(String::as_str).chain(written.is_empty().then_some("/"));
+    let mut seen = HashSet::new();
+    let routes = routes.filter(|route| seen.insert(*route));
+    if let Some(prefixes) = prefixes.filter(|prefixes| prefixes.len() > 1) {
+        // Preflight the fan-out before emitting candidates. The index still
+        // applies its own limit to each method and arity partition.
+        let route_limit = bound.get() / prefixes.len();
+        let routes: Vec<_> = routes.take(route_limit + 1).collect();
+        if routes.len() > route_limit {
+            return Err(crate::semantic_intelligence::Refusal::CandidateLimit);
+        }
+        for route in routes {
+            let shape = RouteShape::from_written(route);
+            for prefix in prefixes {
+                push(shape.clone().prefixed(prefix.clone()));
+            }
+        }
+    } else {
+        for route in routes {
+            let shape = RouteShape::from_written(route);
+            push(match prefixes.and_then(|prefixes| prefixes.first()) {
+                Some(prefix) => shape.prefixed(prefix.clone()),
+                None => shape,
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "csharp")]

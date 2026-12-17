@@ -174,7 +174,7 @@ impl Request {
         )
     }
 }
-#[cfg(all(feature = "angular", feature = "csharp"))]
+#[cfg(feature = "angular")]
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ProtectedAuthority {
     generation: String,
@@ -193,15 +193,33 @@ const PROTECTED_REGISTRIES: [&str; 2] = [
     super::governance_state::PROTECTED,
 ];
 
-#[cfg(all(feature = "angular", feature = "csharp"))]
+#[cfg(feature = "angular")]
 impl ProtectedAuthority {
+    #[cfg(feature = "csharp")]
+    pub(crate) fn matches_contract_source(&self, source: &[u8]) -> bool {
+        self.source_sha256 == identity::sha(source)
+    }
+
+    #[cfg(feature = "csharp")]
     pub(crate) fn same_contract(&self, other: &Self) -> bool {
         self.revision == other.revision
             && self.source_sha256 == other.source_sha256
             && self.controlling_revisions == other.controlling_revisions
     }
 
+    #[cfg(feature = "csharp")]
     pub(crate) fn source_is_current(&self, workspace: &std::path::Path, contract: &str) -> bool {
+        self.source_dependencies(workspace, contract)
+            .is_some_and(|dependencies| {
+                crate::layers::meta::semantic::SemanticDependency::all_current(&dependencies)
+            })
+    }
+
+    pub(crate) fn source_dependencies(
+        &self,
+        workspace: &std::path::Path,
+        contract: &str,
+    ) -> Option<Vec<crate::layers::meta::semantic::SemanticDependency>> {
         std::iter::once((contract, &self.source_sha256))
             .chain(PROTECTED_REGISTRIES.into_iter().zip(&self.registries))
             .chain(
@@ -209,13 +227,17 @@ impl ProtectedAuthority {
                     .iter()
                     .map(|(path, hash)| (path.as_str(), hash)),
             )
-            .all(|(path, expected)| {
+            .map(|(path, expected)| {
                 let path = workspace.join(path);
-                crate::pcg::trusted_catalog_input(&path, false)
-                    && std::fs::read(path)
-                        .ok()
-                        .is_some_and(|bytes| identity::sha(&bytes) == *expected)
+                if !crate::pcg::trusted_catalog_input(&path, false) {
+                    return None;
+                }
+                Some(crate::layers::meta::semantic::SemanticDependency {
+                    file_path: path.to_str()?.to_owned(),
+                    source_hash: Some(expected.clone()),
+                })
             })
+            .collect()
     }
 }
 
@@ -226,7 +248,7 @@ impl Session {
 
     /// Read an operative whole-source authority through the existing governed
     /// document checker and publication transaction.
-    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[cfg(feature = "angular")]
     pub(crate) fn protected_authority(
         &self,
         workspace: &std::path::Path,
@@ -316,16 +338,60 @@ impl Session {
                 && max_edges <= trusted.profile.max_edges,
             "request_limits",
         )?;
+        let mut phase_start = (protected_path.is_some()
+            && tracing::enabled!(target: "clean_ctx::pcg::protected_lookup", tracing::Level::TRACE))
+        .then(std::time::Instant::now);
+        let mut record_phase = |phase: &str| {
+            if let Some(started) = phase_start {
+                let now = std::time::Instant::now();
+                tracing::trace!(
+                    target: "clean_ctx::pcg::protected_lookup",
+                    authority = q.id.as_deref().unwrap_or_default(),
+                    phase,
+                    duration_ns = now.duration_since(started).as_nanos() as u64,
+                    "Governed authority lookup phase"
+                );
+                phase_start = Some(now);
+            }
+        };
         let mut connection = store::open(trusted)?;
         let tx = store::sql(connection.transaction_with_behavior(TransactionBehavior::Immediate))?;
         store::initialize(&tx, trusted)?;
-        let mut capture = scan::scan(trusted)?;
+        record_phase("open_transaction");
+        let angular_lookup = protected_path
+            == Some("docs/architecture/contracts/angular-class-role-catalog.md")
+            && q.id.as_deref() == Some("AUTH.ANGULAR_CLASS_ROLE_CATALOG");
+        let retained = if angular_lookup {
+            self.protected_capture.lock().ok().and_then(|mut slot| slot.take())
+        } else {
+            None
+        };
+        let observed = retained
+            .as_ref()
+            .and_then(|capture| capture.reobserve(trusted).ok());
+        if angular_lookup {
+            tracing::trace!(
+                target: "clean_ctx::pcg::protected_lookup",
+                reused = observed.is_some(),
+                "Angular protected document capture"
+            );
+        }
+        let (mut capture, reusable) = match observed {
+            Some(capture) => (capture, retained),
+            None => {
+                let capture = scan::scan(trusted)?;
+                let reusable =
+                    (angular_lookup && capture.diagnostics.is_empty()).then(|| capture.clone());
+                (capture, reusable)
+            }
+        };
         capture
             .diagnostics
             .extend(validate::validate(&capture.nodes));
         capture
             .diagnostics
             .extend(store::missing(&tx, &capture.nodes)?);
+        record_phase("scan_and_validate");
         let governance = super::governance::prepare(&tx, trusted, &mut capture)?;
         let protected = protected_path.is_some_and(|path| {
             governance.as_ref().is_some_and(|governance| {
@@ -354,6 +420,7 @@ impl Session {
         } else {
             store::head(&tx)?
         };
+        record_phase("governance_and_publication");
         let mut payload = json!({"contract":"pcg_knowledge_v1","version":2,"operation":q.mode,"workspaceRoot":q.workspace_root,
             "generation":generation,"result_state":if valid {"ready"}else{"blocked"},"catalog_current":valid,
             "complete":valid,"units":[],"relationships":[],"paths":[],"sources":[],"diagnostics":capture.diagnostics,
@@ -461,10 +528,22 @@ impl Session {
         } else {
             None
         };
+        record_phase("context_materialization");
         capture.completion(trusted)?;
+        if protected && valid {
+            capture.recheck_document_paths(trusted)?;
+        }
         if valid {
             store::sql(tx.commit())?;
         }
+        if valid
+            && protected
+            && let Some(reusable) = reusable
+            && let Ok(mut slot) = self.protected_capture.lock()
+        {
+            *slot = Some(reusable);
+        }
+        record_phase("completion_and_commit");
         Ok((payload, registries))
     }
 }

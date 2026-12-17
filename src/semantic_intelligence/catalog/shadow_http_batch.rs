@@ -1,7 +1,6 @@
 //! Operation-local HTTP shadow join over current hydration artifacts.
 use super::{Binding, DeploymentProof, Observer, Shadow};
 use crate::{
-    dotnet_meta::semantic::aspnet_http::EndpointFact,
     layers::meta::http::{Method, Path as HttpPath, RouteShape},
     layers::meta::semantic::SemanticDependency,
     mcp::semantic_compilation::{
@@ -10,7 +9,9 @@ use crate::{
     semantic_intelligence::{Refusal, candidates::BoundedBuckets},
     workspace::index::ResolvedHttpEndpoints,
 };
-use std::{collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
+#[cfg(all(test, feature = "dotnet"))]
+use std::num::NonZeroUsize;
 
 #[cfg(all(test, feature = "dotnet"))]
 #[path = "../../tests/semantic_intelligence/http_shadow_batch.rs"]
@@ -20,9 +21,12 @@ mod tests;
 mod partitions;
 use partitions::{CandidateScope, ConsultedPartition, Key, ProjectPartitionRevision};
 type Candidate<'a, Evidence> = (RouteShape<'a>, Evidence);
-type Endpoints<'a> = BoundedBuckets<Key, Candidate<'a, &'a EndpointFact<'static>>>;
-type Bucket<'a> = [Candidate<'a, &'a EndpointFact<'static>>];
-type PartitionRevisions<'a> = HashMap<(CandidateScope<'a>, Key), String>;
+#[path = "shadow_http_clr_candidates.rs"]
+mod clr_candidates;
+use clr_candidates::{Bucket, ClrCandidate, Endpoints, bucket_revision, embedded_occurrence, index_facts};
+#[cfg(all(test, feature = "dotnet"))]
+use clr_candidates::endpoints;
+type PartitionRevisions<'a> = HashMap<(CandidateScope<'a>, u64, Key), String>;
 
 fn covers_project(scope: CandidateScope<'_>, observed: usize, expected: usize) -> bool {
     matches!(scope, CandidateScope::Project { .. }) && expected != 0 && observed == expected
@@ -52,35 +56,6 @@ use observation::RelationshipObservation;
 
 fn byte_range(span: super::SourceSpan) -> (usize, usize) {
     (span.start_byte(), span.end_byte())
-}
-
-fn endpoints(artifact: &SemanticCompilationArtifact, bound: NonZeroUsize) -> Endpoints<'_> {
-    index_endpoints([artifact], bound)
-}
-
-fn index_endpoints<'a>(
-    artifacts: impl IntoIterator<Item = &'a SemanticCompilationArtifact>,
-    bound: NonZeroUsize,
-) -> Endpoints<'a> {
-    index_facts(
-        artifacts
-            .into_iter()
-            .flat_map(SemanticCompilationArtifact::http_endpoints),
-        bound,
-    )
-}
-
-fn index_facts<'a>(
-    facts: impl IntoIterator<Item = &'a EndpointFact<'static>>,
-    bound: NonZeroUsize,
-) -> Endpoints<'a> {
-    BoundedBuckets::compile_scoped(
-        facts.into_iter().map(|fact| {
-            let shape = fact.shape();
-            ((fact.method, shape.arity()), (shape, fact))
-        }),
-        bound,
-    )
 }
 
 #[path = "shadow_http_acquisition.rs"]
@@ -267,7 +242,11 @@ fn compare_batch<'a>(
                                     comparison
                                 }
                                 Err(reason) => Comparison {
-                                    outcome: if *reason == Refusal::CompetingProof { Outcome::Ambiguous } else { Outcome::Incomplete },
+                                    outcome: match reason {
+                                        Refusal::CompetingProof => Outcome::Ambiguous,
+                                        Refusal::CandidateLimit => Outcome::CandidateLimit,
+                                        _ => Outcome::Incomplete,
+                                    },
                                     partitions: [None, None],
                                 },
                             }
@@ -310,7 +289,7 @@ fn compare_batch<'a>(
                         |evaluation| CandidateScope::Project { workspace: &shadow.workspace, file: evaluation.project, target: evaluation.target },
                     );
                     let (index, observed_sources, expected_sources) = indexed
-                        .entry(key)
+                        .entry((key, binding.domain_revision))
                         .or_insert_with(|| {
                             if let Some(evaluation) = evaluation {
                                 let sources = evaluation.sources;
@@ -320,11 +299,25 @@ fn compare_batch<'a>(
                                     .collect();
                                 let observed_sources = peers.iter().filter(|peer| published.contains_key(peer.canonical_owner())).count();
                                 let facts = peers.into_iter().flat_map(|peer| {
-                                    published.get(peer.canonical_owner()).map_or_else(|| peer.http_endpoints(), |projection| projection.facts.as_ref())
+                                    let (record, fallback) = published.get(peer.canonical_owner())
+                                        .map_or_else(|| (&[][..], peer.http_endpoints()), |projection| {
+                                            (projection.facts.as_ref(), &[][..])
+                                        });
+                                    record.iter().map(|fact| (fact.occurrence(), fact.embedded()))
+                                        .chain(fallback.iter().map(embedded_occurrence))
                                 });
-                                (index_facts(facts, shadow.http_candidates), observed_sources, sources.len())
+                                let index = index_facts(facts, shadow.http_candidates, |(occurrence, embedded)| {
+                                    shadow.evaluated_references.as_ref()?.current_action_method(
+                                        &shadow.active.plan, binding.domain_revision,
+                                        (&occurrence.action, occurrence.attribute,
+                                            embedded.map(|fact| fact.attribute_identity.as_str())),
+                                        sources,
+                                        &mut verified_references, &mut checked_compilation,
+                                    )
+                                });
+                                (index, observed_sources, sources.len())
                             } else {
-                                (endpoints(destination, shadow.http_candidates), 1, 1)
+                                (index_facts(destination.http_endpoints().iter().map(embedded_occurrence), shadow.http_candidates, |_| None), 1, 1)
                             }
                         });
                     tracing::trace!(
@@ -344,11 +337,14 @@ fn compare_batch<'a>(
                                             comparisons += 1;
                                             let mut proof = None;
                                             let comparison = compare(index, binding, key, Some(method), Some(path), &mut partition_revisions, |endpoint, segments| {
-                                                proof = shadow.evaluated_references.as_ref().filter(|_| covers_project).and_then(|evidence| {
-                                                    evidence.deployment_matches(
-                                                        &shadow.active.plan, binding, endpoint, (method, segments), &mut verified_references, &mut checked_compilation,
-                                                    )
-                                                });
+                                                if covers_project && let (Some(evidence), Some(endpoint_proof)) =
+                                                    (&shadow.evaluated_references, &endpoint.proof)
+                                                {
+                                                    proof = evidence.prove_deployment(
+                                                        binding, endpoint.occurrence, (method, segments), endpoint_proof,
+                                                        &mut verified_references, &mut checked_compilation,
+                                                    );
+                                                }
                                                 proof.is_some()
                                             });
                                             outcomes.insert(path.to_owned(), (comparison, proof));
@@ -441,14 +437,14 @@ mod java_comparison;
 #[cfg(feature = "java")]
 use java_comparison::{compare_without_deployment, shaped_partition_revision};
 
-fn compare<'a>(
-    index: &Endpoints<'_>,
+fn compare<'a, 'endpoint>(
+    index: &Endpoints<'endpoint>,
     binding: &Binding,
     scope: CandidateScope<'a>,
     method: Option<Method>,
     path: Option<&str>,
     revisions: &mut PartitionRevisions<'a>,
-    deployment_matches: impl FnOnce(&EndpointFact<'_>, &[&str]) -> bool,
+    deployment_matches: impl FnOnce(&ClrCandidate<'endpoint>, &[&str]) -> bool,
 ) -> Comparison {
     let mut partitions = [None, None];
     let outcome = compare_with_partitions(
@@ -462,7 +458,7 @@ fn compare<'a>(
             let (method, arity) = partition.key;
             let revision = bucket.map(|bucket| {
                 revisions
-                    .entry((scope, partition.key))
+                    .entry((scope, partition.domain_revision, partition.key))
                     .or_insert_with(|| bucket_revision(bucket))
                     .as_str()
             });
@@ -492,35 +488,13 @@ fn compare<'a>(
     }
 }
 
-fn bucket_revision(bucket: &Bucket<'_>) -> String {
-    let members = bucket
-        .iter()
-        .map(|(_, endpoint)| {
-            (
-                &endpoint.action.source,
-                endpoint.action.source_hash.as_str(),
-                endpoint.action.start,
-                endpoint.action.end,
-                endpoint.action.name.as_str(),
-                endpoint.action.kind.as_str(),
-                endpoint.attribute_identity,
-                endpoint.attribute.start_byte,
-                endpoint.attribute.end_byte,
-                endpoint.method.as_str(),
-                endpoint.template.as_deref(),
-            )
-        })
-        .collect();
-    partitions::revision(members)
-}
-
 fn compare_with_partitions<'a, 'endpoint>(
     index: &Endpoints<'endpoint>,
     binding: &'a Binding,
     scope: CandidateScope<'a>,
     method: Option<Method>,
     path: Option<&str>,
-    deployment_matches: impl FnOnce(&EndpointFact<'_>, &[&str]) -> bool,
+    deployment_matches: impl FnOnce(&ClrCandidate<'endpoint>, &[&str]) -> bool,
     consulted: impl FnMut(ConsultedPartition<'a>, Option<&Bucket<'endpoint>>),
 ) -> Outcome {
     let path = path.map(|path| HttpPath::from_written(path.to_owned()));
@@ -532,7 +506,7 @@ fn compare_with_partitions<'a, 'endpoint>(
         |_, _| false,
         consulted,
         |(_, endpoint), path| {
-            if endpoint.action != binding.destination {
+            if endpoint.occurrence.action != binding.destination {
                 return Outcome::Incomplete;
             }
             if deployment_matches(endpoint, path) {

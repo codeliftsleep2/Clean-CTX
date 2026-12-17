@@ -51,13 +51,13 @@ pub(super) struct SemanticCoverage {
         Vec<crate::semantic_intelligence::catalog::shadow::http::DurableHttpObservation>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_endpoints:
-        Option<std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>]>>,
+        Option<std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint]>>,
 }
 
 #[cfg(all(feature = "angular", feature = "csharp"))]
 pub(crate) struct ResolvedHttpEndpoints {
     pub(crate) facts:
-        std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>]>,
+        std::sync::Arc<[crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint]>,
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
 }
 
@@ -66,16 +66,20 @@ impl WorkspaceIndex {
     pub(crate) fn record_resolved_http_endpoints(
         &mut self,
         owner: &str,
-        facts: Vec<crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>>,
+        revision: &str,
+        facts: Vec<crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint>,
     ) {
-        let coverage = self
-            .semantic_coverage
-            .get_mut(owner)
-            .expect("published source coverage");
-        debug_assert!(facts.iter().all(|fact| {
-            fact.action.source.to_str() == Some(owner)
-                && fact.action.source_hash == coverage.source_hash
-        }));
+        let Some(coverage) = self.semantic_coverage.get_mut(owner) else {
+            return;
+        };
+        if coverage.source_hash != revision
+            || facts.iter().any(|fact| {
+                let fact = fact.occurrence();
+                fact.action.source.to_str() != Some(owner) || fact.action.source_hash != revision
+            })
+        {
+            return;
+        }
         coverage.http_endpoints = Some(facts.into());
     }
 

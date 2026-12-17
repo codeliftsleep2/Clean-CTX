@@ -52,6 +52,7 @@ pub struct Request {
 }
 pub struct Session {
     trusted: Result<Trusted>,
+    protected_capture: std::sync::Mutex<Option<scan::Capture>>,
 }
 pub struct Guard<'a> {
     trusted: &'a Trusted,
@@ -68,6 +69,7 @@ impl Session {
     pub fn new(path: PathBuf) -> Self {
         Self {
             trusted: Trusted::load(&path),
+            protected_capture: std::sync::Mutex::new(None),
         }
     }
 

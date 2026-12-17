@@ -1,0 +1,1 @@
+CleanCtx.Fixture.CatalogGetAttribute

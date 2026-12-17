@@ -11,8 +11,54 @@ use crate::{
         canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
         semantic::{SemanticEdge, SemanticRelation},
     },
+    workspace::scope::WorkspaceScope,
 };
 use std::collections::{HashMap, HashSet};
+
+impl super::ComparisonDraft<'_> {
+    /// Only the chosen native capture projects graph relationships. The
+    /// preliminary role pass may request additional written evidence.
+    pub(super) fn finish(self, scope: &WorkspaceScope, edges: &[SemanticEdge]) -> super::Comparison {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| work.angular_catalog_graph_comparisons += 1);
+        let Self {
+            mut outcome,
+            authority,
+            classifications,
+            uncertain_roles,
+            absent_roles,
+            composition_owners,
+        } = self;
+        for entity in edges.iter().flat_map(|edge| [&edge.subject, &edge.object]) {
+            if entity.domain != "angular" {
+                continue;
+            }
+            let Some(entity_role) = ClassKind::from_claim(entity.entity_type) else {
+                continue;
+            };
+            let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &entity.canonical else {
+                continue;
+            };
+            if declaration.source != authority.source {
+                continue;
+            }
+            if declaration.source_hash != authority.source_hash {
+                outcome.graph_stale += 1;
+                continue;
+            }
+            match classifications.get(declaration) {
+                Some(role) if *role == entity_role => outcome.graph_agreed += 1,
+                Some(_) => outcome.graph_different += 1,
+                None if absent_roles.contains(declaration) => outcome.graph_different += 1,
+                None => outcome.graph_unresolved += 1,
+            }
+        }
+        outcome.relationships = compare(
+            authority, scope, edges, &classifications, &uncertain_roles, &absent_roles, composition_owners,
+        );
+        outcome
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Difference {
@@ -55,6 +101,7 @@ fn fact(edge: &SemanticEdge) -> Option<Fact<'_>> {
 
 pub(super) fn compare<'a>(
     authority: &TypeScriptAuthority,
+    scope: &WorkspaceScope,
     edges: &[SemanticEdge],
     roles: &HashMap<CanonicalDeclaration, ClassKind>,
     uncertain_roles: &HashSet<CanonicalDeclaration>,
@@ -67,6 +114,9 @@ pub(super) fn compare<'a>(
         let projection = project_selected(authority, owner, decorator, role, None, |id| {
             if id.source == authority.source {
                 roles.get(&id.into()).copied()
+            } else if id.source.to_str().is_none_or(|source| scope.admits(source)) {
+                // Another enrolled owner needs its own compatible catalog decision.
+                None
             } else {
                 declaration_role(authority, id)
             }
@@ -98,7 +148,9 @@ pub(super) fn compare<'a>(
         }
         if !eligible.contains(declaration)
             || matches!(fact.object, CanonicalEndpoint::Declaration { declaration, .. }
-                if uncertain_roles.contains(declaration))
+                if uncertain_roles.contains(declaration)
+                    || (declaration.source != authority.source
+                        && declaration.source.to_str().is_none_or(|source| scope.admits(source))))
         {
             unresolved.insert(fact);
         } else {

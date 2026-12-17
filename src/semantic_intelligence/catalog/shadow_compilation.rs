@@ -9,6 +9,56 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) fn is_role_enrolled(owner: &str) -> bool {
+    http::reader().and_then(|reader| reader.role_scope(owner)).is_some()
+}
+
+pub(crate) fn installed_role_plan(
+    owner: &str,
+    documents: Option<&crate::pcg::documents::Session>,
+) -> Option<crate::angular_meta::class_role_authority::InstalledRolePlan> {
+    use crate::angular_meta::class_role_authority::InstalledRolePlan;
+    const AUTHORITY: &str = "AUTH.ANGULAR_CLASS_ROLE_CATALOG";
+    const CONTRACT: &str = "docs/architecture/contracts/angular-class-role-catalog.md";
+    let reader = http::reader()?;
+    let scope = reader.role_scope(owner)?.clone();
+    let authorized = (|| {
+        let shadow = reader.pin_qualified(owner).ok()?;
+        shadow.active.plan.classification_revision(super::SLOT)?;
+        let documents = documents?;
+        let started = tracing::enabled!(target: "clean_ctx::semantic_angular", tracing::Level::TRACE)
+            .then(std::time::Instant::now);
+        let result = documents.protected_authority(&shadow.workspace, AUTHORITY, CONTRACT);
+        if let Some(started) = started {
+            tracing::trace!(
+                target: "clean_ctx::semantic_angular",
+                owner,
+                catalog_epoch = shadow.active.epoch,
+                duration_ns = started.elapsed().as_nanos() as u64,
+                admitted = result.as_ref().is_ok_and(Option::is_some),
+                "Angular role authority lookup"
+            );
+        }
+        let authority = result.ok()??;
+        let mut dependencies = reader.activation_dependencies(&shadow)?;
+        dependencies.extend(authority.source_dependencies(&shadow.workspace, CONTRACT)?);
+        Some((Arc::clone(&shadow.active.plan), dependencies))
+    })();
+    let (plan, dependencies) = authorized.map_or_else(
+        || (None, Vec::new()),
+        |(plan, dependencies)| (Some(plan), dependencies),
+    );
+    Some(InstalledRolePlan { plan, scope, dependencies })
+}
+
+pub(crate) fn role_compatibility_digest(owner: &str) -> Option<Option<[u8; 32]>> {
+    let reader = http::reader()?;
+    reader.role_scope(owner)?;
+    Some(reader.pin_qualified(owner).ok().and_then(|shadow| {
+        shadow.active.plan.classification_revision(super::SLOT).map(|revision| revision.digest)
+    }))
+}
+
 /// One admitted shadow snapshot pinned before projecting the compilation.
 pub(crate) struct CompilationShadow<'a> {
     shadow: Arc<Shadow>,
@@ -42,7 +92,14 @@ impl<'a> CompilationShadow<'a> {
         if authority.source.to_str() != Some(canonical_owner) {
             return None;
         }
-        Self::pin_with_reader(http::reader()?, authority, authorized_roots, project, operation)
+        match Self::pin_with_reader(http::reader()?, authority, authorized_roots, project, operation) {
+            Ok(pin) => Some(pin),
+            Err(Refusal::OutsideScope | Refusal::NoApplicableRule) => None,
+            Err(reason) => {
+                tracing::debug!(?reason, "Angular catalog compilation pin refused");
+                None
+            }
+        }
     }
 
     pub(super) fn pin_with_reader(
@@ -51,20 +108,22 @@ impl<'a> CompilationShadow<'a> {
         authorized_roots: &'a [PathBuf],
         project: Option<&'a Path>,
         operation: Option<Arc<Operation>>,
-    ) -> Option<Self> {
-        let (root, additional) = authorized_roots.split_first()?;
+    ) -> Result<Self, Refusal> {
+        let (root, additional) = authorized_roots.split_first().ok_or(Refusal::OutsideScope)?;
         let additional: Vec<_> = additional
             .iter()
             .filter_map(|path| path.to_str().map(str::to_owned))
             .collect();
-        let scope = WorkspaceScope::new(root.to_str(), &additional)?;
+        let scope = WorkspaceScope::new(root.to_str(), &additional).ok_or(Refusal::OutsideScope)?;
         let owner = authority
             .source
             .to_str()
-            .filter(|owner| scope.admits(owner))?;
-        let shadow = reader.pin(owner)?;
-        let role_revision = shadow.active.plan.classification_revision(super::SLOT)?;
-        Some(Self {
+            .filter(|owner| scope.admits(owner))
+            .ok_or(Refusal::OutsideScope)?;
+        let shadow = reader.pin_qualified(owner)?;
+        let role_revision = shadow.active.plan.classification_revision(super::SLOT)
+            .ok_or(Refusal::NoApplicableRule)?;
+        Ok(Self {
             shadow,
             role_revision,
             owner: authority.source.clone(),

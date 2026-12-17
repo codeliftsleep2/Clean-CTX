@@ -37,6 +37,10 @@ pub(super) fn resolved_method(
     attribute: &CSharpResolvedAttribute,
 ) -> Option<(&'static str, Method)> {
     let observed = crate::semantic_intelligence::csharp::external_attribute_identity(attribute)?;
+    method_for_identity(observed)
+}
+
+pub(super) fn method_for_identity(observed: &str) -> Option<(&'static str, Method)> {
     profile()
         .iter()
         .copied()

@@ -1,7 +1,3 @@
-// src/ir/pipeline.rs
-//
-// R-43b: Explicit Pass Pipeline
-//
 // This pipeline is now the ACTIVE production compilation path.
 // Production compilation occurs through PassPipeline, which replaces
 // the previous monolithic IRCompiler::compile_inner() implementation.
@@ -98,7 +94,8 @@ pub trait IRPass {
 pub struct PassContext {
     #[cfg(feature = "typescript")]
     pub(crate) typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
-
+    #[cfg(feature = "angular")]
+    pub(crate) installed_angular_roles: Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
     /// The core instruction stream (pure facts)
     pub instructions: Vec<CoreOp>,
     /// Language-specific context
@@ -217,6 +214,8 @@ impl PassContext {
             csharp_declarations: CSharpDeclarationInputs::default(),
             #[cfg(feature = "typescript")]
             typescript_authority: None,
+            #[cfg(feature = "angular")]
+            installed_angular_roles: None,
             invocation_occurrences: Vec::new(),
             typescript_tree: None,
             angular_initializers: Vec::new(),

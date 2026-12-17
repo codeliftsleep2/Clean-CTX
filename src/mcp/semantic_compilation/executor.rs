@@ -52,8 +52,13 @@ impl SemanticCompilerExecutor {
     pub(crate) fn compile(
         &self,
         config: &crate::config::CleanCtxConfig,
+        documents: Option<&crate::pcg::documents::Session>,
         jobs: Vec<CompilationJob>,
     ) -> Vec<CompilationBatchResult> {
+        #[cfg(not(feature = "angular"))]
+        let _ = documents;
+        #[cfg(feature = "angular")]
+        let installed_roles = std::sync::OnceLock::new();
         #[cfg(test)]
         self.full_semantic_parses
             .fetch_add(jobs.len(), std::sync::atomic::Ordering::SeqCst);
@@ -86,6 +91,16 @@ impl SemanticCompilerExecutor {
                             },
                             #[cfg(feature = "typescript")]
                             Some(std::sync::Arc::clone(&operation)),
+                            #[cfg(feature = "angular")]
+                            |owner| {
+                                use crate::semantic_intelligence::catalog::shadow;
+                                if !shadow::is_role_enrolled(owner) {
+                                    return None;
+                                }
+                                installed_roles.get_or_init(|| {
+                                    shadow::installed_role_plan(owner, documents)
+                                }).clone()
+                            },
                         )
                     }))
                     .unwrap_or_else(|_| {

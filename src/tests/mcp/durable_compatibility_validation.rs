@@ -229,6 +229,21 @@ fn issue_192_class_role_generation_preserves_canonical_compatibility() {
     )
     .unwrap();
     let mut previous = persisted(&current);
+    let mut previous_knowledge = previous.clone();
+    previous_knowledge
+        .semantic_config
+        .as_mut()
+        .unwrap()
+        .angular
+        .as_mut()
+        .unwrap()
+        .class_role_digest = None;
+    let previous_knowledge = loaded(previous_knowledge);
+    assert!(validate_canonical(&previous_knowledge, &current).is_ok());
+    assert_eq!(
+        validate_semantic(&previous_knowledge, &current).unwrap_err(),
+        CompatibilityFailure::SemanticConfigurationIncompatible,
+    );
     assert_eq!(
         previous
             .semantic_producers
@@ -243,6 +258,42 @@ fn issue_192_class_role_generation_preserves_canonical_compatibility() {
     assert_eq!(
         validate_semantic(&artifact, &current).unwrap_err(),
         CompatibilityFailure::SemanticProducerIncompatible,
+    );
+}
+
+#[cfg(all(feature = "csharp", feature = "dotnet"))]
+#[test]
+fn issue_192_mvc_action_plan_changes_only_semantic_compatibility() {
+    use crate::mcp::compatibility::identity::MvcActionPlanIdentity;
+
+    let embedded = crate::mcp::compatibility::derive_identities(
+        "using Microsoft.AspNetCore.Mvc; class OrdersController : ControllerBase {}",
+        Path::new("/workspace/OrdersController.cs"),
+        &CleanCtxConfig::default(),
+    )
+    .unwrap();
+    let mut admitted = embedded.clone();
+    let dotnet = admitted.semantic_config.dotnet.as_mut().unwrap();
+    dotnet.mvc_action_plan = Some(MvcActionPlanIdentity::Admitted([1; 32]));
+    let old = loaded(persisted(&embedded));
+    assert!(validate_canonical(&old, &admitted).is_ok());
+    assert_eq!(
+        validate_semantic(&old, &admitted).unwrap_err(),
+        CompatibilityFailure::SemanticConfigurationIncompatible,
+    );
+
+    let historical = loaded(persisted(&admitted));
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    assert!(matches!(
+        validate_semantic(&historical, &admitted),
+        Err(CompatibilityFailure::StructuralSnapshotIncoherence { .. })
+    ));
+    admitted.semantic_config.dotnet.as_mut().unwrap().mvc_action_plan =
+        Some(MvcActionPlanIdentity::Withheld);
+    assert!(validate_canonical(&historical, &admitted).is_ok());
+    assert_eq!(
+        validate_semantic(&historical, &admitted).unwrap_err(),
+        CompatibilityFailure::SemanticConfigurationIncompatible,
     );
 }
 

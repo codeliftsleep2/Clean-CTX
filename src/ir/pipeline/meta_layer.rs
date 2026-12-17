@@ -91,6 +91,7 @@ impl IRPass for MetaLayerPass {
         #[cfg(feature = "angular")]
         {
             context.typescript_tree = state.typescript_tree.as_ref();
+            context.installed_angular_roles = state.installed_angular_roles.as_ref();
         }
         #[cfg(feature = "typescript")]
         {
@@ -166,6 +167,12 @@ impl IRPass for MetaLayerPass {
         #[cfg(not(all(feature = "angular", feature = "csharp")))]
         let () = http_requests;
         state.semantic_dependencies.extend(semantic_dependencies);
+        #[cfg(feature = "angular")]
+        if let Some(roles) = state.installed_angular_roles.as_ref()
+            && roles.scope.admits(&file_provenance)
+        {
+            state.semantic_dependencies.extend(roles.dependencies.iter().cloned());
+        }
         Ok(())
     }
 }

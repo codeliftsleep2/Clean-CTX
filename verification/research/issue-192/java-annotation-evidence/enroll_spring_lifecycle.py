@@ -140,8 +140,11 @@ def main():
     if profile is None:
         domain, spring, consumer = reference_packages()
         controller, = {row["declaration"]["source"] for row in registrations}
+        legacy_root = any(row["method_name"] == "root" and row["route_template"] == "/legacy"
+                          for row in registrations)
         _, bindings = prepare_consumer(fixture, Path(controller), captures[controller][0],
-                                       spring["rules"][0]["export"], "20.1.2", directory="client")
+                                       spring["rules"][0]["export"], "20.1.2", directory="client",
+                                       legacy_root=legacy_root)
         # The root route has one observed registration. The /orders/42 route
         # also matches the parameterized registration in this fixture.
         approved = []

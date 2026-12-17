@@ -42,7 +42,7 @@ pub(super) fn eligible_fields(
     owner: &DeclarationId,
     decorator: &DecoratorFacet,
     fields: &[(String, ExpressionFacet)],
-    embedded: Option<&mut roles::EmbeddedRoles<'_>>,
+    embedded: Option<&mut roles::RoleEvidence<'_>>,
 ) -> Option<bool> {
     match embedded {
         Some(cache) => cache.standalone_from_fields(owner, |cache| {

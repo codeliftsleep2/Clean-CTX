@@ -52,7 +52,7 @@ struct EndpointDefinitions {
 pub(crate) struct Plan<Claim> {
     packages: BTreeMap<String, Index<Claim>>,
     outputs: BTreeMap<String, Output>,
-    classification_revisions: BTreeMap<String, ClassificationRevision>,
+    definition_revisions: BTreeMap<String, ClassificationRevision>,
     #[cfg(feature = "angular")]
     http_recipes: BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -102,7 +102,7 @@ impl<Claim: Eq> Plan<Claim> {
         let mut by_package = BTreeMap::<String, Vec<_>>::new();
         let mut namespaces = BTreeSet::new();
         let mut outputs = BTreeMap::new();
-        let mut classification_revisions = BTreeMap::new();
+        let mut definition_revisions = BTreeMap::new();
         let mut http_recipes = BTreeMap::new();
         let mut endpoints = EndpointDefinitions::default();
         let mut http_domains = BTreeMap::new();
@@ -123,7 +123,7 @@ impl<Claim: Eq> Plan<Claim> {
             {
                 return Err(Error::InvalidPackage);
             }
-            index_classification_revisions(&package, &mut classification_revisions)?;
+            index_definition_revisions(&package, &mut definition_revisions)?;
             compile_package(
                 package,
                 expression_bound,
@@ -183,7 +183,7 @@ impl<Claim: Eq> Plan<Claim> {
         Ok(Self {
             packages,
             outputs,
-            classification_revisions,
+            definition_revisions,
             #[cfg(feature = "angular")]
             http_recipes,
             #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -234,7 +234,7 @@ impl<Claim: Eq> Plan<Claim> {
         &self,
         export: &str,
         target: crate::layers::meta::http::EndpointRecipeTarget,
-    ) -> impl Iterator<Item = (&str, &str, Output)> {
+    ) -> impl Iterator<Item = (&str, &str, Output)> + use<'_, Claim> {
         self.http_endpoints
             .get(&target)
             .and_then(|slots| slots.get(export))
@@ -286,7 +286,30 @@ impl<Claim: Eq> Plan<Claim> {
     }
 
     pub(crate) fn classification_revision(&self, slot: &str) -> Option<ClassificationRevision> {
-        self.classification_revisions.get(slot).copied()
+        (self.outputs.get(slot) == Some(&Output::Classification))
+            .then(|| self.definition_revisions.get(slot).copied())
+            .flatten()
+    }
+
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    fn mvc_action_plan_digest(&self, domain_revision: u64) -> Option<[u8; 32]> {
+        let policy = self.http_domains.get(&domain_revision)?;
+        let slots: BTreeSet<_> = self
+            .http_endpoints
+            .get(&crate::layers::meta::http::EndpointRecipeTarget::Method)
+            .into_iter()
+            .flat_map(|exports| exports.values().flatten())
+            .map(|(_, slot)| slot)
+            .filter(|slot| self.outputs.get(*slot) == Some(&Output::HttpEndpoint { domain_revision }))
+            .collect();
+        let mut digest = Sha256::new();
+        digest.update(b"mvc-action-plan-v1");
+        digest.update(domain_revision.to_le_bytes());
+        digest.update(serde_json::to_vec(policy).ok()?);
+        for slot in slots {
+            digest.update(self.definition_revisions.get(slot)?.digest);
+        }
+        Some(digest.finalize().into())
     }
 
     pub(crate) fn classify(
@@ -348,14 +371,14 @@ impl<Claim: Eq> Plan<Claim> {
 
 type CompiledRule<Claim> = (String, Rule<String, Claim, Origin, Atom>);
 
-fn index_classification_revisions(
+fn index_definition_revisions(
     package: &Package,
     revisions: &mut BTreeMap<String, ClassificationRevision>,
 ) -> Result<(), Error> {
     let mut rules: BTreeMap<_, _> = package
         .descriptors
         .iter()
-        .filter(|descriptor| descriptor.output == Output::Classification)
+        .filter(|descriptor| matches!(descriptor.output, Output::Classification | Output::HttpEndpoint { .. }))
         .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
         .collect();
     if rules.is_empty() {

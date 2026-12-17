@@ -155,6 +155,10 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
         enrolled.compare(&foreign, source, &[]).err(),
         Some(Refusal::OutsideScope)
     );
+    assert_eq!(
+        reader.pin_qualified(foreign.source.to_str().unwrap()).err(),
+        Some(Refusal::OutsideScope),
+    );
     config["expected_epoch"] = json!(installed + 1);
     write(&config);
     assert!(enrollment(&profile).is_none());
@@ -176,9 +180,9 @@ fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles
     write(&config);
     assert!(enrollment(&profile).is_none());
     std::fs::write(&ticket, "3").unwrap();
-    assert!(reader.pin(owner).is_none());
+    assert_eq!(reader.pin_qualified(owner).err(), Some(Refusal::MissingProof));
     std::fs::write(&ticket, "2").unwrap();
-    assert!(reader.pin(owner).is_none());
+    assert_eq!(reader.pin_qualified(owner).err(), Some(Refusal::Stale));
 
     config["revoked"] = json!([]);
     config["expected_epoch"] = json!(3);
@@ -275,6 +279,8 @@ fn semantic_catalog_delegation_is_scoped_and_root_revocation_wins() {
 
 #[test]
 fn semantic_catalog_shadow_owner_roles_coalesce_or_refuse() {
+    use crate::angular_meta::class_role_authority::reconcile_owner_roles;
+
     assert_eq!(
         reconcile_owner_roles([Err(Refusal::NoApplicableRule)]),
         Ok(None)

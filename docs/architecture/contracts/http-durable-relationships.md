@@ -2,7 +2,7 @@
 
 Agent MaxHeadRoom · Issue #192 Phase C candidate
 
-This candidate is prepared for protected admission. The currently admitted HTTP evaluation produces shadow evidence.
+The HTTP relationship rules govern protected publication. The MVC action rules below require admission of this amended revision before production activation.
 
 ## Identity and proof
 
@@ -21,6 +21,14 @@ Partition identity contains the authorized workspace, exact evaluated project an
 Use the existing semantic publication and durable transaction owners. Reconcile consumed revisions at commit. Replacing a contributing source, binding, rule, descriptor or partition invalidates the affected source-owned relationship and reverse subscriptions. Preserve independently compatible facts. If a transaction fails, retain the previous committed snapshot and leave failed work eligible for retry.
 
 On restore, establish current native proof and revalidate the original claim and provenance against an independently admitted current catalog and current partition coverage. Refuse affected relationships when a consumed origin was revoked, an applicable claim or policy changed, or the expected witnesses are unavailable. Keep unrelated compatible relationships and canonical state eligible under their own contracts. Preserve historical provenance on transactions committed under earlier catalog generations.
+
+## Enrolled ASP.NET MVC action projection
+
+An explicitly enrolled workspace, project, evaluated target and canonical source owner may use a pinned admitted catalog plan to determine ordinary `ControllerAction` edges. The source owner must retain its exact controller and method declaration, source revision and span, compiler-resolved attribute occurrence and identity, evaluated reference evidence, and applicable framework or package version. Route compatibility and runtime registration are independent evidence for HTTP relationships.
+
+An owner outside enrollment uses the embedded action profile. Within enrollment, current native evidence and a complete applicable rule evaluation can establish absence. Stale, incomplete, ambiguous, revoked or conflicting evidence remains qualified and cannot trigger embedded fallback. Ordinary action projection must operate without implicit compiler or runtime collection.
+
+Publish and retire affected edges through existing C# generation reconciliation and canonical semantic persistence. Retain native witnesses and catalog rule provenance. Check the pinned plan and its relevant dependencies before commit and restore, and preserve unrelated compatible state. Verify matched ordinary action parity, owner isolation, same-executable activation and removal, stale in-flight refusal, restore and proportional work before retiring any executable mapping.
 
 ```architecture-graph
 node: AUTH.HTTP_DURABLE_RELATIONSHIPS

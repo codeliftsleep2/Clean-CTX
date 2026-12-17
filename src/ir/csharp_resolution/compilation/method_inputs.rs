@@ -15,7 +15,10 @@ pub(super) fn direct_methods(
         .filter(|capture| capture.name == "method.root" && contains(owner, capture))
         .filter(|capture| {
             !captures.iter().any(|nested| {
-                nested.name == "class.root"
+                matches!(
+                    nested.name.as_str(),
+                    "class.root" | "struct.root" | "record.root" | "interface.root"
+                )
                     && nested.start_byte > owner.start_byte
                     && nested.end_byte < owner.end_byte
                     && contains(nested, capture)
@@ -48,13 +51,18 @@ fn direct_method_attributes(
 ) -> Vec<AttributeInput> {
     captures
         .iter()
-        .filter(|capture| capture.name == "csharp.method_attribute" && contains(method, capture))
+        .filter(|capture| {
+            capture.name == "csharp.method_attribute"
+                && declarations
+                    .attribute_owners
+                    .get(&(capture.start_byte, capture.end_byte))
+                    == Some(&(method.start_byte, method.end_byte))
+        })
         .filter_map(|capture| {
             let raw = capture.raw_text.trim();
             let written = raw.split_once('(').map_or(raw, |(name, _)| name).trim();
             (!written.is_empty()).then(|| AttributeInput {
                 written: written.to_string(),
-                raw: raw.to_string(),
                 span: CSharpSourceSpan {
                     start_byte: capture.start_byte,
                     end_byte: capture.end_byte,
@@ -63,8 +71,14 @@ fn direct_method_attributes(
                     .attribute_strings
                     .get(&(capture.start_byte, capture.end_byte))
                     .copied(),
+                without_arguments: declarations
+                    .attributes_without_arguments
+                    .contains(&(capture.start_byte, capture.end_byte)),
                 explicit_target: declarations
                     .explicitly_targeted_attributes
+                    .contains(&(capture.start_byte, capture.end_byte))
+                    && !declarations
+                    .method_targeted_attributes
                     .contains(&(capture.start_byte, capture.end_byte)),
             })
         })

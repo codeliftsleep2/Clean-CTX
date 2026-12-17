@@ -136,12 +136,16 @@
     ; them to their owning class without confusing method/property attributes.
     (class_declaration
         (attribute_list
-            (attribute) @csharp.class_attribute))
+            (attribute) @csharp.class_attribute)) @csharp.class_attribute_owner
     ; Method attributes retain their declaration owner so framework consumers
     ; can authorize action semantics without scanning written class text.
     (method_declaration
         (attribute_list
-            (attribute) @csharp.method_attribute))
+            (attribute) @csharp.method_attribute)) @csharp.method_attribute_owner
+    ; A name with no following argument list.
+    (attribute name: (_) .) @csharp.attribute_without_arguments
+    ((attribute (attribute_argument_list) @_attribute_arguments) @csharp.attribute_without_arguments
+        (#match? @_attribute_arguments "^[(]([[:space:]]|/[*][^*]*[*]+([^/*][^*]*[*]+)*/|//[^\\r\\n]*[\\r\\n])*[)]$"))
     ; A sole positional regular string literal. Named, compound, escaped,
     ; encoded and interpolated forms remain outside this exact receipt.
     (attribute
@@ -149,6 +153,17 @@
             . (attribute_argument
                 . (string_literal . (string_literal_content) @csharp.attribute_string .) .)
             .)) @csharp.attribute_string_owner
+    ((attribute
+        (attribute_argument_list
+            . (attribute_argument . (string_literal) @csharp.attribute_string_empty .)
+            .)) @csharp.attribute_string_owner
+        (#eq? @csharp.attribute_string_empty "\"\""))
     (attribute_list
         (attribute_target_specifier)
         (attribute) @csharp.attribute_explicit_target)
+    (attribute_list
+        (attribute_target_specifier "method")
+        (attribute) @csharp.attribute_method_target)
+    (attribute_list
+        (attribute_target_specifier "type")
+        (attribute) @csharp.attribute_type_target)

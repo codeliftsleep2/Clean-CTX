@@ -2,7 +2,7 @@
 
 use super::common::{ContentKind, checked_hierarchy_or_respond, contract_fields_for_hierarchy};
 use crate::mcp::McpState;
-use crate::mcp::compatibility::validator::{CompatibilityFailure, validate_current_context};
+use crate::mcp::compatibility::validator::{CompatibilityFailure, reprove_current_context};
 use crate::mcp::tool_helpers::inject_baseline_breakpoint;
 use crate::protocol::send_response;
 use serde_json::Value;
@@ -133,11 +133,11 @@ pub(crate) fn handle_restore_context(id: &Value, params: &Value, state: &McpStat
         }
     };
     let required_fidelity = restored.fidelity;
-    let compatible = match validate_current_context(
+    let compatible = match reprove_current_context(
         restored,
         &source,
         std::path::Path::new(&durable_path),
-        &state.config,
+        state,
         required_fidelity,
     ) {
         Ok(compatible) => compatible,

@@ -19,12 +19,14 @@ pub(crate) struct RoleDecisions<'source, 'a> {
     operation: Option<Result<Operation<'a>, Refusal>>,
     owners_by_end: Option<std::collections::HashMap<usize, Vec<&'a DeclarationFacet>>>,
     decisions: std::collections::HashMap<(usize, usize), Result<Option<ClassRole<'a>>, Refusal>>,
-    embedded_roles: EmbeddedRoles<'a>,
+    role_evidence: RoleEvidence<'a>,
 }
 
 #[path = "class_role_embedded.rs"]
 mod embedded;
-pub(crate) use embedded::EmbeddedRoles;
+pub(crate) use embedded::RoleEvidence;
+#[cfg(feature = "angular")]
+pub(crate) use embedded::InstalledRolePlan;
 
 impl<'source, 'a> RoleDecisions<'source, 'a> {
     pub(crate) fn new(source: &'source str, authority: &'a TypeScriptAuthority) -> Self {
@@ -33,8 +35,16 @@ impl<'source, 'a> RoleDecisions<'source, 'a> {
             operation: None,
             owners_by_end: None,
             decisions: Default::default(),
-            embedded_roles: EmbeddedRoles::new(authority),
+            role_evidence: RoleEvidence::new(authority),
         }
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn with_installed_plan(mut self, plan: Option<&InstalledRolePlan>) -> Self {
+        if let Some(plan) = plan {
+            self.role_evidence.install(plan.clone());
+        }
+        self
     }
 
     pub(crate) fn role(&mut self, start: usize, raw: &str) -> Option<&ClassRole<'a>> {
@@ -47,10 +57,10 @@ impl<'source, 'a> RoleDecisions<'source, 'a> {
         &mut self,
         start: usize,
         raw: &str,
-    ) -> Option<(&ClassRole<'a>, &mut EmbeddedRoles<'a>)> {
+    ) -> Option<(&ClassRole<'a>, &mut RoleEvidence<'a>)> {
         let key = self.role_key(start, raw)?;
         let role = self.decisions.get(&key)?.as_ref().ok()?.as_ref()?;
-        Some((role, &mut self.embedded_roles))
+        Some((role, &mut self.role_evidence))
     }
 
     fn role_key(&mut self, start: usize, raw: &str) -> Option<(usize, usize)> {
@@ -71,7 +81,7 @@ impl<'source, 'a> RoleDecisions<'source, 'a> {
         }
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|work| work.angular_role_requests += 1);
-        let authority = self
+        let operation = self
             .operation
             .get_or_insert_with(|| {
                 #[cfg(test)]
@@ -79,15 +89,17 @@ impl<'source, 'a> RoleDecisions<'source, 'a> {
                     work.angular_role_native_checks += 1
                 });
                 Operation::open(
-                    self.embedded_roles.authority,
+                    self.role_evidence.authority,
                     self.source,
                     crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
                     None,
                 )
             })
             .as_ref()
-            .map_err(|reason| *reason)?
-            .authority();
+            .map_err(|reason| *reason)?;
+        #[cfg(feature = "angular")]
+        self.role_evidence.bind_operation(operation);
+        let authority = operation.authority();
         let owners = self.owners_by_end.get_or_insert_with(|| {
             let mut by_end = std::collections::HashMap::<usize, Vec<_>>::new();
             for facet in &authority.declaration_facets {
@@ -119,8 +131,8 @@ impl<'source, 'a> RoleDecisions<'source, 'a> {
                     work.angular_role_evaluations += 1
                 });
                 tracing::trace!(target: "clean_ctx::semantic_angular", start, end,
-                "Evaluate embedded Angular class role");
-                let selected = self.embedded_roles.select(owner)?;
+                "Evaluate Angular class role");
+                let selected = self.role_evidence.select(owner)?;
                 Ok(selected.map(|selection| class_role_metadata(self.source, owner, selection)))
             })
             .as_ref()
@@ -194,6 +206,14 @@ pub(crate) fn is_embedded_dispatch(export: &str) -> bool {
     native_plan().contains_slot(CORE, export, SLOT)
 }
 
+#[cfg(feature = "angular")]
+pub(crate) fn embedded_role_digest() -> [u8; 32] {
+    native_plan()
+        .classification_revision(SLOT)
+        .expect("embedded Angular class-role descriptor")
+        .digest
+}
+
 fn embedded_endpoint(resolution: &Resolution) -> Result<&DeclarationId, Refusal> {
     match resolution {
         Resolution::Resolved(endpoint) => Ok(endpoint),
@@ -238,9 +258,9 @@ fn role_evidence(
 #[path = "class_role_catalog.rs"]
 mod catalog_roles;
 #[cfg(feature = "angular")]
-pub(crate) use catalog_roles::{RolePackages, reconcile_owner_roles, resolve_facet_role};
+pub(crate) use catalog_roles::RolePackages;
 #[cfg(all(feature = "angular", test))]
-pub(crate) use catalog_roles::resolve_written_role;
+pub(crate) use catalog_roles::{reconcile_owner_roles, resolve_facet_role, resolve_written_role};
 
 pub(crate) fn resolve_role_claim<'a, Claim: Eq>(
     plan: &'a Plan<Claim>,

@@ -31,6 +31,8 @@ pub(crate) struct SemanticCompilationArtifact {
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_facts: crate::ir::pipeline::http_facts::ArtifactFacts,
     resolver_registration_scope: Option<bool>,
+    #[cfg(feature = "angular")]
+    angular_role_digest: Option<Option<[u8; 32]>>,
     #[cfg(feature = "typescript")]
     typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
     identity: ArtifactIdentity,
@@ -49,6 +51,12 @@ pub(crate) struct SemanticCompilationArtifact {
 impl SemanticCompilationArtifact {
     pub(crate) fn take_retained_authority(&mut self) -> super::retained::RetainedAuthority {
         super::retained::RetainedAuthority {
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            mvc_actions: None,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            mvc_actions_reproved: false,
+            #[cfg(feature = "angular")]
+            angular_role_digest: self.angular_role_digest.take(),
             resolver_registration_scope: self.resolver_registration_scope,
             resolver_registrations: self.resolver_registrations.take(),
             #[cfg(feature = "typescript")]
@@ -123,6 +131,8 @@ impl SemanticCompilationArtifact {
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_facts: std::mem::take(&mut compiler.http_facts),
             resolver_registration_scope,
+            #[cfg(feature = "angular")]
+            angular_role_digest: compiler.angular_role_digest.take(),
             #[cfg(feature = "typescript")]
             typescript_authority: compiler.typescript_authority.take(),
             identity: ArtifactIdentity {
@@ -155,6 +165,8 @@ impl SemanticCompilationArtifact {
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_facts,
             resolver_registration_scope: _,
+            #[cfg(feature = "angular")]
+            angular_role_digest: _,
             #[cfg(feature = "typescript")]
             typescript_authority,
             identity,
@@ -323,7 +335,7 @@ impl SemanticCompilationArtifact {
         self.csharp.as_ref().map(|artifact| &artifact.resolution)
     }
 
-    #[cfg(feature = "csharp")]
+    #[cfg(all(feature = "csharp", any(test, not(feature = "angular"))))]
     pub(crate) fn csharp_http_endpoint_facts(
         &self,
         classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
@@ -376,7 +388,7 @@ impl SemanticCompilationArtifact {
         Ok(edges)
     }
 
-    #[cfg(feature = "csharp")]
+    #[cfg(all(feature = "csharp", any(test, not(feature = "angular"))))]
     pub(crate) fn project_csharp_generation_semantics(
         &self,
         authority: &[crate::ir::csharp_exact_calls::Declaration],
@@ -395,6 +407,19 @@ impl SemanticCompilationArtifact {
         authority: &[crate::ir::csharp_exact_calls::Declaration],
         resolved_classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
         fidelity: crate::compression::Fidelity,
+    ) -> Result<Vec<SemanticEdge>, String> {
+        self.project_csharp_generation_with_actions(authority, resolved_classes, fidelity, None)
+    }
+
+    /// An explicit empty action set preserves the other C# projections and emits no
+    /// controller-action edges. The caller owns qualification and publication evidence.
+    #[cfg(feature = "csharp")]
+    pub(crate) fn project_csharp_generation_with_actions(
+        &self,
+        authority: &[crate::ir::csharp_exact_calls::Declaration],
+        resolved_classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+        fidelity: crate::compression::Fidelity,
+        actions: Option<&std::collections::BTreeSet<(usize, usize)>>,
     ) -> Result<Vec<SemanticEdge>, String> {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|s| s.artifact_projection_owners += 1);
@@ -449,11 +474,22 @@ impl SemanticCompilationArtifact {
                 fidelity,
             ),
         );
-        edges.extend(crate::dotnet_meta::semantic::project_resolved_aspnet_edges(
-            resolved_classes,
-            self.canonical_owner(),
-            fidelity,
-        ));
+        let aspnet = match actions {
+            Some(actions) => crate::dotnet_meta::semantic::project_resolved_aspnet_edges_with_actions(
+                resolved_classes,
+                self.canonical_owner(),
+                self.source_snapshot(),
+                fidelity,
+                |span, _| actions.contains(&(span.start_byte, span.end_byte)),
+            ),
+            None => crate::dotnet_meta::semantic::project_resolved_aspnet_edges(
+                resolved_classes,
+                self.canonical_owner(),
+                self.source_snapshot(),
+                fidelity,
+            ),
+        };
+        edges.extend(aspnet);
         if self.dotnet_testing_enabled {
             edges.extend(crate::dotnet_meta::semantic::project_resolved_mstest_edges(
                 resolved_classes,

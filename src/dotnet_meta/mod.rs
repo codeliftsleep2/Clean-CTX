@@ -327,6 +327,7 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
                 semantic_edges.extend(semantic::project_resolved_aspnet_edges(
                     classes,
                     file,
+                    context.source,
                     context.fidelity,
                 ));
                 if meta_config

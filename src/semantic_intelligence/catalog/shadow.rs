@@ -10,22 +10,21 @@ mod relationships;
 use crate::{
     angular_meta::{
         class_role_authority::{
-            CORE, SLOT, RolePackages, classify_embedded_role, declaration_facet_role,
-            is_embedded_dispatch, reconcile_owner_roles, resolve_facet_role,
+            SLOT, RolePackages, classify_embedded_role, declaration_facet_role,
         },
         decorators::ClassKind,
     },
-    ir::typescript_resolution::{
-        Resolution, TypeScriptAuthority, declaration_facets::ExpressionValue,
-    },
-    layers::meta::{
-        canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
-        semantic::SemanticEdge,
-    },
+    ir::typescript_resolution::TypeScriptAuthority,
+    layers::meta::{canonical_endpoint::CanonicalDeclaration, semantic::SemanticEdge},
     semantic_intelligence::{Refusal, typescript},
     workspace::scope::WorkspaceScope,
 };
 use rusqlite::{Connection, OpenFlags};
+#[cfg(test)]
+use crate::{
+    ir::typescript_resolution::{Resolution, declaration_facets::ExpressionValue},
+    layers::meta::canonical_endpoint::CanonicalEndpoint,
+};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -53,9 +52,29 @@ struct Enrollment {
     #[serde(default)]
     http_bindings: Vec<http::Binding>,
     #[cfg(feature = "csharp")]
+    mvc_actions: Option<MvcActionEnrollment>,
+    #[cfg(feature = "csharp")]
     evaluated_references: Option<http::ReferenceEnrollment>,
     #[cfg(feature = "java")]
     java_capture: Option<JavaEnrollments>,
+}
+
+#[cfg(feature = "csharp")]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct MvcActionEnrollment {
+    project: PathBuf,
+    domain_revision: u64,
+    target_framework: String,
+    configuration: Option<String>,
+    runtime_identifier: Option<String>,
+    owners: BTreeSet<String>,
+}
+
+#[cfg(feature = "csharp")]
+struct AdmittedMvcActions {
+    enrollment: MvcActionEnrollment,
+    plan_digest: [u8; 32],
 }
 
 #[derive(Deserialize)]
@@ -83,7 +102,10 @@ struct DelegatedApprovals {
 use reload::read_approval_file;
 use std::{fs::File, io::Read};
 
-fn trust_for(profile: &Enrollment) -> Option<Trust> {
+fn trust_for(
+    profile: &Enrollment,
+    dependencies: &mut Vec<crate::layers::meta::semantic::SemanticDependency>,
+) -> Option<Trust> {
     let mut approved = BTreeMap::new();
     let mut delegated_packages = BTreeMap::new();
     for grant in &profile.approved {
@@ -105,7 +127,7 @@ fn trust_for(profile: &Enrollment) -> Option<Trust> {
         {
             return None;
         }
-        let document: DelegatedApprovals = read_approval_file(&delegate.approval_file)?;
+        let document: DelegatedApprovals = read_approval_file(&delegate.approval_file, dependencies)?;
         if document.schema != 1 {
             return None;
         }
@@ -132,7 +154,10 @@ struct Shadow {
     database: PathBuf,
     scope: WorkspaceScope,
     active: Snapshot<String>,
+    approval_dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     http_bindings: http::Bindings,
+    #[cfg(feature = "csharp")]
+    mvc_actions: Option<AdmittedMvcActions>,
     #[cfg(feature = "csharp")]
     evaluated_references: Option<http::ReferenceEvidence>,
     #[cfg(feature = "csharp")]
@@ -144,8 +169,9 @@ struct Shadow {
 fn prepare(
     path: &Path,
     create_database: bool,
-) -> Option<(Enrollment, WorkspaceScope, Trust, Limits)> {
-    let profile: Enrollment = read_approval_file(path)?;
+) -> Option<(Enrollment, WorkspaceScope, Trust, Limits, Vec<crate::layers::meta::semantic::SemanticDependency>)> {
+    let mut approval_dependencies = Vec::new();
+    let profile: Enrollment = read_approval_file(path, &mut approval_dependencies)?;
     if profile.schema != 1
         || !crate::pcg::trusted_catalog_input(&profile.workspace, false)
         || !profile.workspace.is_dir()
@@ -165,14 +191,14 @@ fn prepare(
     if profile.expected_packages.is_empty() {
         return None;
     }
-    let trust = trust_for(&profile)?;
+    let trust = trust_for(&profile, &mut approval_dependencies)?;
     let limits = Limits {
         packages: profile.max_packages,
         package_bytes: profile.max_package_bytes,
         candidates: profile.max_candidates_per_key,
         expression: profile.max_expression_nodes,
     };
-    Some((profile, scope, trust, limits))
+    Some((profile, scope, trust, limits, approval_dependencies))
 }
 
 #[cfg(feature = "java")]
@@ -205,7 +231,7 @@ fn load_java_captures(
 }
 
 fn enrollment(path: &Path) -> Option<Shadow> {
-    let (profile, scope, trust, limits) = prepare(path, false)?;
+    let (profile, scope, trust, limits, approval_dependencies) = prepare(path, false)?;
     let mut db = Connection::open_with_flags(
         &profile.database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -216,14 +242,40 @@ fn enrollment(path: &Path) -> Option<Shadow> {
     if active.epoch != profile.expected_epoch || active.revisions != profile.expected_packages {
         return None;
     }
+    #[cfg(feature = "csharp")]
+    let evaluated_references = http::load_references(
+        profile.evaluated_references,
+        profile.max_candidates_per_key,
+    )?;
+    #[cfg(feature = "csharp")]
+    let mvc_actions = if let Some(mut actions) = profile.mvc_actions {
+        if !actions.project.is_absolute() {
+            return None;
+        }
+        actions.project = crate::dictionary::path::canonical_identity_key(
+            actions.project.to_str()?,
+        )
+        .into();
+        let references = evaluated_references.as_ref()?;
+        let plan_digest = active.plan.mvc_action_plan_digest(actions.domain_revision)?;
+        if actions.owners.is_empty()
+            || !actions.owners.iter().all(|owner| {
+                scope.admits(owner) && references.admits_action_owner(&actions, owner)
+            })
+        {
+            return None;
+        }
+        Some(AdmittedMvcActions { enrollment: actions, plan_digest })
+    } else {
+        None
+    };
     Some(Shadow {
         #[cfg(feature = "java")]
         java_captures: load_java_captures(profile.java_capture, &scope)?,
         #[cfg(feature = "csharp")]
-        evaluated_references: http::load_references(
-            profile.evaluated_references,
-            profile.max_candidates_per_key,
-        )?,
+        evaluated_references,
+        #[cfg(feature = "csharp")]
+        mvc_actions,
         http_bindings: http::Bindings::admit(profile.http_bindings, &scope)?,
         #[cfg(feature = "csharp")]
         http_candidates: profile.max_candidates_per_key,
@@ -231,6 +283,7 @@ fn enrollment(path: &Path) -> Option<Shadow> {
         database: profile.database,
         scope,
         active,
+        approval_dependencies,
     })
 }
 
@@ -257,6 +310,21 @@ struct Comparison {
     relationships: relationships::Difference,
 }
 
+type CompositionOwner<'a> = (
+    &'a crate::ir::typescript_resolution::declaration_facets::DeclarationFacet,
+    &'a crate::ir::typescript_resolution::declaration_facets::DecoratorFacet,
+    ClassKind,
+);
+
+struct ComparisonDraft<'a> {
+    outcome: Comparison,
+    authority: &'a TypeScriptAuthority,
+    classifications: HashMap<CanonicalDeclaration, ClassKind>,
+    uncertain_roles: HashSet<CanonicalDeclaration>,
+    absent_roles: HashSet<CanonicalDeclaration>,
+    composition_owners: Vec<CompositionOwner<'a>>,
+}
+
 impl Shadow {
     fn compare_with_acquisition(
         &self,
@@ -265,18 +333,18 @@ impl Shadow {
         edges: &[SemanticEdge],
         recapture: impl FnOnce(&BTreeSet<String>) -> Option<TypeScriptAuthority>,
     ) -> Result<Comparison, Refusal> {
-        let mut initial = self.compare(authority, source, edges)?;
-        if initial.uncovered_fields.is_empty() || !authority.has_acquisition_scope() {
-            return Ok(initial);
+        let mut initial = self.compare_roles(authority, source)?;
+        if initial.outcome.uncovered_fields.is_empty() || !authority.has_acquisition_scope() {
+            return Ok(initial.finish(&self.scope, edges));
         }
-        initial.recapture_attempted = true;
-        if let Some(extended) = recapture(&initial.uncovered_fields)
+        initial.outcome.recapture_attempted = true;
+        if let Some(extended) = recapture(&initial.outcome.uncovered_fields)
             && compatible_extension(authority, &extended)
-            && let Ok(mut result) = self.compare(&extended, source, edges)
+            && let Ok(mut result) = self.compare_roles(&extended, source)
         {
-            result.recapture_attempted = true;
-            result.recapture_admitted = true;
-            return Ok(result);
+            result.outcome.recapture_attempted = true;
+            result.outcome.recapture_admitted = true;
+            return Ok(result.finish(&self.scope, edges));
         }
         // A failed extension can race a change to a dependency of the first
         // capture. Only retain the first comparison while it is current.
@@ -286,15 +354,24 @@ impl Shadow {
             crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION,
             Some(&self.scope),
         )?;
-        Ok(initial)
+        Ok(initial.finish(&self.scope, edges))
     }
 
+    #[cfg(test)]
     fn compare(
         &self,
         authority: &TypeScriptAuthority,
         source: &str,
         edges: &[SemanticEdge],
     ) -> Result<Comparison, Refusal> {
+        Ok(self.compare_roles(authority, source)?.finish(&self.scope, edges))
+    }
+
+    fn compare_roles<'a>(
+        &self,
+        authority: &'a TypeScriptAuthority,
+        source: &str,
+    ) -> Result<ComparisonDraft<'a>, Refusal> {
         let operation = typescript::Operation::open(
             authority,
             source,
@@ -310,7 +387,6 @@ impl Shadow {
         let mut uncertain_roles = HashSet::new();
         let mut absent_roles = HashSet::new();
         let mut embedded_roles = BTreeMap::new();
-        let compares_roles = plan.declares_classification(SLOT);
         for (facet_index, owner) in authority
             .declaration_facets
             .iter()
@@ -326,94 +402,38 @@ impl Shadow {
                     classify_embedded_role(endpoint, |version| proof.applies(endpoint, version))
                 })
             });
-            let mut occurrence_proofs = 0;
-            let mut rule_origins = 0;
-            let mut written = None;
-            let mut proved_role_absence = false;
-            let mut complete_occurrences = true;
-            let results = owner.decorators.iter().enumerate().filter_map(|(index, decorator)| {
-                let endpoint = match &decorator.callee.value {
-                    ExpressionValue::Reference(Resolution::Resolved(endpoint)) => endpoint,
-                    ExpressionValue::Reference(Resolution::Ambiguous(candidates))
-                        if candidates
-                            .iter()
-                            .any(|candidate| {
-                                plan.contains_slot(CORE, &candidate.name, SLOT)
-                                    || compares_roles && is_embedded_dispatch(&candidate.name)
-                            }) =>
-                    {
-                        return Some(Err(Refusal::CompetingProof));
+            let selection = packages.select_owner(
+                &plan,
+                (facet_index, owner),
+                |endpoint| expected.is_some() && embedded_roles.get(endpoint).is_some_and(Result::is_ok),
+                |property, proof| {
+                    outcome.boolean_observations += 1;
+                    if proof == Err(Refusal::MissingProof) {
+                        outcome.uncovered_boolean_demands += 1;
+                        outcome.uncovered_fields.insert(property.to_owned());
                     }
-                    _ => {
-                        complete_occurrences = false;
-                        return None;
-                    }
-                };
-                if !plan.contains_slot(CORE, &endpoint.name, SLOT) {
-                    // A removed dispatch is observable only for a recognized
-                    // native occurrence. Ignore unrelated decorators.
-                    if compares_roles
-                        && expected.is_some()
-                        && embedded_roles.get(endpoint).is_some_and(Result::is_ok)
-                    {
-                        outcome.proved_dispatch_absences += 1;
-                        proved_role_absence = true;
-                    }
-                    return None;
-                }
-                Some(
-                    resolve_facet_role(
-                        &plan,
-                        &mut packages,
-                        (facet_index, owner),
-                        index,
-                        |property, proof| {
-                            outcome.boolean_observations += 1;
-                            if proof == Err(Refusal::MissingProof) {
-                                outcome.uncovered_boolean_demands += 1;
-                                outcome.uncovered_fields.insert(property.to_owned());
-                            }
-                        },
-                    )
-                    .inspect_err(|reason| {
-                        if *reason == Refusal::NoApplicableRule
-                            && expected.is_some()
-                            && embedded_roles.get(endpoint).is_some_and(Result::is_ok)
-                        {
-                            proved_role_absence = true;
-                        }
-                    })
-                    .and_then(|candidate| {
-                        let (claim, origins) = candidate.into_parts();
-                        let role =
-                            ClassKind::from_claim(claim).ok_or(Refusal::UndeterminedApplicability)?;
-                        occurrence_proofs += 1;
-                        rule_origins += origins.count();
-                        written = Some(decorator);
-                        Ok(role)
-                    }),
-                )
-            });
-            match reconcile_owner_roles(results) {
-                Ok(Some(candidate)) => {
-                    outcome.role_occurrence_proofs += occurrence_proofs;
-                    outcome.non_unique_role_owners += usize::from(occurrence_proofs > 1);
-                    outcome.role_rule_origins += rule_origins;
+                },
+            );
+            outcome.proved_dispatch_absences += selection.absent_dispatches;
+            if selection.role.as_ref().is_ok_and(Option::is_some) || selection.duplicated {
+                outcome.role_occurrence_proofs += selection.occurrences;
+                outcome.role_rule_origins += selection.origins;
+                outcome.non_unique_role_owners += usize::from(selection.duplicated);
+            }
+            match selection.role {
+                Ok(Some((decorator, candidate))) => {
                     if expected == Some(candidate) {
                         outcome.agreed += 1;
                     } else {
                         outcome.different += 1;
                     }
                     classifications.insert((&owner.declaration).into(), candidate);
-                    if occurrence_proofs == 1
-                        && let Some(decorator) = written
-                        && matches!(candidate, ClassKind::Component | ClassKind::Module)
-                    {
+                    if matches!(candidate, ClassKind::Component | ClassKind::Module) {
                         composition_owners.push((owner, decorator, candidate));
                     }
                 }
                 Ok(None) if expected.is_none() => {}
-                Ok(None) if proved_role_absence && complete_occurrences => {
+                Ok(None) if selection.proved_role_absence && selection.complete_occurrences => {
                     outcome.different += 1;
                     absent_roles.insert(CanonicalDeclaration::from(&owner.declaration));
                 }
@@ -434,39 +454,14 @@ impl Shadow {
             }
         }
         outcome.package_observations = packages.observation_count();
-        for entity in edges.iter().flat_map(|edge| [&edge.subject, &edge.object]) {
-            if entity.domain != "angular" {
-                continue;
-            }
-            let Some(entity_role) = ClassKind::from_claim(entity.entity_type) else {
-                continue;
-            };
-            let Some(CanonicalEndpoint::Declaration { declaration, .. }) = &entity.canonical else {
-                continue;
-            };
-            if declaration.source != authority.source {
-                continue;
-            }
-            if declaration.source_hash != authority.source_hash {
-                outcome.graph_stale += 1;
-                continue;
-            }
-            match classifications.get(declaration) {
-                Some(role) if *role == entity_role => outcome.graph_agreed += 1,
-                Some(_) => outcome.graph_different += 1,
-                None if absent_roles.contains(declaration) => outcome.graph_different += 1,
-                None => outcome.graph_unresolved += 1,
-            }
-        }
-        outcome.relationships = relationships::compare(
+        Ok(ComparisonDraft {
+            outcome,
             authority,
-            edges,
-            &classifications,
-            &uncertain_roles,
-            &absent_roles,
+            classifications,
+            uncertain_roles,
+            absent_roles,
             composition_owners,
-        );
-        Ok(outcome)
+        })
     }
 }
 
@@ -495,7 +490,7 @@ mod reload;
 
 #[path = "shadow_compilation.rs"]
 mod compilation;
-pub(crate) use compilation::CompilationShadow;
+pub(crate) use compilation::{CompilationShadow, installed_role_plan, is_role_enrolled, role_compatibility_digest};
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/shadow_catalog.rs"]
@@ -526,7 +521,7 @@ pub fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn activate(command: Command) -> Result<u64, Box<dyn std::error::Error>> {
-    let (profile, _, trust, limits) = prepare(&command.profile, command.initialize)
+    let (profile, _, trust, limits, _) = prepare(&command.profile, command.initialize)
         .ok_or("semantic catalog enrollment refused")?;
     if profile.expected_epoch == 0 || (command.initialize && profile.expected_epoch != 1) {
         return Err("invalid target catalog epoch".into());

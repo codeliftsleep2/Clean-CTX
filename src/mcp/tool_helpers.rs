@@ -375,7 +375,7 @@ pub(crate) fn compile_source_ir_focused_with_identity(
     let _ = _csharp_authority;
     let canonical_path = state.semantic_owner_path(file_path);
     let skip_set = state.get_skip_set(file_path);
-    crate::mcp::semantic_compilation::compile::compile_source_artifact(
+    crate::mcp::semantic_compilation::compile::compile_source_artifact_in_operation(
         crate::mcp::semantic_compilation::compile::CompilationRequest {
             file_path,
             source,
@@ -391,6 +391,12 @@ pub(crate) fn compile_source_ir_focused_with_identity(
             #[cfg(feature = "csharp")]
             csharp_authority,
         },
+        #[cfg(feature = "typescript")]
+        None,
+        #[cfg(feature = "angular")]
+        |owner| crate::semantic_intelligence::catalog::shadow::installed_role_plan(
+            owner, state.pcg.documents.as_ref(),
+        ),
     )
 }
 

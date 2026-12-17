@@ -247,6 +247,39 @@ fn completion_rejects_changed_source_and_profile_scope() {
 }
 
 #[test]
+fn protected_document_observation_refuses_added_and_removed_members() {
+    let f = Fixture::new();
+    f.write("a.md", &Fixture::declaration("DOC-001", "FROZEN"));
+    let trusted = profile::Trusted::load(&f.profile).unwrap();
+    let capture = scan::scan(&trusted).unwrap();
+    capture.recheck_document_paths(&trusted).unwrap();
+    let current = capture.reobserve(&trusted).unwrap();
+    assert_eq!(
+        current.nodes["DOC-001"].revision,
+        capture.nodes["DOC-001"].revision
+    );
+
+    // A document without a declaration still belongs to the observed corpus.
+    std::fs::write(f.root.join("docs/added.md"), "Unclassified text\n").unwrap();
+    assert_eq!(
+        capture.recheck_document_paths(&trusted).unwrap_err().0,
+        "document_source_changed"
+    );
+    std::fs::remove_file(f.root.join("docs/added.md")).unwrap();
+    capture.recheck_document_paths(&trusted).unwrap();
+    std::fs::write(f.root.join("evidence.txt"), "changed\n").unwrap();
+    assert!(matches!(
+        capture.reobserve(&trusted),
+        Err(crate::pcg::Error("document_source_changed"))
+    ));
+    std::fs::remove_file(f.root.join("docs/a.md")).unwrap();
+    assert_eq!(
+        capture.recheck_document_paths(&trusted).unwrap_err().0,
+        "document_source_changed"
+    );
+}
+
+#[test]
 fn shared_source_is_read_once_per_observation_and_corruption_is_not_absence() {
     let f = Fixture::new();
     for id in ["DOC-001", "DOC-002", "DOC-003"] {

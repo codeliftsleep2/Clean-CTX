@@ -38,7 +38,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate worktree' }
 $currentRows = foreach ($path in ($paths | Sort-Object -Unique)) {
     if (Test-ProductionSource $path) {
         $file = Join-Path $repository $path
-        if (Test-Path -LiteralPath $file -PathType Leaf) {
+        if ([IO.File]::Exists($file)) {
             [pscustomobject]@{ Path = $path; Category = Get-Category $path; Lines = [IO.File]::ReadAllLines($file).Length }
         }
     }

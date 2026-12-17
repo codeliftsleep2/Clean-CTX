@@ -51,6 +51,10 @@ pub(crate) struct AttributeReference {
 }
 
 impl AttributeReference {
+    pub(crate) fn type_name(&self) -> &str {
+        &self.type_name
+    }
+
     pub(crate) fn action_operation(&self, start: usize, end: usize) -> Option<(&str, &str)> {
         if self.action_start != Some(start) || self.action_end != Some(end) {
             return None;
@@ -98,10 +102,13 @@ impl AttributeReferences {
         owner: &str,
         revision: &str,
         span: super::CSharpSourceSpan,
-        type_name: &str,
+        demands_type: impl FnOnce(&str) -> bool,
         verified: &mut HashMap<&'a str, Option<String>>,
     ) -> Option<VerifiedAttributeReference<'a>> {
-        let occurrence = self.get(owner, revision, span, type_name)?;
+        let occurrence = self.at_occurrence(owner, revision, span)?;
+        if !demands_type(occurrence.type_name()) {
+            return None;
+        }
         let name = occurrence.assembly.file_stem()?.to_str()?;
         let (target_framework, reference) = evaluated.reference(owner, name)?;
         if occurrence.assembly != reference.assembly {
@@ -176,19 +183,32 @@ impl AttributeReferences {
         })
     }
 
-    pub(crate) fn get(
+    #[cfg(test)]
+    fn get(
         &self,
         owner: &str,
         revision: &str,
         span: super::CSharpSourceSpan,
         type_name: &str,
     ) -> Option<&AttributeReference> {
+        self.at_occurrence(owner, revision, span)
+            .filter(|receipt| receipt.type_name() == type_name)
+    }
+
+    /// Find the compiler identity for a unique source-owned occurrence.
+    /// Reference ownership and currentness are checked separately by binding.
+    fn at_occurrence(
+        &self,
+        owner: &str,
+        revision: &str,
+        span: super::CSharpSourceSpan,
+    ) -> Option<&AttributeReference> {
         let receipt = self
             .occurrences
             .get(owner)?
             .get(&(span.start_byte, span.end_byte))?
             .as_ref()?;
-        (receipt.source_hash == revision && receipt.type_name == type_name).then_some(receipt)
+        (receipt.source_hash == revision).then_some(receipt)
     }
 
     pub(crate) fn compilation_current<'a>(

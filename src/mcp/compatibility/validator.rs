@@ -130,6 +130,20 @@ impl CompatibilityFailure {
     }
 }
 
+pub(crate) fn reprove_current_context(
+    loaded: UntrustedDurableContext,
+    source: &str,
+    path: &Path,
+    state: &crate::mcp::McpState,
+    required_fidelity: Fidelity,
+) -> Result<CompatibleDurableContext, CompatibilityFailure> {
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    let loaded = crate::mcp::semantic_compilation::dependencies::reprove_mvc_snapshot(
+        loaded, source, path, state,
+    )?;
+    validate_current_context(loaded, source, path, &state.config, required_fidelity)
+}
+
 pub(crate) fn validate_current_context(
     mut loaded: UntrustedDurableContext,
     source: &str,
@@ -295,6 +309,33 @@ fn validate_semantic_with_registration_config(
         return Err(CompatibilityFailure::SemanticProducerIncompatible);
     }
     let authority = loaded.authority.clone();
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    {
+        use super::identity::MvcActionPlanIdentity;
+        use crate::layers::meta::semantic::SemanticRelation;
+
+        let plan = persisted_config
+            .dotnet
+            .as_ref()
+            .and_then(|dotnet| dotnet.mvc_action_plan.as_ref());
+        let coherent = match (plan, &authority.mvc_actions) {
+            (None, None) => true,
+            (Some(MvcActionPlanIdentity::Withheld), None) => !loaded
+                .semantic_edges
+                .iter()
+                .any(|edge| edge.relation == SemanticRelation::ControllerAction),
+            (Some(MvcActionPlanIdentity::Admitted(digest)), Some(actions)) => {
+                actions.plan_digest() == digest
+                    && actions.matches_projection(&loaded.source_hash, &loaded.semantic_edges)
+            }
+            _ => false,
+        };
+        if !coherent {
+            return Err(CompatibilityFailure::StructuralSnapshotIncoherence {
+                detail: "MVC action plan, claims, and stored projection disagree".into(),
+            });
+        }
+    }
     if !authority.is_current(&loaded.source_hash)
         || !authority.admits_semantic_projection(&loaded.semantic_edges, registrations_enabled)
     {

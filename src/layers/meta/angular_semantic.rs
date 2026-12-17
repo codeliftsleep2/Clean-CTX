@@ -6,6 +6,7 @@ use crate::layers::meta::semantic::SemanticEdge;
 #[derive(Default)]
 pub(super) struct ProjectionEvidence<'a> {
     typescript_tree: Option<&'a tree_sitter::Tree>,
+    installed_roles: Option<&'a crate::angular_meta::class_role_authority::InstalledRolePlan>,
     #[cfg(feature = "typescript")]
     typescript_authority: Option<&'a crate::ir::typescript_resolution::TypeScriptAuthority>,
     resolver_registrations:
@@ -33,6 +34,7 @@ pub(super) fn extract_non_testing_edges(
     let mut module_dependencies = evidence.module_dependencies;
     let mut roles = evidence.typescript_authority.map(|authority| {
         crate::angular_meta::class_role_authority::RoleDecisions::new(source, authority)
+            .with_installed_plan(evidence.installed_roles)
     });
     if evidence
         .is_angular
@@ -511,6 +513,7 @@ pub(super) fn evaluate_owned(
         Some(context.path),
         ProjectionEvidence {
             typescript_tree: context.typescript_tree,
+            installed_roles: context.installed_angular_roles,
             #[cfg(feature = "typescript")]
             typescript_authority: context.typescript_authority,
             resolver_registrations: Some(&mut resolver_registrations),

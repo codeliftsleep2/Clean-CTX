@@ -26,8 +26,10 @@ struct Projection {
     source_hash: String,
     dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     fidelity: SemanticFidelity,
+    #[cfg(feature = "angular")]
+    mvc_actions: Option<crate::semantic_intelligence::catalog::shadow::http::MvcActionSnapshot>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
-    http_endpoints: Option<Vec<crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'static>>>,
+    http_endpoints: Option<Vec<crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint>>,
 }
 
 fn compilation_fidelity(fidelity: SemanticFidelity) -> Fidelity {
@@ -110,13 +112,24 @@ impl McpState {
                 .workspace_index_read()
                 .semantic_projection_fidelity(&file)
                 .unwrap_or_else(|| semantic_fidelity(artifact.fidelity()));
+            let mut dependencies = artifact.semantic_dependencies_owned();
+            dependencies.extend(dependency_footprints.remove(&file).unwrap_or_default());
+            #[cfg(not(feature = "angular"))]
             let edges = artifact.project_csharp_generation_semantics_for_fidelity(
                 &authority,
                 &resolved_classes,
                 compilation_fidelity(fidelity),
             )?;
-            let mut dependencies = artifact.semantic_dependencies_owned();
-            dependencies.extend(dependency_footprints.remove(&file).unwrap_or_default());
+            #[cfg(feature = "angular")]
+            let (edges, mvc_actions) =
+                crate::semantic_intelligence::catalog::shadow::http::project_mvc_generation(
+                    self,
+                    artifact,
+                    &authority,
+                    &resolved_classes,
+                    &mut dependencies,
+                    compilation_fidelity(fidelity),
+                )?;
             projections.push(Projection {
                 dependencies,
                 file,
@@ -124,19 +137,20 @@ impl McpState {
                 edges,
                 source_hash: artifact.source_hash().to_string(),
                 fidelity,
+                #[cfg(feature = "angular")]
+                mvc_actions,
                 #[cfg(all(feature = "angular", feature = "csharp"))]
                 http_endpoints:
                     crate::semantic_intelligence::catalog::shadow::http::capture_requested(
                         Path::new(artifact.canonical_owner()),
                     )
                     .then(|| {
-                        artifact
-                            .csharp_http_endpoint_facts(&resolved_classes)
-                            .into_iter()
-                            .map(
-                                crate::dotnet_meta::semantic::aspnet_http::EndpointFact::into_owned,
-                            )
-                            .collect()
+                        crate::dotnet_meta::semantic::aspnet_http::retain_occurrences(
+                            &resolved_classes,
+                            artifact.canonical_owner(),
+                            artifact.source_hash(),
+                            artifact.source_snapshot(),
+                        )
                     }),
             });
         }
@@ -180,7 +194,11 @@ impl McpState {
                         );
                         #[cfg(all(feature = "angular", feature = "csharp"))]
                         if let Some(facts) = projection.http_endpoints.take() {
-                            index.record_resolved_http_endpoints(&projection.file, facts);
+                            index.record_resolved_http_endpoints(
+                                &projection.file,
+                                &projection.source_hash,
+                                facts,
+                            );
                         }
                     }
                     index.commit_csharp_exact_call_coverage(fingerprint.0.clone(), generation);
@@ -193,6 +211,23 @@ impl McpState {
                         compilation_fidelity(projection.fidelity),
                     );
                     if let Some(alias) = self.alias_for_path(&projection.file) {
+                        #[cfg(feature = "angular")]
+                        if let Some(actions) = projection.mvc_actions {
+                            self.remember_retained_semantic_projection(
+                                &alias,
+                                crate::mcp::state::durable_semantics::SemanticSnapshot {
+                                    authority: crate::mcp::semantic_compilation::retained::RetainedAuthority {
+                                        mvc_actions: Some(actions),
+                                        mvc_actions_reproved: true,
+                                        ..Default::default()
+                                    },
+                                    source_hash: projection.source_hash,
+                                    edges: projection.edges,
+                                    dependencies: projection.dependencies,
+                                },
+                            );
+                            continue;
+                        }
                         self.remember_semantic_projection(
                             &alias,
                             projection.edges,
@@ -239,7 +274,7 @@ impl McpState {
                 skip_set: self.get_skip_set(file),
             });
         }
-        for result in self.semantic_compiler().compile(&self.config, missing) {
+        for result in self.semantic_compiler().compile(&self.config, self.pcg.documents.as_ref(), missing) {
             let artifact = Arc::new(result.result.map_err(|error| error.to_string())?);
             let current = self
                 .read_source(&result.file_path)

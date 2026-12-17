@@ -185,7 +185,7 @@ impl SqliteStore {
         let expected_identities = (
             Some(serde_json::to_string(&identities.canonical_config)?),
             Some(serde_json::to_string(&identities.canonical_producers)?),
-            Some(serde_json::to_string(&identities.semantic_config)?),
+            Some(semantic_config_json(&expected_snapshot, identities)?),
             Some(serde_json::to_string(&identities.semantic_producers)?),
         );
         Ok(stored.is_some_and(|stored| {
@@ -446,7 +446,7 @@ impl SqliteStore {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let edges_json = serde_json::to_string(snapshot)?;
         let semantic_config = identities
-            .map(|value| serde_json::to_string(&value.semantic_config))
+            .map(|value| semantic_config_json(snapshot, value))
             .transpose()?;
         let semantic_producers = identities
             .map(|value| serde_json::to_string(&value.semantic_producers))
@@ -468,6 +468,61 @@ impl SqliteStore {
         )?;
         Ok(())
     }
+}
+
+fn semantic_config_json(
+    snapshot: &DurableSemanticSnapshot,
+    identities: &CompatibilityIdentities,
+) -> serde_json::Result<String> {
+    #[cfg(not(feature = "angular"))]
+    let _ = snapshot;
+    #[cfg(feature = "angular")]
+    {
+        let angular_digest = snapshot.authority.angular_role_digest;
+        #[cfg(feature = "csharp")]
+        let mvc_actions = snapshot.authority.mvc_actions.as_ref();
+        #[cfg(feature = "csharp")]
+        let has_mvc_actions = mvc_actions.is_some()
+            || identities.semantic_config.dotnet.as_ref()
+                .is_some_and(|dotnet| dotnet.mvc_action_plan.is_some());
+        #[cfg(not(feature = "csharp"))]
+        let has_mvc_actions = false;
+        if angular_digest.is_none() && !has_mvc_actions {
+            return serde_json::to_string(&identities.semantic_config);
+        }
+        let mut semantic = identities.semantic_config.clone();
+        if let (Some(angular), Some(digest)) = (&mut semantic.angular, angular_digest) {
+            angular.class_role_digest = digest;
+        }
+        #[cfg(feature = "csharp")]
+        if has_mvc_actions {
+            use crate::mcp::compatibility::identity::MvcActionPlanIdentity;
+
+            let dotnet = semantic.dotnet.as_mut().ok_or_else(|| {
+                <serde_json::Error as serde::ser::Error>::custom(
+                    "MVC action claims require a .NET semantic identity",
+                )
+            })?;
+            match mvc_actions {
+                Some(actions)
+                    if dotnet.mvc_action_plan
+                        == Some(MvcActionPlanIdentity::Admitted(*actions.plan_digest())) => {}
+                None if snapshot.edges.iter().all(|edge| {
+                    SemanticEdge::try_from(edge).is_ok_and(|edge| {
+                        edge.relation != crate::layers::meta::semantic::SemanticRelation::ControllerAction
+                    })
+                }) => {
+                    dotnet.mvc_action_plan = Some(MvcActionPlanIdentity::Withheld);
+                }
+                _ => return Err(<serde_json::Error as serde::ser::Error>::custom(
+                    "MVC action publication disagrees with the current catalog plan",
+                )),
+            }
+        }
+        serde_json::to_string(&semantic)
+    }
+    #[cfg(not(feature = "angular"))]
+    serde_json::to_string(&identities.semantic_config)
 }
 
 fn decode_optional_identity<T: serde::de::DeserializeOwned>(

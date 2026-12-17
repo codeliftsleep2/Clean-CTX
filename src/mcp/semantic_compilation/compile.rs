@@ -27,6 +27,7 @@ pub(crate) struct CompilationRequest<'a> {
     pub(crate) csharp_authority: Option<&'a [crate::ir::csharp_exact_calls::Declaration]>,
 }
 
+#[cfg(test)]
 pub(crate) fn compile_source_artifact(
     request: CompilationRequest<'_>,
 ) -> Result<SemanticCompilationArtifact, crate::error::CleanCtxError> {
@@ -34,6 +35,8 @@ pub(crate) fn compile_source_artifact(
         request,
         #[cfg(feature = "typescript")]
         None,
+        #[cfg(feature = "angular")]
+        |_| None,
     )
 }
 
@@ -42,6 +45,7 @@ pub(crate) fn compile_source_artifact_in_operation(
     #[cfg(feature = "typescript")] operation: Option<
         std::sync::Arc<crate::ir::typescript_resolution::shared_acquisition::Operation>,
     >,
+    #[cfg(feature = "angular")] installed_roles: impl FnOnce(&str) -> Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
 ) -> Result<SemanticCompilationArtifact, crate::error::CleanCtxError> {
     #[cfg(test)]
     if let Ok(injected) = TEST_INJECTED_IR_FAILURE.lock()
@@ -129,6 +133,16 @@ pub(crate) fn compile_source_artifact_in_operation(
     if let Some(authority) = request.csharp_authority {
         compiler.set_csharp_declaration_authority(authority.to_vec());
     }
+    #[cfg(feature = "angular")]
+    if compiler.typescript_authority.as_ref().is_some_and(|authority| {
+            authority.declaration_facets.iter().any(|facet| {
+                facet.declaration.source == authority.source && !facet.decorators.is_empty()
+            })
+        })
+    {
+        compiler.installed_angular_roles = installed_roles(request.canonical_owner)
+            .filter(|roles| roles.scope.admits(request.canonical_owner));
+    }
 
     match extension {
         "ts" | "js" => compiler.add_language_layer(Box::new(TypeScriptLayer::new())),
@@ -144,7 +158,8 @@ pub(crate) fn compile_source_artifact_in_operation(
         crate::ir::patterns::CompressingPatternRecognizer::new(),
     ));
     #[cfg(feature = "angular")]
-    let shadow = compiler.typescript_authority.as_ref().and_then(|authority| {
+    let shadow = compiler.typescript_authority.as_ref()
+        .filter(|_| compiler.installed_angular_roles.is_none()).and_then(|authority| {
         crate::semantic_intelligence::catalog::shadow::CompilationShadow::pin(
             authority,
             request.canonical_owner,

@@ -42,10 +42,10 @@ pub(crate) struct CSharpResolvedClass {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CSharpResolvedAttribute {
     pub written: String,
-    pub raw: String,
     pub file: String,
     pub span: CSharpSourceSpan,
     pub positional_string: Option<(usize, usize)>,
+    pub without_arguments: bool,
     pub explicit_target: bool,
     pub resolution: CSharpResolution<CSharpTypeIdentity>,
 }
@@ -84,9 +84,9 @@ struct ClassInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AttributeInput {
     written: String,
-    raw: String,
     span: CSharpSourceSpan,
     positional_string: Option<(usize, usize)>,
+    without_arguments: bool,
     explicit_target: bool,
 }
 
@@ -247,10 +247,10 @@ fn resolve_attribute(
 ) -> CSharpResolvedAttribute {
     CSharpResolvedAttribute {
         written: attribute.written.clone(),
-        raw: attribute.raw.clone(),
         file: input.part.file.clone(),
         span: attribute.span,
         positional_string: attribute.positional_string,
+        without_arguments: attribute.without_arguments,
         explicit_target: attribute.explicit_target,
         resolution: with_attribute_evidence(
             resolve_attribute_type_reference(
@@ -397,14 +397,12 @@ fn direct_class_attributes(
 ) -> Vec<AttributeInput> {
     captures
         .iter()
-        .filter(|capture| capture.name == "csharp.class_attribute" && contains(owner, capture))
         .filter(|capture| {
-            !captures.iter().any(|nested| {
-                nested.name == "class.root"
-                    && nested.start_byte > owner.start_byte
-                    && nested.end_byte < owner.end_byte
-                    && contains(nested, capture)
-            })
+            capture.name == "csharp.class_attribute"
+                && declarations
+                    .attribute_owners
+                    .get(&(capture.start_byte, capture.end_byte))
+                    == Some(&(owner.start_byte, owner.end_byte))
         })
         .filter_map(|capture| {
             let written = capture
@@ -415,15 +413,20 @@ fn direct_class_attributes(
                 .trim();
             (!written.is_empty()).then(|| AttributeInput {
                 written: written.to_string(),
-                raw: capture.raw_text.trim().to_string(),
                 span: span(capture),
                 explicit_target: declarations
                     .explicitly_targeted_attributes
+                    .contains(&(capture.start_byte, capture.end_byte))
+                    && !declarations
+                    .type_targeted_attributes
                     .contains(&(capture.start_byte, capture.end_byte)),
                 positional_string: declarations
                     .attribute_strings
                     .get(&(capture.start_byte, capture.end_byte))
                     .copied(),
+                without_arguments: declarations
+                    .attributes_without_arguments
+                    .contains(&(capture.start_byte, capture.end_byte)),
             })
         })
         .collect()

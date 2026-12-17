@@ -87,6 +87,7 @@ fn issue_162_compilation_batch_preserves_authorized_primary_root() {
     let executor = SemanticCompilerExecutor::new(1);
     let results = executor.compile(
         &config,
+        None,
         vec![CompilationJob {
             authorized_roots: vec![root.path().to_path_buf()],
             typescript_project: None,
@@ -130,6 +131,7 @@ fn issue_162_compilation_batch_retains_requested_project_and_resolves_in_that_co
         let explicit = project.is_some();
         let results = executor.compile(
             &config,
+            None,
             vec![CompilationJob {
                 authorized_roots: vec![root.path().to_path_buf()],
                 typescript_project: project,

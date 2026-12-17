@@ -49,12 +49,25 @@ pub(crate) struct AngularSemanticConfigIdentity {
     pub ngrx_enabled: bool,
     pub routing_enabled: bool,
     pub testing_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_role_digest: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DotNetSemanticConfigIdentity {
     pub enabled: bool,
     pub testing_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mvc_action_plan: Option<MvcActionPlanIdentity>,
+}
+
+/// Absence identifies the embedded projection. Enrolled refusal is explicit so
+/// it cannot accept either embedded edges or an earlier admitted projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MvcActionPlanIdentity {
+    Withheld,
+    Admitted([u8; 32]),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

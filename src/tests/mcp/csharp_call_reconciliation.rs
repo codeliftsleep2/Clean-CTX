@@ -38,8 +38,12 @@ fn issue_192_reconciled_http_facts_follow_canonical_owner_replacement() {
         published
             .facts
             .iter()
+            .filter_map(|fact| fact.embedded())
             .any(|fact| fact.action.name == "Read")
     );
+    assert!(published.facts.iter().any(|fact| {
+        fact.embedded().is_none() && fact.occurrence().action.name == "Extended"
+    }));
     let mut index = state.workspace_index_lock();
     index.replace_semantic_projection(
         owner,
@@ -48,11 +52,18 @@ fn issue_192_reconciled_http_facts_follow_canonical_owner_replacement() {
         "replacement".into(),
     );
     assert!(index.resolved_http_endpoints(owner, revision).is_none());
+    index.record_resolved_http_endpoints(owner, revision, Vec::new());
     assert!(
         index
             .resolved_http_endpoints(owner, "replacement")
             .is_none()
     );
+    index.record_resolved_http_endpoints(owner, "replacement", Vec::new());
+    assert!(index
+        .resolved_http_endpoints(owner, "replacement")
+        .unwrap()
+        .facts
+        .is_empty());
     drop(index);
     state.mark_csharp_authority_dirty();
     assert_eq!(

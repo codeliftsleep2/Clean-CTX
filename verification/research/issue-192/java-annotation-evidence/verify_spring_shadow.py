@@ -24,7 +24,7 @@ def pin(path):
     return {"path": str(path), "sha256": list(digest)}
 
 
-def prepare_consumer(output, fixture, enrollment, export, version, *, directory=None):
+def prepare_consumer(output, fixture, enrollment, export, version, *, directory=None, legacy_root=False):
     rows = [
         line.split("\t")
         for line in Path(enrollment["path"]).read_text(encoding="utf-8").splitlines()
@@ -77,7 +77,7 @@ def prepare_consumer(output, fixture, enrollment, export, version, *, directory=
     }})
     invocation = b"this.http.get('/api/orders/42')"
     next_invocation = b"this.http.readNext('/api/orders/special', '/api/orders/42', '/api/orders/%34%32')"
-    root_invocation = b"this.http.get('/api')"
+    root_invocation = b"this.http.get('/legacy')" if legacy_root else b"this.http.get('/api')"
     contents = (
         b"import { HttpClient } from '@angular/common/http';\nexport class OrdersController {\n"
         b"  constructor(private readonly http: HttpClient) {}\n"

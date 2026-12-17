@@ -73,6 +73,13 @@ pub(crate) fn restore_project_sources(
                 "Admitted successor removed HTTP consumer dispatch");
             return None;
         }
+        if old.deployment.claims_removed_by(&shadow.active) {
+            tracing::trace!(target: "clean_ctx::semantic_http",
+                catalog_epoch = shadow.active.epoch,
+                invocation_start = occurrence.start,
+                "Admitted successor removed HTTP endpoint dispatch");
+            return None;
+        }
         shadow.active.plan.http_domain(current.domain_revision)?;
         let destination = current.destination.source.to_str()?;
         match &old.deployment {
@@ -273,7 +280,8 @@ impl PreparedBatch {
             .retain(|source, _| source.to_str() == Some(owner));
         let mut by_slot = HashMap::new();
         for receipt in previous {
-            let eligible = !receipt.observation.consumer_claim.removed_by(&self.shadow.active);
+            let eligible = !receipt.observation.consumer_claim.removed_by(&self.shadow.active)
+                && !receipt.observation.deployment.claims_removed_by(&self.shadow.active);
             by_slot
                 .entry(receipt.slot_key())
                 .and_modify(|entry| *entry = None)

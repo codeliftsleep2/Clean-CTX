@@ -3,32 +3,73 @@ use super::{
     embedded_endpoint, embedded_role_proof, select_class_decorator,
 };
 #[cfg(feature = "angular")]
-use super::declaration_facet_role;
+use super::{RolePackages, declaration_facet_role};
 use crate::semantic_intelligence::typescript::PackageObservation;
+
+#[cfg(feature = "angular")]
+#[derive(Clone)]
+pub(crate) struct InstalledRolePlan {
+    pub(crate) plan: Option<std::sync::Arc<super::Plan<String>>>,
+    pub(crate) scope: crate::workspace::scope::WorkspaceScope,
+    pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
+}
+
+#[cfg(feature = "angular")]
+impl InstalledRolePlan {
+    fn admits(&self, id: &DeclarationId) -> bool {
+        id.source.to_str().is_none_or(|owner| self.scope.admits(owner))
+    }
+}
 
 type EndpointProof<'a> = (ClassKind, PackageObservation<'a>);
 type ClassSelection<'a> = Result<Option<(&'a DecoratorFacet, ClassKind)>, Refusal>;
 
-pub(crate) struct EmbeddedRoles<'a> {
+pub(crate) struct RoleEvidence<'a> {
     pub(super) authority: &'a TypeScriptAuthority,
     endpoints: std::collections::BTreeMap<DeclarationId, Result<EndpointProof<'a>, Refusal>>,
     selections: std::collections::BTreeMap<DeclarationId, ClassSelection<'a>>,
+    #[cfg(feature = "angular")]
+    installed: Option<InstalledRolePlan>,
+    #[cfg(feature = "angular")]
+    installed_packages: Option<RolePackages<'a>>,
+    #[cfg(feature = "angular")]
+    installed_current: bool,
     #[cfg(feature = "angular")]
     declarations: std::collections::BTreeMap<DeclarationId, Option<ClassKind>>,
     #[cfg(feature = "angular")]
     standalone: std::collections::BTreeMap<DeclarationId, Option<bool>>,
 }
 
-impl<'a> EmbeddedRoles<'a> {
+impl<'a> RoleEvidence<'a> {
     pub(super) fn new(authority: &'a TypeScriptAuthority) -> Self {
         Self {
             authority,
             endpoints: Default::default(),
             selections: Default::default(),
             #[cfg(feature = "angular")]
+            installed: None,
+            #[cfg(feature = "angular")]
+            installed_packages: None,
+            #[cfg(feature = "angular")]
+            installed_current: false,
+            #[cfg(feature = "angular")]
             declarations: Default::default(),
             #[cfg(feature = "angular")]
             standalone: Default::default(),
+        }
+    }
+
+    #[cfg(feature = "angular")]
+    pub(super) fn install(&mut self, plan: InstalledRolePlan) {
+        self.installed_current = plan.plan.is_some() &&
+            crate::layers::meta::semantic::SemanticDependency::all_current(&plan.dependencies);
+        self.installed = Some(plan);
+    }
+
+    #[cfg(feature = "angular")]
+    pub(super) fn bind_operation(&mut self, operation: &super::Operation<'a>) {
+        if self.installed_current && self.installed_packages.is_none() {
+            self.installed_packages = Some(RolePackages::new(operation));
         }
     }
 
@@ -44,11 +85,28 @@ impl<'a> EmbeddedRoles<'a> {
         crate::work_observations_af_perf_002::update(|work| {
             work.angular_class_decorator_selections += 1;
         });
-        let selected = select_class_decorator(owner, |_, resolution| {
-            self.endpoint(embedded_endpoint(resolution)?)
-        });
+        let selected = self.select_authorized(owner);
         self.selections.insert(owner.declaration.clone(), selected);
         selected
+    }
+
+    fn select_authorized(&mut self, owner: &'a DeclarationFacet) -> ClassSelection<'a> {
+        #[cfg(feature = "angular")]
+        if let Some(installed) = self.installed.as_ref().filter(|plan| plan.admits(&owner.declaration)) {
+            let packages = self.installed_packages.as_mut().ok_or(Refusal::MissingProof)?;
+            let index = self.authority.declaration_facets
+                .binary_search_by(|facet| facet.declaration.cmp(&owner.declaration))
+                .map_err(|_| Refusal::MissingProof)?;
+            let plan = installed.plan.as_ref().ok_or(Refusal::MissingProof)?;
+            let selection = packages.select_owner(plan, (index, owner), |_| false, |_, _| {});
+            return match selection.role {
+                Ok(None) if !selection.complete_occurrences => Err(Refusal::MissingProof),
+                role => role,
+            };
+        }
+        select_class_decorator(owner, |_, resolution| {
+            self.endpoint(embedded_endpoint(resolution)?)
+        })
     }
 
     fn endpoint_proof(&mut self, endpoint: &DeclarationId) -> Result<&EndpointProof<'a>, Refusal> {
@@ -67,6 +125,9 @@ impl<'a> EmbeddedRoles<'a> {
 
     #[cfg(feature = "angular")]
     pub(crate) fn package_version(&mut self, endpoint: &DeclarationId) -> Option<&'a str> {
+        if let Some(packages) = &mut self.installed_packages {
+            return packages.observation(endpoint).ok().map(|proof| proof.version());
+        }
         self.endpoint_proof(endpoint)
             .ok()
             .map(|(_, proof)| proof.version())
@@ -78,9 +139,13 @@ impl<'a> EmbeddedRoles<'a> {
             return *role;
         }
         let authority = self.authority;
-        let role = authority
-            .declaration_facet(id)
-            .and_then(|facet| declaration_facet_role(facet, |endpoint| self.endpoint(endpoint)));
+        let role = authority.declaration_facet(id).and_then(|facet| {
+            if self.installed.as_ref().is_some_and(|plan| plan.admits(id)) {
+                self.select(facet).ok().flatten().map(|(_, role)| role)
+            } else {
+                declaration_facet_role(facet, |endpoint| self.endpoint(endpoint))
+            }
+        });
         self.declarations.insert(id.clone(), role);
         role
     }

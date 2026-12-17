@@ -132,6 +132,7 @@ pub(crate) struct Counts {
     pub root_facets: usize,
     pub angular_role_requests: usize,
     pub angular_role_evaluations: usize,
+    pub angular_catalog_graph_comparisons: usize,
     pub angular_class_decorator_selections: usize,
     pub angular_composition_target_roles: usize,
     pub angular_standalone_target_evaluations: usize,

@@ -456,6 +456,9 @@ export class Orders {
     .unwrap();
     let scope = WorkspaceScope::new(workspace.path().to_str(), &[]).unwrap();
     let mut shadow = Arc::new(Shadow {
+        approval_dependencies: Vec::new(),
+        #[cfg(feature = "csharp")]
+        mvc_actions: None,
         #[cfg(feature = "java")]
         java_captures: Default::default(),
         workspace: workspace.path().into(),

@@ -5,11 +5,18 @@ use super::{
 };
 use crate::pcg::{Error, Result, identity, require, security};
 use serde_json::json;
-use std::{collections::BTreeMap, fs, io::Read, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Read,
+    path::Path,
+};
 
+#[derive(Clone)]
 pub struct Capture {
     pub nodes: BTreeMap<String, Candidate>,
     pub diagnostics: Vec<Diagnostic>,
+    document_paths: BTreeSet<String>,
     witnesses: BTreeMap<String, (String, Vec<u8>)>,
     contents: BTreeMap<String, std::sync::Arc<Vec<u8>>>,
     bytes: u64,
@@ -66,6 +73,38 @@ impl Capture {
         self.contents.insert(relative.into(), bytes.clone());
         Ok(bytes)
     }
+    pub(super) fn recheck_document_paths(&self, trusted: &Trusted) -> Result<()> {
+        require(
+            document_paths(trusted)? == self.document_paths,
+            "document_source_changed",
+        )
+    }
+
+    /// Reuse parsed declarations only after independently observing every scan input.
+    /// Governance and the completion observation belong to the caller's new transaction.
+    pub(super) fn reobserve(&self, trusted: &Trusted) -> Result<Self> {
+        self.recheck_document_paths(trusted)?;
+        let mut current = Self {
+            nodes: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            document_paths: self.document_paths.clone(),
+            witnesses: BTreeMap::new(),
+            contents: BTreeMap::new(),
+            bytes: 0,
+            #[cfg(test)]
+            boundary_work: (0, 0, 0, 0, 0),
+        };
+        for (path, expected) in &self.witnesses {
+            current.read(trusted, path)?;
+            require(
+                &current.witnesses[path] == expected,
+                "document_source_changed",
+            )?;
+        }
+        current.nodes = self.nodes.clone();
+        Ok(current)
+    }
+
     pub fn completion(&mut self, trusted: &Trusted) -> Result<()> {
         let expected = self.witnesses.clone();
         self.contents.clear();
@@ -89,16 +128,7 @@ fn relative(root: &Path, path: &Path) -> Result<String> {
         .replace('\\', "/"))
 }
 
-pub fn scan(trusted: &Trusted) -> Result<Capture> {
-    let mut result = Capture {
-        nodes: BTreeMap::new(),
-        diagnostics: Vec::new(),
-        witnesses: BTreeMap::new(),
-        contents: BTreeMap::new(),
-        bytes: 0,
-        #[cfg(test)]
-        boundary_work: (0, 0, 0, 0, 0),
-    };
+fn document_paths(trusted: &Trusted) -> Result<BTreeSet<String>> {
     let root = &trusted.profile.workspace_root;
     let mut stack: Vec<_> = trusted
         .profile
@@ -106,7 +136,7 @@ pub fn scan(trusted: &Trusted) -> Result<Capture> {
         .iter()
         .map(|p| root.join(p))
         .collect();
-    let mut paths = std::collections::BTreeSet::new();
+    let mut paths = BTreeSet::new();
     let mut examined = 0;
     while let Some(path) = stack.pop() {
         examined += 1;
@@ -129,7 +159,21 @@ pub fn scan(trusted: &Trusted) -> Result<Capture> {
             paths.insert(relative(root, &path)?);
         }
     }
-    for path in paths {
+    Ok(paths)
+}
+
+pub fn scan(trusted: &Trusted) -> Result<Capture> {
+    let mut result = Capture {
+        nodes: BTreeMap::new(),
+        diagnostics: Vec::new(),
+        document_paths: document_paths(trusted)?,
+        witnesses: BTreeMap::new(),
+        contents: BTreeMap::new(),
+        bytes: 0,
+        #[cfg(test)]
+        boundary_work: (0, 0, 0, 0, 0),
+    };
+    for path in result.document_paths.clone() {
         let bytes = match result.read(trusted, &path) {
             Ok(bytes) => bytes,
             Err(Error("document_work_limit")) => return Err(Error("document_work_limit")),

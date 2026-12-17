@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputRoot,
-    [switch]$CompilerOnly
+    [switch]$CompilerOnly,
+    [switch]$CatalogAttribute
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,21 @@ $artifacts = Join-Path $output 'artifacts'
 $project = Join-Path $PSScriptRoot 'ReferenceEvidence.csproj'
 $fixture = Join-Path $PSScriptRoot 'fixture/EndpointEvidenceFixture.csproj'
 $demands = Join-Path $PSScriptRoot 'fixture/clean-ctx-attribute-demands.txt'
+$expectedSource = Join-Path $PSScriptRoot 'fixture/Program.cs'
+$expectedAttribute = 'Microsoft.AspNetCore.Mvc.HttpGetAttribute'
+$restoreProperties = @()
+if ($CatalogAttribute) {
+    $fixture = Join-Path $PSScriptRoot 'catalog-fixture/EndpointCatalogFixture.csproj'
+    $demands = Join-Path $PSScriptRoot 'catalog-fixture/clean-ctx-attribute-demands.txt'
+    $expectedSource = Join-Path $PSScriptRoot 'catalog-fixture/Program.cs'
+    $expectedAttribute = 'CleanCtx.Fixture.CatalogGetAttribute'
+    $feed = Join-Path $output 'feed'
+    $cache = Join-Path $output 'packages'
+    $package = Join-Path $PSScriptRoot 'catalog-attribute/CatalogAttribute.csproj'
+    & dotnet pack $package --nologo --artifacts-path $artifacts --output $feed
+    if ($LASTEXITCODE -ne 0) { throw "Catalog attribute package build failed with exit $LASTEXITCODE" }
+    $restoreProperties = @("-property:RestoreSources=$feed", "-property:RestorePackagesPath=$cache")
+}
 $sarif = Join-Path $output 'compiler.sarif'
 $fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant()
 
@@ -29,7 +45,7 @@ $arguments = @(
     "-property:CleanCtxReferenceEvidenceAnalyzer=$analyzer",
     "-property:CleanCtxReferenceEvidenceDemands=$demands",
     "-property:CleanCtxReferenceEvidenceLog=$sarif"
-)
+) + $restoreProperties
 $evaluatedText = (& dotnet @arguments) -join "`n"
 $buildExit = $LASTEXITCODE
 $evaluation = Join-Path $output 'evaluated.json'
@@ -72,7 +88,7 @@ $evaluatedSources = @($evaluated.Items.Compile | ForEach-Object { [IO.Path]::Get
 $compilerSources = @($compilation.sources | ForEach-Object { [IO.Path]::GetFullPath($_.path) })
 if ($evaluatedSources.Count -ne 1 -or $compilerSources.Count -ne 1 -or
     $compilerSources[0] -ne $evaluatedSources[0] -or
-    $compilerSources[0] -ne (Join-Path $PSScriptRoot 'fixture/Program.cs')) {
+    $compilerSources[0] -ne $expectedSource) {
     throw 'The bounded fixture must prove the same complete source membership at evaluation and compilation'
 }
 foreach ($inputFile in @($compilation.sources) + @($compilation.references)) {
@@ -80,9 +96,16 @@ foreach ($inputFile in @($compilation.sources) + @($compilation.references)) {
         throw 'A compiler input changed after capture'
     }
 }
-if ($symbol.type -cne 'Microsoft.AspNetCore.Mvc.HttpGetAttribute' -or
+$expectedReference = if ($CatalogAttribute) {
+    @($evaluated.Items.ReferencePath | Where-Object {
+        $_.NuGetPackageId -ceq 'CleanCtx.Fixture.CatalogAttribute' -and
+        $_.NuGetPackageVersion -ceq '1.0.0'
+    })
+} else { $packReferences }
+if (@($expectedReference).Count -ne 1 -or
+    $symbol.type -cne $expectedAttribute -or
     $symbol.operation -cne 'OrdersController::Read(System.Int32)' -or
-    $symbol.assembly -cne $packReferences[0].FullPath -or
+    $symbol.assembly -cne @($expectedReference)[0].FullPath -or
     $symbol.assembly_hash -cne (Get-FileHash -LiteralPath $symbol.assembly).Hash.ToLowerInvariant()) {
     throw 'Compiler receipt did not join to the expected evaluated reference'
 }

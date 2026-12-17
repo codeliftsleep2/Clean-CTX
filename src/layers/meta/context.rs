@@ -71,6 +71,8 @@ pub struct MetaLayerContext<'a> {
         Option<&'a crate::ir::invocation_evidence::InvocationEvidenceView<'a>>,
     #[cfg(feature = "angular")]
     pub(crate) typescript_tree: Option<&'a tree_sitter::Tree>,
+    #[cfg(feature = "angular")]
+    pub(crate) installed_angular_roles: Option<&'a crate::angular_meta::class_role_authority::InstalledRolePlan>,
     #[cfg(feature = "typescript")]
     pub(crate) angular_initializers:
         Option<&'a [crate::angular_meta::inject_evidence::ClassInitializerEvidence]>,
@@ -121,6 +123,8 @@ impl<'a> MetaLayerContext<'a> {
             invocation_evidence: None,
             #[cfg(feature = "angular")]
             typescript_tree: None,
+            #[cfg(feature = "angular")]
+            installed_angular_roles: None,
             #[cfg(feature = "typescript")]
             angular_initializers: None,
             #[cfg(feature = "typescript")]

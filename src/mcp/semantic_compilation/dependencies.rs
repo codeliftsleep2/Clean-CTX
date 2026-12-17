@@ -179,22 +179,68 @@ impl<'a> CurrentPublication<'a> {
     }
 }
 
+type CurrentParts = (
+    (CompiledIR, Vec<SemanticEdge>, Vec<SemanticDependency>, String),
+    super::retained::RetainedAuthority,
+);
+
+#[cfg(feature = "angular")]
+pub(crate) fn reprove_mvc_snapshot(
+    mut loaded: crate::mcp::compatibility::validator::UntrustedDurableContext,
+    source: &str,
+    path: &std::path::Path,
+    state: &McpState,
+) -> Result<
+    crate::mcp::compatibility::validator::UntrustedDurableContext,
+    crate::mcp::compatibility::validator::CompatibilityFailure,
+> {
+    use crate::mcp::compatibility::validator::CompatibilityFailure;
+
+    let Some(historical) = &loaded.authority.mvc_actions else {
+        return Ok(loaded);
+    };
+    if !historical.matches_projection(&loaded.source_hash, &loaded.semantic_edges) {
+        return Err(CompatibilityFailure::StructuralSnapshotIncoherence {
+            detail: "MVC action claims disagree with the stored projection".into(),
+        });
+    }
+    let path = path.to_str().ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    let artifact = crate::mcp::tool_helpers::compile_source_ir_candidate(
+        path, source, loaded.fidelity, state, None,
+    ).map_err(|_| CompatibilityFailure::SemanticDependencyStale)?;
+    if artifact.source_hash() != loaded.source_hash {
+        return Err(CompatibilityFailure::SemanticDependencyStale);
+    }
+    // Cold restore has no published exact-call generation. Reprove the MVC
+    // owner against the compiler-backed project witnesses without publishing
+    // a provisional generation into the workspace index.
+    let unit = artifact.csharp_resolution_unit()
+        .ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
+    let (classes, _) = resolve_units_and_owner_obligations(
+        std::slice::from_ref(unit), artifact.canonical_owner(), &external,
+    );
+    let dependencies = crate::semantic_intelligence::catalog::shadow::http::reprove_mvc_actions(
+        state, &artifact, &classes, historical,
+    ).ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    loaded.semantic_dependencies.extend(dependencies);
+    loaded.semantic_dependencies.sort_unstable_by(|left, right| {
+        (&left.file_path, &left.source_hash).cmp(&(&right.file_path, &right.source_hash))
+    });
+    loaded.semantic_dependencies.dedup();
+    loaded.authority.mvc_actions_reproved = true;
+    Ok(loaded)
+}
+
 /// Rendering fidelity remains owned by the supplied candidate. Dependency
 /// authority comes from the already acquired canonical retained generation.
 pub(crate) fn current_parts(
-    artifact: SemanticCompilationArtifact,
+    mut artifact: SemanticCompilationArtifact,
     state: &McpState,
-) -> Result<
-    (
-        CompiledIR,
-        Vec<SemanticEdge>,
-        Vec<SemanticDependency>,
-        String,
-    ),
-    String,
-> {
+) -> Result<CurrentParts, String> {
+    let retained = artifact.take_retained_authority();
     if artifact.csharp_resolution_unit().is_none() {
-        return Ok(artifact.into_parts());
+        return Ok((artifact.into_parts(), retained));
     }
     let stamp = PublicationStamp::capture(state);
     let owners: Vec<_> = state
@@ -228,38 +274,40 @@ pub(crate) fn current_parts(
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
     let (classes, obligations) =
         resolve_units_and_owner_obligations(&units, artifact.canonical_owner(), &external);
-    let edges =
-        artifact.project_csharp_generation_semantics(&merge_declarations(&artifacts), &classes)?;
+    let declarations = merge_declarations(&artifacts);
+    #[cfg(not(feature = "angular"))]
+    let edges = artifact.project_csharp_generation_semantics(&declarations, &classes)?;
     let mut dependencies = artifact.semantic_dependencies_owned();
     dependencies.extend(footprint(artifact.canonical_owner(), &peers, &obligations));
+    #[cfg(feature = "angular")]
+    let (edges, retained) = {
+        let mut retained = retained;
+        let (edges, mvc_actions) =
+            crate::semantic_intelligence::catalog::shadow::http::project_mvc_generation(
+                state,
+                &artifact,
+                &declarations,
+                &classes,
+                &mut dependencies,
+                artifact.fidelity(),
+            )?;
+        retained.mvc_actions_reproved = mvc_actions.is_some();
+        retained.mvc_actions = mvc_actions;
+        (edges, retained)
+    };
     let compiled = artifact.project_csharp_generation_ir(&classes);
     let publication = CurrentPublication::admit(state, stamp, &artifact, dependencies)?;
+    #[cfg(not(feature = "angular"))]
     if tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE) {
-        let endpoint_facts = publication.artifact.csharp_http_endpoint_facts(&classes);
-        #[cfg(feature = "angular")]
-        crate::semantic_intelligence::catalog::shadow::http::observe_endpoints(
-            publication.artifact.canonical_owner(),
-            &endpoint_facts,
-        );
-        for fact in endpoint_facts {
-            tracing::trace!(
-                target: "clean_ctx::semantic_http",
-                method = %fact.method,
-                attribute_identity = fact.attribute_identity,
-                action_start = fact.action.start,
-                attribute_start = fact.attribute.start_byte,
-                literal_start = ?fact.literal.map(|span| span.0),
-                prefix_start = ?fact.prefix_literal.map(|span| span.0),
-                template_bytes = ?fact.template.as_deref().map(str::len),
-                fixed_route_arity = ?fact.shape().arity(),
-                "Source-owned ASP.NET HTTP endpoint evidence"
-            );
-        }
+        publication.artifact.csharp_http_endpoint_facts(&classes);
     }
     Ok((
-        compiled,
-        edges,
-        publication.dependencies,
-        publication.artifact.source_hash().to_string(),
+        (
+            compiled,
+            edges,
+            publication.dependencies,
+            publication.artifact.source_hash().to_string(),
+        ),
+        retained,
     ))
 }

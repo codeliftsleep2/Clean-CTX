@@ -3,10 +3,13 @@ param(
     [string]$VerifyReceipt,
     [switch]$ReuseVerifiedBuild,
     [switch]$RunSpring,
+    [switch]$RunAngularRoleLifecycle,
+    [switch]$RecordProductionInventory,
     [switch]$RunSpringRegistration,
     [string]$SpringCapture,
     [string]$SpringRegistrationReceipt,
     [string]$DurableCapture,
+    [string]$ClrCatalogCapture,
     [string]$JvmFixture,
     [string]$JvmInventory
 )
@@ -18,6 +21,9 @@ Push-Location -LiteralPath $workspace
 try {
     if ($ReuseVerifiedBuild -and -not $VerifyReceipt) {
         throw '-ReuseVerifiedBuild requires -VerifyReceipt'
+    }
+    if ($RecordProductionInventory -and $VerifyReceipt) {
+        throw '-RecordProductionInventory belongs on the focused build invocation'
     }
     if ($SpringCapture -and -not $RunSpring) {
         throw '-SpringCapture requires -RunSpring'
@@ -67,7 +73,7 @@ try {
         $null = Resolve-Path -LiteralPath (Join-Path $JvmFixture 'semantic-shadow.json')
         $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
     }
-    if ($RunSpring -or $DurableCapture -or $JvmFixture) {
+    if ($RunSpring -or $DurableCapture -or $ClrCatalogCapture -or $JvmFixture -or $RunAngularRoleLifecycle) {
         $requiredTools = @('python')
         if ($RunSpring -and -not $SpringCapture) {
             $requiredTools += @('java', 'javac', 'mvn')
@@ -87,6 +93,13 @@ try {
             & (Join-Path $PSScriptRoot 'Prepare-PhaseCHttpFixture.ps1') -CaptureRoot $DurableCapture -VerifyOnly
         }
     }
+    if ($ClrCatalogCapture) {
+        $ClrCatalogCapture = (Resolve-Path -LiteralPath $ClrCatalogCapture).Path
+        if (-not $VerifyReceipt) {
+            $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
+            & (Join-Path $PSScriptRoot 'Prepare-PhaseCHttpFixture.ps1') -CaptureRoot $ClrCatalogCapture -VerifyOnly
+        }
+    }
     function Get-PhaseDSourceIdentity {
         $head = git rev-parse --verify HEAD
         if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the source commit' }
@@ -103,6 +116,8 @@ try {
         [pscustomobject]@{ Commit = $head; ChangedFiles = @($files) }
     }
     $phaseDChecks = [ordered]@{
+        protected_document_observation_refuses_added_and_removed_members = 1
+        issue_192_protected_authority_requires_current_governed_whole_source = 1
         issue_192_spring_semantic_members_are_scanned_once_for_combined_roles = 1
         issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin = 1
         issue_192_java_route_recipe_preserves_missing_and_competing_members = 1
@@ -112,11 +127,18 @@ try {
         semantic_http_batch_comparison_uses_artifact_facts_and_refuses_overstatement = 1
         semantic_http_positional_selection_keeps_proof_before_spread = 1
         semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision = 1
+        issue_192_csharp_attribute_receipt_requires_exact_occurrence_and_revision = 1
         issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revision = 1
+        issue_192_reconciled_http_facts_follow_canonical_owner_replacement = 1
         issue_192_http_restore_receipt_requires_current_binding_authority_and_partitions = 1
         issue_192_durable_http_empty_partition_retires_only_subscribers_and_rolls_back = 1
         r11_aspnet_attributes_resolve_role_route_and_actions_for_every_supported_spelling = 1
         r11_aspnet_attribute_shadows_and_competing_imports_fail_closed = 1
+        r12_migrated_consumers_converge_in_one_compilation_generation = 1
+        restore_rejects_csharp_semantic_projection_generation_mismatch = 1
+        csharp_structured_headers_version_existing_producer_keys = 1
+        semantic_http_aspnet_artifact_retains_exact_action_and_positional_template = 1
+        ci_runtime_complete_ = 2
         semantic_catalog_http_recipe_slots_change_across_sqlite_activations = 1
         semantic_catalog_receipt_reproves_claim_after_compatible_activation_only = 1
         semantic_rule_candidates_preserve_unknown_through_negation_and_composition = 1
@@ -127,6 +149,7 @@ try {
         semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles = 1
         issue_192_angular_role_is_shared_by_constructor_injection_and_members = 1
         issue_192_class_role_generation_preserves_canonical_compatibility = 1
+        issue_192_mvc_action_plan_changes_only_semantic_compatibility = 1
         semantic_catalog_knowledge_release_changes_rules_over_retained_native_versions = 1
         issue_162_provider_directive_owner_refusals_and_strategy_preservation = 1
         issue_162_provider_value_reference_refusals_repair_and_noncanonical_boundary = 1
@@ -171,6 +194,7 @@ try {
                 'verification/research/issue-192/Invoke-PhaseDFocusedVerification.ps1',
                 'verification/research/issue-192/Invoke-JvmLifecycleVerification.ps1',
                 'verification/research/issue-192/verify_http_lifecycle.py',
+                'verification/research/issue-192/verify_angular_role_lifecycle.py',
                 'verification/research/issue-192/java-annotation-evidence/verify_capture.py'
                 'verification/research/issue-192/java-annotation-evidence/verify_spring_shadow.py'
                 'verification/research/issue-192/java-annotation-evidence/capture_maven.py'
@@ -185,7 +209,18 @@ try {
             if ($recorded.Commit -cne $current.Commit -or
                 (ConvertTo-Json -InputObject $builtInputs -Depth 4 -Compress) -cne
                 (ConvertTo-Json -InputObject $currentInputs -Depth 4 -Compress)) {
-                throw 'Build inputs changed since the focused verification'
+                $changed = @(Compare-Object -ReferenceObject (@($builtInputs) + @([pscustomobject]@{ Path = ''; SHA256 = '' })) `
+                    -DifferenceObject (@($currentInputs) + @([pscustomobject]@{ Path = ''; SHA256 = '' })) `
+                    -Property Path, SHA256 -CaseSensitive |
+                    Select-Object -ExpandProperty Path -Unique)
+                $details = @()
+                if ($recorded.Commit -cne $current.Commit) {
+                    $details += "HEAD changed from $($recorded.Commit) to $($current.Commit)."
+                }
+                if ($changed.Count) {
+                    $details += "Changed inputs: $($changed -join ', ')."
+                }
+                throw "Build inputs changed since the focused verification. $($details -join ' ') Rerun without -VerifyReceipt and -ReuseVerifiedBuild to generate a fresh receipt."
             }
             $recorded = $current
         }
@@ -197,6 +232,17 @@ try {
             throw 'The current executable differs from the Phase D build receipt'
         }
         $durableFailure = $null
+        if ($ClrCatalogCapture) {
+            try {
+                & (Join-Path $PSScriptRoot 'Invoke-ClrCatalogAttributeVerification.ps1') -VerifyReceipt $VerifyReceipt -CaptureRoot $ClrCatalogCapture
+            } catch {
+                $durableFailure = $_.Exception.Message
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during CLR catalog lifecycle verification'
+            }
+        }
         if ($DurableCapture) {
             $fixture = Join-Path $workspace ('target/issue-192-durable-release-' + [Guid]::NewGuid().ToString('N'))
             $durableReceipt = "$fixture.json"
@@ -220,12 +266,26 @@ try {
                     Tee-Object -FilePath $durableLog | Out-Host
                 $durable.ExitCode = $LASTEXITCODE
                 if ($durable.ExitCode -ne 0) { throw "Phase D durable release verification failed. See $durableLog" }
+                $producerLog = "$durableLog.clr-producer"
+                python (Join-Path $PSScriptRoot 'verify_http_lifecycle.py') --binary $binary.Path `
+                    --binary-sha256 $binary.Hash --fixture $fixture --owner-profile $ownerProfile --clr-producer-release 2>&1 |
+                    Tee-Object -FilePath $producerLog | Out-Host
+                $durable['ProducerExitCode'] = $LASTEXITCODE
+                $durable['ProducerLog'] = $producerLog
+                $producerRun = Get-ChildItem -LiteralPath $fixture -Directory -Filter 'clr-producer-release-*' |
+                    Select-Object -First 1
+                if ($producerRun) {
+                    $durable['ProducerLifecycleReceipt'] = Join-Path $producerRun.FullName 'receipt.json'
+                }
+                if ($durable.ProducerExitCode -ne 0) {
+                    throw "Phase D CLR producer lifecycle verification failed. See $producerLog"
+                }
                 $durable.Status = 'pass'
             } catch {
                 $durable.Status = 'failed'
-                $durableFailure = $_.Exception.Message
-                $durable['Failure'] = $durableFailure
-                Write-Host $durableFailure
+                $durable['Failure'] = $_.Exception.Message
+                $durableFailure = (@($durableFailure, $durable['Failure']) -ne $null) -join "`n"
+                Write-Host $durable['Failure']
             } finally {
                 $durable | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $durableReceipt -Encoding utf8NoBOM
             }
@@ -246,6 +306,19 @@ try {
             if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
                 ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
                 throw 'Source identity changed during JVM lifecycle verification'
+            }
+        }
+        if ($RunAngularRoleLifecycle) {
+            $angularOutput = Join-Path $workspace ('target/issue-192-angular-role-' + [Guid]::NewGuid().ToString('N'))
+            $ownerProfile = (Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json').Path
+            python (Join-Path $PSScriptRoot 'verify_angular_role_lifecycle.py') --binary $binary.Path `
+                --binary-sha256 $binary.Hash --owner-profile $ownerProfile --output $angularOutput
+            if ($LASTEXITCODE -ne 0) {
+                $durableFailure = (@($durableFailure, "Phase D Angular role lifecycle verification failed. See $angularOutput") -ne $null) -join "`n"
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during Angular role lifecycle verification'
             }
         }
         if ($RunSpring) {
@@ -415,6 +488,14 @@ try {
         }
     }
     ConvertTo-Json -InputObject @($phaseDResults) | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'results.json') -Encoding utf8NoBOM
+    if ($RecordProductionInventory -and $phaseDBinary) {
+        $inventoryPath = Join-Path $phaseDEvidence 'production-inventory.json'
+        $baselines = @('7f8b6c73dffbc86ffa9d90ce26418ab46be0b2e8', 'c99f2b9c')
+        $inventory = @(& (Join-Path $PSScriptRoot 'Measure-ProductionInventory.ps1') -Baseline $baselines)
+        ConvertTo-Json -InputObject $inventory -Depth 4 |
+            Set-Content -LiteralPath $inventoryPath -Encoding utf8NoBOM
+        Write-Host "Phase D production inventory: $inventoryPath"
+    }
     $phaseDEnd = Get-PhaseDSourceIdentity
     $phaseDEnd | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'source-after.json') -Encoding utf8NoBOM
     Write-Host "Phase D focused receipt: $(Join-Path $phaseDEvidence 'results.json')"
@@ -426,9 +507,10 @@ try {
     }
     $phaseDBinary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'binary.json') -Encoding utf8NoBOM
     Write-Host "Phase D verified build: $($phaseDBinary.Path)"
-    if ($RunSpring -or $DurableCapture -or $JvmFixture) {
+    if ($RunSpring -or $DurableCapture -or $ClrCatalogCapture -or $JvmFixture -or $RunAngularRoleLifecycle) {
         & $PSCommandPath -VerifyReceipt $phaseDEvidence -RunSpring:$RunSpring `
-            -SpringCapture $SpringCapture -DurableCapture $DurableCapture -RunSpringRegistration:$RunSpringRegistration `
+            -RunAngularRoleLifecycle:$RunAngularRoleLifecycle `
+            -SpringCapture $SpringCapture -DurableCapture $DurableCapture -ClrCatalogCapture $ClrCatalogCapture -RunSpringRegistration:$RunSpringRegistration `
             -SpringRegistrationReceipt $SpringRegistrationReceipt -JvmFixture $JvmFixture -JvmInventory $JvmInventory
     } else {
         Write-Output $phaseDEvidence

@@ -52,10 +52,13 @@ fn owner_authorize(fixture: &Fixture) -> Value {
 #[test]
 fn issue_192_protected_authority_requires_current_governed_whole_source() {
     let fixture = Fixture::new();
-    let path = "docs/http-contract.md";
-    let id = "AUTH.HTTP_TEST";
-    let source = "```architecture-graph\nnode: AUTH.HTTP_TEST\nkind: AUTHORITY\nstatus: IMPLEMENTED\ntitle: Test contract\ntrack: FOUNDATION\nartifact: docs/http-contract.md\nknowledge_scope: authority\nknowledge_content:\n  - statement self#whole\n```\n";
-    std::fs::write(fixture.root.join(path), source).unwrap();
+    let path = "docs/architecture/contracts/angular-class-role-catalog.md";
+    let id = "AUTH.ANGULAR_CLASS_ROLE_CATALOG";
+    let source = format!(
+        "```architecture-graph\nnode: {id}\nkind: AUTHORITY\nstatus: IMPLEMENTED\ntitle: Test contract\ntrack: FOUNDATION\nartifact: {path}\nknowledge_scope: authority\nknowledge_content:\n  - statement self#whole\n```\n"
+    );
+    std::fs::create_dir_all(fixture.root.join("docs/architecture/contracts")).unwrap();
+    std::fs::write(fixture.root.join(path), &source).unwrap();
     let session = Session::new(fixture.profile.clone());
     let pin = || {
         session
@@ -67,22 +70,33 @@ fn issue_192_protected_authority_requires_current_governed_whole_source() {
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
         directory.join("corpus.csv"),
-        "source_path,expected_ids\ndocs/http-contract.md,AUTH.HTTP_TEST\n",
+        format!("source_path,expected_ids\n{path},{id}\n"),
     )
     .unwrap();
     std::fs::write(
         directory.join("protected.csv"),
-        "id,role,label,selector\nAUTH.HTTP_TEST,statement,,whole\n",
+        format!("id,role,label,selector\n{id},statement,,whole\n"),
     )
     .unwrap();
     assert!(pin().is_none());
     owner_authorize(&fixture);
     let admitted = pin().unwrap();
+    assert!(admitted.matches_contract_source(source.as_bytes()));
+    assert!(!admitted.matches_contract_source(b"previous contract revision"));
     assert!(admitted.source_is_current(&fixture.root, path));
+    assert!(session.protected_capture.lock().unwrap().is_some());
+    let warm = pin().unwrap();
+    assert_eq!(warm, admitted);
+    std::fs::write(fixture.root.join("docs/competing.md"), &source).unwrap();
+    assert!(pin().is_none());
+    assert!(session.protected_capture.lock().unwrap().is_none());
+    std::fs::remove_file(fixture.root.join("docs/competing.md")).unwrap();
+    assert!(pin().is_some());
     let protection = directory.join("protected.csv");
     let original_protection = std::fs::read(&protection).unwrap();
     std::fs::write(&protection, "id,role,label,selector\n").unwrap();
     assert!(!admitted.source_is_current(&fixture.root, path));
+    assert!(pin().is_none());
     std::fs::write(protection, original_protection).unwrap();
     assert!(
         session

@@ -84,7 +84,7 @@ def session(binary, launch, env, output, label, timings=None):
         threading.Thread(target=receive, daemon=True).start()
         sequence = 0
 
-        def send(method, params, notification=False):
+        def send(method, params, notification=False, expected_reason=None):
             nonlocal sequence
             sequence += 1
             request = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -122,6 +122,11 @@ def session(binary, launch, env, output, label, timings=None):
                                if method == "initialize" else {}),
                         })
                     save(files / f"{sequence}.response.json", response)
+                    if expected_reason is not None:
+                        error = response.get("error", {})
+                        if error.get("data", {}).get("reason") != expected_reason:
+                            raise RuntimeError(f"{label}: expected {expected_reason} for request {sequence}")
+                        return error
                     if "error" in response or response.get("result", {}).get("isError"):
                         raise RuntimeError(f"{label}: request {sequence} failed")
                     return response["result"]
@@ -133,9 +138,9 @@ def session(binary, launch, env, output, label, timings=None):
                 "clientInfo": {"name": "issue-192-http-lifecycle", "version": "1"},
             })
             send("notifications/initialized", {}, notification=True)
-            yield lambda name, arguments: send("tools/call", {
+            yield lambda name, arguments, expected_reason=None: send("tools/call", {
                 "name": name, "arguments": arguments,
-            })
+            }, expected_reason=expected_reason)
         except BaseException:
             failed = True
             raise
@@ -164,7 +169,7 @@ def session(binary, launch, env, output, label, timings=None):
                 raise RuntimeError(f"{label}: server shutdown {shutdown}, exit {process.returncode}")
 
 
-def checkpoint(database, owner):
+def checkpoint(database, owner, *, before_relationship_publication=False):
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
         result = connection.execute(
             """
@@ -178,6 +183,11 @@ def checkpoint(database, owner):
         if result is None:
             return None
         context, version, encoded = result
+        if before_relationship_publication and connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("semantic_partition_subscriptions",),
+        ).fetchone() is None:
+            return {"snapshot": json.loads(encoded), "subscriptions": []}
         subscriptions = connection.execute(
             """
             SELECT partition_key, revision FROM semantic_partition_subscriptions
@@ -372,10 +382,20 @@ def main():
     parser.add_argument("--owner-profile", type=Path, required=True)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--knowledge-release", action="store_true")
+    modes.add_argument("--clr-producer-release", action="store_true")
+    modes.add_argument("--clr-catalog-attribute", dest="clr_producer_release",
+                       action="store_const", const="catalog-attribute")
     modes.add_argument("--measure-publication", choices=("phase-c", "phase-d"))
+    parser.add_argument("--publication-run-id")
     modes.add_argument("--jvm-inventory", type=Path,
                        help="Disposable, enrolled JVM service inventory to stale during restore")
     args = parser.parse_args()
+    if args.publication_run_id and (
+        not args.measure_publication
+        or len(args.publication_run_id) != 32
+        or any(char not in "0123456789abcdef" for char in args.publication_run_id)
+    ):
+        parser.error("--publication-run-id requires --measure-publication and a lowercase UUID hex value")
     binary = args.binary.resolve(strict=True)
     owner_profile = args.owner_profile.resolve(strict=True)
     fixture = args.fixture.resolve(strict=True)
@@ -418,11 +438,26 @@ def main():
     if (not args.jvm_inventory and deployment != fixture / "deployment.json") or caller.parent != fixture / "client":
         raise RuntimeError("Expected disposable fixture client and runtime evidence")
     output = fixture / ("jvm-lifecycle" if args.jvm_inventory else args.measure_publication or "lifecycle")
-    if args.jvm_inventory and output.exists():
-        output = fixture / f"jvm-lifecycle-{uuid4().hex}"
+    if args.publication_run_id:
+        output = fixture / f"{output.name}-{args.publication_run_id}"
+    elif (args.jvm_inventory or args.measure_publication) and output.exists():
+        output = fixture / f"{output.name}-{uuid4().hex}"
+    if args.clr_producer_release:
+        output = fixture / f"clr-producer-release-{uuid4().hex}"
+    new_attribute = args.clr_producer_release == "catalog-attribute"
     output.mkdir()
-    if args.jvm_inventory:
+    if args.jvm_inventory or args.clr_producer_release:
         enrollment["database"] = str(output / "catalog.sqlite")
+        if new_attribute:
+            properties = read_json(Path(enrollment["evaluated_references"]["path"]))["Properties"]
+            enrollment["mvc_actions"] = {
+                "project": binding["project"],
+                "domain_revision": binding["domain_revision"],
+                "target_framework": properties["TargetFramework"],
+                "configuration": properties.get("Configuration") or None,
+                "runtime_identifier": properties.get("RuntimeIdentifier") or None,
+                "owners": [binding["destination"]["source"]],
+            }
         profile = output / "semantic-shadow.json"
         save(profile, enrollment)
     receipt = output / "receipt.json"
@@ -434,11 +469,26 @@ def main():
         checks["changed_source_membership_refusal"] = "pending"
         checks["empty_partition_subscription"] = "pending"
         checks["missing_peer_capture_refusal"] = "pending"
+    if new_attribute:
+        checks["catalog_attribute_absent_before_activation"] = "pending"
+        checks["catalog_attribute_published_after_activation"] = "pending"
+        checks["enrolled_mvc_action_comparison"] = "pending"
+        endpoint_package = fixture / "fixture-aspnet.json"
+        endpoint_revision = read_json(endpoint_package)
+        if [rule["export"] for rule in endpoint_revision["rules"]] != [
+            "CleanCtx.Fixture.CatalogGetAttribute"
+        ]:
+            raise RuntimeError("Expected the separately packaged CLR attribute fixture")
+        enrollment["expected_packages"] = [
+            revision for revision in enrollment["expected_packages"]
+            if revision["namespace"] != "fixture-aspnet"
+        ]
+        save(profile, enrollment)
     fixed_inputs = {}
-    if args.knowledge_release:
+    if args.knowledge_release or new_attribute:
         references = enrollment["evaluated_references"]
         fixed_paths = [
-            caller, endpoint, deployment, owner_profile, profile,
+            caller, endpoint, deployment, owner_profile,
             *(Path(references[key]["path"]) for key in ("symbols", "compiled_image")),
             Path(references["path"]),
             *(Path(item["file_path"]) for item in references.get("build_inputs", [])),
@@ -449,12 +499,23 @@ def main():
                 "node_modules/@angular/core/index.d.ts",
             )),
         ]
+        if new_attribute:
+            fixed_paths.append(endpoint_package)
+        else:
+            fixed_paths.append(profile)
         fixed_inputs = {str(path): file_sha256(path) for path in dict.fromkeys(fixed_paths)}
         save(output / "knowledge-release-inputs.json", fixed_inputs)
     if args.measure_publication:
         checks = {"publication": "pending"}
         matched_inputs = [
             caller, endpoint, deployment, owner_profile, profile,
+            *(caller.parent / relative for relative in (
+                "tsconfig.json",
+                "node_modules/@angular/common/package.json",
+                "node_modules/@angular/common/http.d.ts",
+                "node_modules/@angular/core/package.json",
+                "node_modules/@angular/core/index.d.ts",
+            )),
             *(fixture / (revision["namespace"] + ".json")
               for revision in enrollment["expected_packages"]),
             *(Path(pin["path"]) for pin in (
@@ -463,10 +524,8 @@ def main():
                 enrollment["evaluated_references"]["compiled_image"],
             )),
         ]
-        save(output / "publication-inputs.json", {
-            str(path): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in matched_inputs
-        })
+        matched_hashes = {str(path): file_sha256(path) for path in matched_inputs}
+        save(output / "publication-inputs.json", matched_hashes)
         enrollment["database"] = str(output / "catalog.sqlite")
         profile = output / "semantic-shadow.json"
         save(profile, enrollment)
@@ -483,7 +542,11 @@ def main():
     launch.mkdir()
     database = launch / "contexts.sqlite"
     save(launch / ".clean-ctx.json", {
-        "additional_roots": [str(endpoint.parent), str(caller.parent)] if args.jvm_inventory else [str(root)],
+        "additional_roots": (
+            [str(endpoint.parent), str(caller.parent)]
+            if args.jvm_inventory or args.clr_producer_release or args.measure_publication
+            else [str(root)]
+        ),
         "cbm": {"enabled": False, "auto_launch": False},
         "proxy": {"auto_start": False},
         "cache": {"enabled": False},
@@ -501,7 +564,9 @@ def main():
     cli = [str(binary), "semantic-shadow-catalog", "--initialize", "--profile", str(profile)]
     for revision in enrollment["expected_packages"]:
         cli.extend(["--package", str(fixture / (revision["namespace"] + ".json"))])
-    timings = [] if args.knowledge_release or args.measure_publication or args.jvm_inventory else None
+    timings = [] if (
+        args.knowledge_release or args.measure_publication or args.jvm_inventory or new_attribute
+    ) else None
     with (output / "catalog.txt").open("wb") as log:
         started_at = time.perf_counter_ns()
         subprocess.run(cli, cwd=launch, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -515,6 +580,37 @@ def main():
     def source(path):
         return {"workspaceRoot": str(root), "filePath": str(path)}
 
+    if new_attribute:
+        with session(binary, launch, env, output, "before-attribute-activation", timings) as call:
+            call("provide_code_context", dict(source(endpoint), fidelity="high"))
+            call("provide_code_context", dict(
+                source(caller), workspaceRoot=str(caller.parent), fidelity="high",
+            ))
+        before = checkpoint(database, caller, before_relationship_publication=True)
+        if (before is None or before["snapshot"].get("http_observations")
+                or before["subscriptions"] or committed(output, "before-attribute-activation", caller)):
+            raise RuntimeError("Expected the caller checkpoint without an attribute relationship")
+        checks["catalog_attribute_absent_before_activation"] = "pass"
+        previous_endpoint = checkpoint(database, endpoint, before_relationship_publication=True)
+        if previous_endpoint is None or previous_endpoint["snapshot"].get("mvc_actions", {}).get("claims") != []:
+            raise RuntimeError("The initial MVC checkpoint must retain authoritative absence")
+        if any(edge["relation"] == "ControllerAction" for edge in previous_endpoint["snapshot"]["edges"]):
+            raise RuntimeError("The initial MVC checkpoint must withhold the catalog-only action")
+        save(receipt, checks)
+        enrollment["expected_epoch"] += 1
+        enrollment["expected_packages"].append({
+            "namespace": endpoint_revision["namespace"], "revision": endpoint_revision["revision"],
+        })
+        save(profile, enrollment)
+        with (output / "activate-attribute.log").open("wb") as log:
+            subprocess.run(
+                [str(binary), "semantic-shadow-catalog", "--profile", str(profile),
+                 "--package", str(endpoint_package)],
+                cwd=launch, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=40, check=True,
+            )
+        with session(binary, launch, env, output, "mvc-stale-restore", timings) as call:
+            call("restore_context", source(endpoint), expected_reason="semantic_dependency_stale")
+        checks["mvc_stale_plan_restore_refused"] = "pass"
     if args.jvm_inventory:
         # Provide creates the durable owner checkpoints. A fresh workspace
         # query then hydrates the complete target for relationship publication.
@@ -534,13 +630,17 @@ def main():
             })
     else:
         with session(binary, launch, env, output, "publish", timings) as call:
-            call("provide_code_context", dict(source(endpoint), fidelity="high"))
-            call("provide_code_context", dict(source(caller), fidelity="high"))
+            endpoint_root = str(endpoint.parent) if args.measure_publication else str(root)
+            call("provide_code_context", dict(source(endpoint), workspaceRoot=endpoint_root, fidelity="high"))
+            caller_root = str(caller.parent) if args.clr_producer_release or args.measure_publication else str(root)
+            call("provide_code_context", dict(source(caller), workspaceRoot=caller_root, fidelity="high"))
     if not committed(output, "publish", caller):
         events = [
             event for event in trace_events(output, "publish") if event.get("message") in {
                 "Java HTTP candidate work", "JVM target capture coverage",
                 "JVM service registration coverage", "HTTP publication authority unavailable",
+                "HTTP shadow candidate coverage", "HTTP shadow candidate partition",
+                "HTTP hydration batch shadow comparison",
             }
         ]
         save(output / "publication-diagnostics.json", events)
@@ -560,6 +660,56 @@ def main():
     if not args.jvm_inventory and len(observations) != 1:
         raise RuntimeError("Expected one CLR relationship observation")
     observation = observations[0]
+    if new_attribute:
+        if not any(
+            event.get("message") == "Installed CLR endpoint method selected"
+            and event.get("attribute_identity") == "CleanCtx.Fixture.CatalogGetAttribute"
+            and event.get("embedded_method") == ""
+            and event.get("catalog_method") == "GET"
+            for event in trace_events(output, "publish")
+        ):
+            raise RuntimeError("The activated attribute must supply GET with no embedded method")
+        checks["catalog_attribute_published_after_activation"] = "pass"
+        mvc_comparisons = [
+            {"session": label, **event}
+            for label in ("before-attribute-activation", "publish")
+            for event in trace_events(output, label)
+            if event.get("message") == "Enrolled MVC action comparison"
+        ]
+        save(output / "mvc-action-comparison.json", mvc_comparisons)
+        if not any(
+            event["session"] == "before-attribute-activation"
+            and Path(event["owner"]).resolve() == endpoint
+            and event["catalog_epoch"] == enrollment["expected_epoch"] - 1
+            and event["selected_actions"] == 0
+            and event["dispatch_absences"] >= 1
+            for event in mvc_comparisons
+        ):
+            raise RuntimeError("The enrolled MVC comparison must examine the attribute before activation")
+        if not any(
+            event["session"] == "publish"
+            and Path(event["owner"]).resolve() == endpoint
+            and event["catalog_epoch"] == enrollment["expected_epoch"]
+            and event["selected_actions"] == 1
+            and event["catalog_only"] == 1
+            and event["catalog_claims"] >= 1
+            for event in mvc_comparisons
+        ):
+            raise RuntimeError("The ordinary MVC comparison must prove the enrolled catalog-only action")
+        checks["enrolled_mvc_action_comparison"] = "pass"
+        endpoint_snapshot = unrelated["snapshot"]
+        mvc = endpoint_snapshot.get("mvc_actions", {})
+        actions = [edge for edge in endpoint_snapshot["edges"] if edge["relation"] == "ControllerAction"]
+        if (len(actions) != 1 or len(mvc.get("claims", [])) != 1
+                or mvc.get("plan_digest") == previous_endpoint["snapshot"]["mvc_actions"]["plan_digest"]
+                or not mvc["claims"][0].get("evidence")
+                or mvc["claims"][0]["declaration"]["source_hash"] != endpoint_snapshot["source_hash"]):
+            raise RuntimeError("Expected one ordinary MVC edge with exact claims under the successor plan")
+        with session(binary, launch, env, output, "mvc-current-restore", timings) as call:
+            restored = call("restore_context", source(endpoint))["_meta"]
+        if not restored.get("restored") or restored["semantic_edge_count"] != len(endpoint_snapshot["edges"]):
+            raise RuntimeError("Cold restore must replay the committed MVC projection")
+        checks["mvc_catalog_edge_and_cold_restore"] = "pass"
     if args.jvm_inventory:
         provenance = observation["observation"]
         proof = provenance["deployment"]
@@ -606,10 +756,15 @@ def main():
         ]
         jvm_inputs.update({str(path): file_sha256(path) for path in client_inputs})
         save(output / "publication-inputs.json", jvm_inputs)
+    if args.measure_publication:
+        if any(file_sha256(path) != matched_hashes[str(path)] for path in matched_inputs):
+            raise RuntimeError("Matched publication inputs changed during measurement")
+        if file_sha256(binary) != binary_hash:
+            raise RuntimeError("Clean-CTX executable changed during measurement")
+        save(output / "publication-timings.json", timings)
     checks["publication"] = "pass"
     save(receipt, checks)
     if args.measure_publication:
-        save(output / "publication-timings.json", timings)
         return
 
     with session(binary, launch, env, output, "restore", timings if args.jvm_inventory else None) as call:
@@ -685,13 +840,83 @@ def main():
         checks["same_executable_knowledge_release"] = "pass"
         save(receipt, checks)
 
+    if args.jvm_inventory:
+        with session(binary, launch, env, output, "recover-jvm", timings) as call:
+            call("restore_context", source(caller))
+        if not committed(output, "recover-jvm", caller):
+            raise RuntimeError("Restore did not recover after reinstating the original JVM evidence")
+        checks["restored_evidence_recovery"] = "pass"
+        if file_sha256(binary) != binary_hash or any(
+            file_sha256(Path(path)) != revision for path, revision in jvm_inputs.items()
+        ):
+            raise RuntimeError("JVM performance inputs changed across the lifecycle run")
+    if args.jvm_inventory or args.clr_producer_release:
+        framework = "spring" if args.jvm_inventory else "aspnet"
+        revise_producer_route(
+            binary, launch, env, fixture, output, profile, enrollment, framework,
+            remove=new_attribute,
+        )
+        with session(binary, launch, env, output, "retire-producer-route", timings) as call:
+            if args.clr_producer_release:
+                call("provide_code_context", dict(source(endpoint), fidelity="high"))
+                call("provide_code_context", dict(
+                    source(caller), workspaceRoot=str(caller.parent), fidelity="high",
+                ))
+            else:
+                call("workspace_query", {
+                    "workspaceRoot": str(caller.parent), "type": "find_entities", "name": endpoint.stem,
+                })
+        if args.clr_producer_release and not new_attribute and not any(
+            event.get("message") == "Installed CLR endpoint method selected"
+            and event.get("owner") == str(endpoint)
+            and event.get("embedded_method") == "GET"
+            and event.get("catalog_method") == "POST"
+            for event in trace_events(output, "retire-producer-route")
+        ):
+            raise RuntimeError("The installed CLR successor did not select POST at the endpoint index")
+        retired = checkpoint(database, caller)
+        save(output / "producer-knowledge-retirement.json", retired)
+        retired_endpoint = checkpoint(database, endpoint)
+        if new_attribute:
+            if retired_endpoint is None:
+                raise RuntimeError("The MVC owner checkpoint disappeared during action retirement")
+            before = unrelated["snapshot"]
+            after = retired_endpoint["snapshot"]
+            old_mvc = before["mvc_actions"]
+            new_mvc = after.get("mvc_actions", {})
+            expected_edges = [edge for edge in before["edges"] if edge["relation"] != "ControllerAction"]
+            if (after["source_hash"] != before["source_hash"]
+                    or after["edges"] != expected_edges
+                    or new_mvc.get("claims") != []
+                    or not new_mvc.get("plan_digest")
+                    or new_mvc["plan_digest"] == old_mvc["plan_digest"]
+                    or retired_endpoint["subscriptions"] != unrelated["subscriptions"]):
+                raise RuntimeError("The successor must retire only the catalog-owned MVC action")
+            save(output / "mvc-action-retirement.json", retired_endpoint)
+            unrelated = retired_endpoint
+        if (retired is None or retired["snapshot"].get("http_observations")
+                or retired["subscriptions"] or retired_endpoint != unrelated
+                or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())
+                or file_sha256(binary) != binary_hash):
+            raise RuntimeError(f"The revised {framework} recipe must retire only its old HTTP relationship")
+        checks["producer_knowledge_retirement"] = "pass"
+        save(receipt, checks)
+        with session(binary, launch, env, output, "restore-retired-producer-route", timings) as call:
+            call("restore_context", source(caller))
+            if new_attribute:
+                restored = call("restore_context", source(endpoint))["_meta"]
+                if not restored.get("restored") or restored["semantic_edge_count"] != len(expected_edges):
+                    raise RuntimeError("Cold restore must preserve the successor MVC action absence")
+        if (committed(output, "restore-retired-producer-route", caller)
+                or checkpoint(database, caller) != retired
+                or checkpoint(database, endpoint) != unrelated
+                or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())):
+            raise RuntimeError(f"Cold restore changed checkpoints after {framework} route retirement")
+        checks["producer_knowledge_restore"] = "pass"
+
     with session(binary, launch, env, output, "retire") as call:
         call("restore_context", source(caller))
         call("delete_context", source(caller))
-    if args.jvm_inventory:
-        if not committed(output, "retire", caller):
-            raise RuntimeError("Restore did not recover after reinstating the original JVM evidence")
-        checks["restored_evidence_recovery"] = "pass"
     if (checkpoint(database, caller) is not None or checkpoint(database, endpoint) != unrelated
             or any(checkpoint(database, peer) != prior for peer, prior in peer_checkpoints.items())):
         raise RuntimeError("Owner retirement changed unrelated durable state")
@@ -700,13 +925,61 @@ def main():
             raise RuntimeError("Retired relationship left stale reverse subscriptions")
     checks["owner_retirement"] = "pass"
     checks["unrelated_checkpoint_preservation"] = "pass"
+    if new_attribute:
+        for path, revision in fixed_inputs.items():
+            if file_sha256(Path(path)) != revision:
+                raise RuntimeError(f"Fixed input changed during the CLR catalog release: {path}")
+        stages = ("before-attribute-activation", "publish", "retire-producer-route")
+        save(output / "clr-catalog-release-work.json", {
+            stage: [
+                event for event in trace_events(output, stage)
+                if event.get("message") == "HTTP composition work"
+            ]
+            for stage in stages
+        })
+        save(output / "clr-catalog-release-timings.json", timings)
     if args.jvm_inventory:
-        if file_sha256(binary) != binary_hash or any(
-            file_sha256(Path(path)) != revision for path, revision in jvm_inputs.items()
-        ):
-            raise RuntimeError("JVM performance inputs changed across the lifecycle run")
         save(output / "jvm-publication-timings.json", timings)
     save(receipt, checks)
+
+
+def revise_producer_route(binary, launch, env, fixture, output, profile, enrollment, framework,
+                          remove=False):
+    revised = read_json(fixture / f"fixture-{framework}.json")
+    revised["revision"] += 1
+    updated = 0
+    if remove:
+        updated = len(revised["rules"])
+        revised["rules"].clear()
+    for rule in revised["rules"]:
+        if framework == "aspnet":
+            if rule["claim"] == "GET":
+                rule["claim"] = "POST"
+                updated += 1
+        else:
+            recipe = json.loads(rule["claim"])
+            if recipe.pop("empty_default_path", False):
+                rule["claim"] = json.dumps(recipe)
+                updated += 1
+    if not updated:
+        raise RuntimeError(f"Expected an admitted {framework} endpoint rule to change")
+    package = output / f"fixture-{framework}-successor.json"
+    save(package, revised)
+    revision = {"namespace": revised["namespace"], "revision": revised["revision"]}
+    enrollment["expected_epoch"] += 1
+    enrollment["expected_packages"] = [
+        revision if item["namespace"] == revision["namespace"] else item
+        for item in enrollment["expected_packages"]
+    ]
+    enrollment["approved"].append({
+        "revision": revision, "sha256": list(hashlib.sha256(package.read_bytes()).digest()),
+    })
+    save(profile, enrollment)
+    with (output / f"{framework}-catalog-successor.log").open("wb") as log:
+        subprocess.run(
+            [str(binary), "semantic-shadow-catalog", "--profile", str(profile), "--package", str(package)],
+            cwd=launch, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=40, check=True,
+        )
 
 
 if __name__ == "__main__":

@@ -131,15 +131,15 @@ pub(crate) fn handle_compress_code_context(id: &Value, params: &Value, state: &M
     let ir_result =
         compile_file_ir_candidate(&resolved_path, effective_fidelity, state, workspace_root)
             .map_err(|error| error.to_string())
-            .and_then(|mut artifact| {
-                let authority = artifact.take_retained_authority();
+            .and_then(|artifact| {
                 #[cfg(feature = "csharp")]
                 {
                     crate::mcp::semantic_compilation::dependencies::current_parts(artifact, state)
-                        .map(|parts| (parts, authority))
                 }
                 #[cfg(not(feature = "csharp"))]
                 {
+                    let mut artifact = artifact;
+                    let authority = artifact.take_retained_authority();
                     Ok((artifact.into_parts(), authority))
                 }
             });

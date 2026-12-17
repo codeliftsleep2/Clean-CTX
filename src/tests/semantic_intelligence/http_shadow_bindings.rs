@@ -1,11 +1,9 @@
 use super::*;
-
 #[cfg(all(feature = "csharp", feature = "dotnet"))]
 #[test]
 fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revision() {
     use crate::dotnet_meta::semantic::aspnet_http::tests::compile_orders;
     use serde_json::json;
-
     let root = tempfile::tempdir().unwrap();
     let artifact = compile_orders(root.path());
     let units = std::slice::from_ref(artifact.csharp_resolution_unit().unwrap());
@@ -30,6 +28,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     let operation = "Example.Orders::Read(System.Int32)";
     let identity = "Orders, Version=1.0.0.0";
     let evidence_file = root.path().join("deployment.json");
+    std::fs::write(&evidence_file, "{}").unwrap();
     std::fs::write(&evidence_file, "{}").unwrap();
     let evaluated = json!({
         "Properties": {"TargetFramework":"net8.0","TargetPath":output,"MSBuildProjectFullPath":project_file},
@@ -92,7 +91,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
             "assembly_hash":crate::cache::content_hash(b"application image"),
             "module_mvid":"16a18976-83ec-4a50-a977-2ce28a094982",
             "method_token":100663297,
-            "http_methods":["GET"],
+            "http_methods":["GET","POST"],
             "route_template":"/orders/{id}",
         }]
     });
@@ -107,6 +106,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
             sha256: Sha256::digest(&bytes).into(),
         }
     };
+    endpoint_claim_retirement::check_new_endpoint_identity(&artifact, &classes, &evaluated, &log, receipt.clone());
     let evaluated_pin = pin(&evaluated_file, &evaluated);
     let enrolled = load_references(
         Some(ReferenceEnrollment {
@@ -126,7 +126,6 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     .unwrap();
     assert!(enrolled.deployment.is_none());
     assert!(enrolled.bind(owner, fact, &mut HashMap::new()).is_some());
-    std::fs::write(&evidence_file, "{}").unwrap();
     let registrations = super::deployment::Deployment::decode(
         deployment.to_string().as_bytes(),
         std::num::NonZeroUsize::new(8).unwrap(),
@@ -149,8 +148,8 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
         empty.partition_revision((Method::Get, Some(2)))
     );
     assert_eq!(
-        registrations.partition_revision((Method::Post, Some(2))),
-        empty.partition_revision((Method::Post, Some(2)))
+        registrations.partition_revision((Method::Put, Some(2))),
+        empty.partition_revision((Method::Put, Some(2)))
     );
     assert!(!empty.unique_registered_route(operation, Method::Get, &["orders", "42"]));
     let witness = registrations
@@ -275,7 +274,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
         "aspnet",
         "Microsoft.AspNetCore.App",
         "aspnet:http-endpoint",
-        &[(fact.attribute_identity, "GET")],
+        &[(fact.attribute_identity.as_str(), "GET")],
     );
     package.descriptors[0].output = Output::HttpEndpoint { domain_revision: 1 };
     package.rules[0].recognition[0].push(crate::semantic_intelligence::catalog::model::Condition {
@@ -286,16 +285,32 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     let mut revised = package.clone();
     revised.revision += 1;
     revised.rules[0].claim = "POST".into();
-    let plan = crate::semantic_intelligence::catalog::Plan::compile(
-        [
-            package,
-            crate::semantic_intelligence::catalog::http_domain_fixture(1),
-        ],
-        limit,
-        limit,
-        |claim| Some(claim.to_owned()),
-    )
-    .unwrap();
+    let mut competing = package.clone();
+    competing.descriptors[0].name = "aspnet:alternate-endpoint".into();
+    let mut contrary = competing.rules[0].clone();
+    contrary.id.push_str("-contrary");
+    contrary.descriptor = competing.descriptors[0].name.clone();
+    contrary.claim = "POST".into();
+    competing.descriptors.push(package.descriptors[0].clone());
+    competing.rules.push(contrary);
+    let compile_endpoint_plan = |definition| {
+        crate::semantic_intelligence::catalog::Plan::compile(
+            [definition, crate::semantic_intelligence::catalog::http_domain_fixture(1)],
+            limit,
+            limit,
+            |claim| Some(claim.to_owned()),
+        )
+        .unwrap()
+    };
+    endpoint_claim_retirement::check_other_endpoint_version(&evidence, &binding, fact, competing.clone(), compile_endpoint_plan);
+    let mut equivalent = competing.clone();
+    equivalent.rules[1].claim = package.rules[0].claim.clone();
+    let conflict = compile_endpoint_plan(competing);
+    assert!(evidence.deployment_matches(
+        &conflict, &binding, fact, (Method::Get, &["orders", "42"]),
+        &mut verified, &mut checked,
+    ).is_none());
+    let plan = compile_endpoint_plan(equivalent);
     let proof = evidence
         .deployment_matches(
             &plan,
@@ -311,6 +326,8 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
         #[cfg(feature = "java")]
         DeploymentProof::Jvm(_) => panic!("the CLR capture must produce the legacy proof"),
     };
+    assert_eq!(legacy.endpoint_claims.len(), 2);
+    endpoint_claim_retirement::check_endpoint_claim_retirement(&proof, package, compile_endpoint_plan);
     let legacy_bytes = serde_json::to_vec(legacy).unwrap();
     assert_eq!(serde_json::to_vec(&proof).unwrap(), legacy_bytes);
     let restored: DeploymentProof = serde_json::from_slice(&legacy_bytes).unwrap();
@@ -394,6 +411,31 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
         revised_plan.http_endpoint_method("POST"),
         Some(Method::Post)
     );
+    endpoint_claim_retirement::check_installed_method(&evidence, &revised_plan, &binding, fact, evaluated_project.sources, true);
+    let native = evidence
+        .bind_occurrence(
+            owner,
+            &fact.action.source_hash,
+            fact.attribute,
+            fact.attribute_identity.as_str(),
+            (fact.action.start, fact.action.end),
+            &mut verified,
+        )
+        .unwrap();
+    for (plan, expected) in [(&plan, Method::Get), (&revised_plan, Method::Post)] {
+        let projected = crate::dotnet_meta::semantic::aspnet_http::project_with_verbs(
+            &classes, owner, artifact.source_hash(), artifact.source_snapshot(),
+            |_, identity, attribute| {
+                (attribute.span == fact.attribute).then_some(())?;
+                let slot = endpoint::method_slots(plan, identity).next()?;
+                endpoint::evaluate(plan, identity, slot, Some(&native)).ok()?.1
+            },
+        );
+        let [projected] = projected.as_slice() else { panic!("expected one catalog projection") };
+        assert_eq!(projected.method, expected);
+        assert_eq!(projected.action, fact.action);
+        assert_eq!(projected.template, fact.template);
+    }
     assert!(evidence.bind(owner, fact, &mut verified).is_some());
     assert!(
         evidence
@@ -477,6 +519,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     );
     std::fs::write(peer, b"class Peer {}").unwrap();
     std::fs::write(&evidence_file, "superseded capture").unwrap();
+    endpoint_claim_retirement::check_installed_method(&evidence, &revised_plan, &binding, fact, evaluated_project.sources, false);
     assert!(evidence.bind(owner, fact, &mut HashMap::new()).is_some());
     assert!(
         evidence
@@ -566,3 +609,7 @@ fn semantic_http_shadow_binding_is_exact_scoped_and_unique() {
     foreign_project.destination.source = root.join("DifferentProject.cs");
     assert!(Bindings::admit(vec![foreign_project], &scope).is_none());
 }
+
+#[cfg(all(feature = "csharp", feature = "dotnet"))]
+#[path = "http_endpoint_claim_retirement.rs"]
+mod endpoint_claim_retirement;

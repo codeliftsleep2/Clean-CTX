@@ -43,8 +43,21 @@ $attributes = @($compiler.runs.results | Where-Object ruleId -CEQ 'CCTX0192')
 if ($attributes.Count -ne 1) { throw 'Expected one fixture compiler attribute' }
 $action = $attributes[0].message.text | ConvertFrom-Json -AsHashtable
 $reference = @($evaluated.Items.ReferencePath | Where-Object FullPath -CEQ $action.assembly)
-if ($reference.Count -ne 1 -or $reference[0].FrameworkReferenceName -cne 'Microsoft.AspNetCore.App' -or
-    [string]::IsNullOrWhiteSpace($reference[0].FrameworkReferenceVersion) -or
+$nativePackage = $null
+$nativeVersion = $null
+if ($reference.Count -eq 1) {
+    if ($action.type -ceq 'Microsoft.AspNetCore.Mvc.HttpGetAttribute' -and
+        $reference[0].FrameworkReferenceName -ceq 'Microsoft.AspNetCore.App') {
+        $nativePackage = $reference[0].FrameworkReferenceName
+        $nativeVersion = $reference[0].FrameworkReferenceVersion
+    } elseif ($action.type -ceq 'CleanCtx.Fixture.CatalogGetAttribute' -and
+        $reference[0].NuGetPackageId -ceq 'CleanCtx.Fixture.CatalogAttribute' -and
+        $reference[0].NuGetPackageVersion -ceq '1.0.0' -and -not $reference[0].FrameworkReferenceName) {
+        $nativePackage = $reference[0].NuGetPackageId
+        $nativeVersion = $reference[0].NuGetPackageVersion
+    }
+}
+if (-not $nativePackage -or [string]::IsNullOrWhiteSpace($nativeVersion) -or
     $action.operation -cne 'OrdersController::Read(System.Int32)' -or
     $deployment.service -cne 'orders' -or $deployment.registrations.Count -ne 1 -or
     $deployment.registrations[0].operation -cne $action.operation -or
@@ -105,7 +118,7 @@ $consumer = New-KnowledgePackage 'fixture-angular' 'invocation' @{
 } '@angular/common' 'HttpClient.get' '20.1.2' '{"method":"GET","path_argument":0}'
 $endpoint = New-KnowledgePackage 'fixture-aspnet' 'declaration' @{
     http_endpoint = @{ domain_revision = 1 }
-} $reference[0].FrameworkReferenceName $action.type $reference[0].FrameworkReferenceVersion 'GET'
+} $nativePackage $action.type $nativeVersion 'GET'
 $packages = @($domain, $consumer, $endpoint)
 $approved = @($packages | ForEach-Object {
     $file = Join-Path $output "$($_.namespace).json"

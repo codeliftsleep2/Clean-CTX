@@ -66,4 +66,13 @@ fn issue_192_csharp_attribute_receipt_requires_exact_occurrence_and_revision() {
     );
     let duplicates = AttributeReferences::decode(&log(vec![row.clone(), row])).unwrap();
     assert!(duplicates.get(&owner, &revision, span, type_name).is_none());
+    assert!(duplicates.at_occurrence(&owner, &revision, span).is_none());
+    assert!(receipts.at_occurrence(&owner, "superseded", span).is_none());
+    assert_eq!(
+        receipts
+            .at_occurrence(&owner, &revision, span)
+            .unwrap()
+            .type_name(),
+        type_name
+    );
 }

@@ -15,7 +15,7 @@ pub(crate) fn project_selected(
     owner: &DeclarationFacet,
     decorator: &DecoratorFacet,
     owner_kind: ClassKind,
-    mut embedded: Option<&mut roles::EmbeddedRoles<'_>>,
+    mut embedded: Option<&mut roles::RoleEvidence<'_>>,
     mut target_role: impl FnMut(&DeclarationId) -> Option<ClassKind>,
 ) -> ModuleProjection {
     let mut result = ModuleProjection::default();

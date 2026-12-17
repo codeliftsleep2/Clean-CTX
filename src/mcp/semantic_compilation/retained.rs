@@ -1,6 +1,19 @@
 //! Typed payload carried with an existing source-owned semantic generation.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RetainedAuthority {
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mvc_actions: Option<crate::semantic_intelligence::catalog::shadow::http::MvcActionSnapshot>,
+    /// Set only by live C# reconciliation after checking the pinned authority.
+    /// Decoding claims cannot confer currentness.
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[serde(skip)]
+    pub(crate) mvc_actions_reproved: bool,
+    /// The selected installed plan digest, or an explicitly withheld plan.
+    /// SQLite records it in the existing semantic configuration identity.
+    #[cfg(feature = "angular")]
+    #[serde(skip)]
+    pub angular_role_digest: Option<Option<[u8; 32]>>,
     // None: unbound scope; Some(false): checked outside this producer scope;
     // Some(true): the actual configured evaluation requires the collection.
     // Rebind after decoding; never infer this from a conservative producer hint.
@@ -12,6 +25,25 @@ pub(crate) struct RetainedAuthority {
     #[cfg(feature = "typescript")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
+}
+
+impl std::fmt::Debug for RetainedAuthority {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut value = formatter.debug_struct("RetainedAuthority");
+        value.field("resolver_registration_scope", &self.resolver_registration_scope)
+            .field("resolver_registrations", &self.resolver_registrations);
+        #[cfg(feature = "typescript")]
+        value.field("typescript_authority", &self.typescript_authority);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        if let Some(actions) = &self.mvc_actions {
+            value.field("mvc_actions", actions);
+        }
+        #[cfg(feature = "angular")]
+        if let Some(digest) = self.angular_role_digest {
+            value.field("angular_role_digest", &digest);
+        }
+        value.finish()
+    }
 }
 
 impl RetainedAuthority {
@@ -75,6 +107,10 @@ impl RetainedAuthority {
     }
 
     pub(crate) fn is_current(&self, source_hash: &str) -> bool {
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        if self.mvc_actions.is_some() && !self.mvc_actions_reproved {
+            return false;
+        }
         #[cfg(feature = "typescript")]
         if let Some(authority) = &self.typescript_authority {
             return authority.source_hash == source_hash

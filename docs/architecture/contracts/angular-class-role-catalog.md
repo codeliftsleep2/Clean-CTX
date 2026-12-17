@@ -16,6 +16,14 @@ Pin the applicable plan and scope for the complete operation. Track native evide
 
 Bind role-dependent facts and declarations to the role generation through existing dependency, declaration-acquisition and compatibility owners. On replacement, removal or revocation, use canonical source-owned publication, persistence, invalidation and recovery to retire all affected downstream projections, including constructor, injection and member facts. Preserve unrelated compatible state. Check current authority and ordering at publication and restore so an obsolete operation cannot resurrect retired facts.
 
+## Protected lookup reuse
+
+An enrolled role lookup may reuse the result of a successful authoritative PCG reconciliation only within the same trusted document profile and workspace. Bind reuse to the exact authority selection and the committed generation, protection set, membership registry and admission state. Observe current corpus membership, source bytes and permission witnesses, including non-declaration sources that could introduce a declaration, before accepting reuse. Observe the profile, authority dependencies, registries and revocation state through their canonical owners. A timestamp or a prior successful admission alone cannot establish currentness.
+
+Serialize acceptance with the existing governed transaction. Pin one result for the operation and apply the existing publication and restore currentness checks. A concurrent reconciliation or revocation that supersedes the pinned state must prevent obsolete publication. Preserve the source and permission completion recheck. Missing, changed, competing or unverifiable witnesses bypass reuse and invoke full authoritative reconciliation. If reconciliation refuses, the enrolled lookup refuses.
+
+Verify reuse against full reconciliation on identical inputs. Exercise source edits, added and removed corpus members, permission changes, profile and registry replacement, revocation, concurrent publication and fallback failure. Measure matched enrolled work and elapsed cost before accepting the fast path. This section requires protected admission before production activation.
+
 ## Production acceptance
 
 Use existing focused production-entry controls. Verify all five established roles, exact native identity and version applicability, foreign and ambiguous identity refusal, and enrolled and unenrolled owner isolation. Measure native acquisition and class-role evaluation counts on matched inputs with multiple consumers. Verify one compatible decision is shared and that embedded and admitted plans have no competing executable knowledge owner.

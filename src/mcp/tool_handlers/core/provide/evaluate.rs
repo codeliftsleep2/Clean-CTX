@@ -264,21 +264,21 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
             workspace_root,
         )
         .map_err(|error| error.to_string())
-        .and_then(|mut artifact| {
+        .and_then(|artifact| {
             #[cfg(all(feature = "angular", feature = "csharp"))]
             {
                 http = crate::semantic_intelligence::catalog::shadow::http::prepare_artifact(
                     state, &artifact,
                 );
             }
-            let authority = artifact.take_retained_authority();
             #[cfg(feature = "csharp")]
             {
                 crate::mcp::semantic_compilation::dependencies::current_parts(artifact, state)
-                    .map(|parts| (parts, authority))
             }
             #[cfg(not(feature = "csharp"))]
             {
+                let mut artifact = artifact;
+                let authority = artifact.take_retained_authority();
                 Ok((artifact.into_parts(), authority))
             }
         })

@@ -23,6 +23,7 @@ fn compile_with(worker_count: usize) -> Vec<(String, String)> {
     executor
         .compile(
             &config,
+            None,
             vec![
                 job(0, "struct Zero; impl Zero { fn value(&self) -> i32 { 0 } }"),
                 job(1, "struct One; impl One { fn value(&self) -> i32 { 1 } }"),
@@ -75,6 +76,7 @@ fn semantic_compilation_parallel_reports_one_failed_job_without_losing_neighbors
     let executor = SemanticCompilerExecutor::new(4);
     let results = executor.compile(
         &crate::tests::test_config(),
+        None,
         vec![
             job(0, "struct Before;"),
             job(1, "fn issue_144_parallel_failure_marker() {}"),

@@ -46,6 +46,7 @@ pub(crate) mod typescript {
 
     /// A current borrowed capture pinned to a source and native input generation.
     /// Individual lookups retain their own proof requirements.
+    #[derive(Clone, Copy)]
     pub(crate) struct Operation<'a> {
         authority: &'a TypeScriptAuthority,
         generation: u32,

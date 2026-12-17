@@ -144,6 +144,7 @@ fn ops_r1_fixed_job_project_observation() {
     let _sample = crate::ops_r1_observation::sample(&evidence);
     let results = state.semantic_compiler().compile(
         &state.config,
+        None,
         vec![super::executor::CompilationJob {
             authorized_roots: vec![root],
             typescript_project: None,

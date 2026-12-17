@@ -55,7 +55,7 @@ fn derive_with_catalog(
             &applicability,
             catalog,
         )?,
-        semantic_config: semantic_config_identity(config, &applicability),
+        semantic_config: semantic_config_identity(config, &applicability, path),
         semantic_producers: semantic_producer_identity(language, &applicability, catalog)?,
     })
 }
@@ -192,7 +192,10 @@ fn canonical_config_identity(
 fn semantic_config_identity(
     config: &CleanCtxConfig,
     applicability: &FrameworkApplicability,
+    path: &Path,
 ) -> SemanticConfigIdentity {
+    #[cfg(not(feature = "angular"))]
+    let _ = path;
     let angular = applicability.angular.then(|| {
         let value = framework_config(config, "angular");
         AngularSemanticConfigIdentity {
@@ -200,6 +203,12 @@ fn semantic_config_identity(
             ngrx_enabled: value.ngrx.enabled,
             routing_enabled: value.routing.enabled,
             testing_enabled: value.testing.enabled,
+            #[cfg(feature = "angular")]
+            class_role_digest: path.to_str()
+                .and_then(crate::semantic_intelligence::catalog::shadow::role_compatibility_digest)
+                .unwrap_or_else(|| Some(crate::angular_meta::class_role_authority::embedded_role_digest())),
+            #[cfg(not(feature = "angular"))]
+            class_role_digest: None,
         }
     });
     let dotnet = applicability.dotnet.then(|| {
@@ -207,6 +216,12 @@ fn semantic_config_identity(
         DotNetSemanticConfigIdentity {
             enabled: value.enabled,
             testing_enabled: value.testing.enabled,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            mvc_action_plan: path.to_str().and_then(
+                crate::semantic_intelligence::catalog::shadow::http::mvc_action_plan_identity,
+            ),
+            #[cfg(not(all(feature = "angular", feature = "csharp")))]
+            mvc_action_plan: None,
         }
     });
     SemanticConfigIdentity {

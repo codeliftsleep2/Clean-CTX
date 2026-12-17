@@ -84,9 +84,9 @@ fn af002_a4_lookup_frozen_equivalence() {
     });
     first.attributes.push(AttributeInput {
         written: "Framework.Mark".into(),
-        raw: "[Framework.Mark]".into(),
         span: first.part.span,
         positional_string: None,
+        without_arguments: true,
         explicit_target: false,
     });
     first.methods.push(MethodInput {

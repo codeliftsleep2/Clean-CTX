@@ -122,6 +122,7 @@ impl Diagnostic {
         self
     }
 }
+#[derive(Clone)]
 pub struct Candidate {
     pub path: String,
     pub source_sha: String,

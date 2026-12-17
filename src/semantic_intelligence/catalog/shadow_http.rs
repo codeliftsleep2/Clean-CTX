@@ -75,6 +75,13 @@ struct CapturedReference<'a> {
 }
 
 #[cfg(feature = "csharp")]
+struct EndpointMethodProof<'a> {
+    method: Method,
+    claims: Vec<CatalogClaimReceipt>,
+    reference: CapturedReference<'a>,
+}
+
+#[cfg(feature = "csharp")]
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum DeploymentProof {
@@ -120,6 +127,15 @@ pub(super) struct JvmRegistration {
 
 #[cfg(feature = "csharp")]
 impl DeploymentProof {
+    fn claims_removed_by(&self, active: &super::store::Snapshot<String>) -> bool {
+        let claims = match self {
+            Self::Clr(proof) => &proof.endpoint_claims,
+            #[cfg(feature = "java")]
+            Self::Jvm(proof) => &proof.endpoint_claims,
+        };
+        claims.iter().any(|claim| claim.removed_by(active))
+    }
+
     fn reproved_by(&self, current: &Self) -> bool {
         let (old_claims, new_claims) = match (self, current) {
             (Self::Clr(old), Self::Clr(new))
@@ -197,6 +213,18 @@ impl CapturedReference<'_> {
 
 #[cfg(feature = "csharp")]
 impl ReferenceEvidence {
+    fn runtime_inputs_current<'a>(
+        &'a self,
+        verified: &mut HashMap<&'a str, Option<String>>,
+    ) -> bool {
+        self.runtime_inputs.iter().all(|input| {
+            verified
+                .entry(input.file_path.as_str())
+                .or_insert_with(|| crate::layers::meta::semantic::SemanticDependency::read_hash(&input.file_path))
+                .as_deref() == input.source_hash.as_deref()
+        })
+    }
+
     fn complete_partition_witnesses<'a>(
         &'a self,
         binding: &Binding,
@@ -221,10 +249,11 @@ impl ReferenceEvidence {
             .or_insert_with(|| SemanticDependency::read_hash(path))
             .clone()?;
         if !deployment.complete_for_image(&binding.service, identity, &hash)
+            || !self.runtime_inputs_current(verified)
             || !symbols.compilation_current(
                 identity,
                 project.sources,
-                self.inputs.iter().chain(&self.runtime_inputs),
+                self.inputs.iter(),
                 verified,
                 checked,
             )
@@ -245,6 +274,27 @@ impl ReferenceEvidence {
         )
     }
 
+    #[cfg(all(test, feature = "dotnet"))]
+    fn endpoint_method<'a>(
+        &'a self,
+        plan: &super::super::Plan<String>,
+        domain_revision: u64,
+        fact: &crate::dotnet_meta::semantic::aspnet_http::EndpointFact<'_>,
+        verified: &mut HashMap<&'a str, Option<String>>,
+    ) -> Option<EndpointMethodProof<'a>> {
+        let mut slots = endpoint::method_slots(plan, fact.attribute_identity.as_str())
+            .filter(|(_, _, output)| {
+                *output == (Output::HttpEndpoint { domain_revision })
+            })
+            .peekable();
+        slots.peek()?;
+        let reference = self.bind(fact.action.source.to_str()?, fact, verified)?;
+        let (method, claims) =
+            endpoint::reconcile_method(plan, &fact.attribute_identity, slots, &reference).ok()?;
+        Some(EndpointMethodProof { method, claims, reference })
+    }
+
+    #[cfg(all(test, feature = "dotnet"))]
     fn deployment_matches<'a>(
         &'a self,
         plan: &super::super::Plan<String>,
@@ -254,63 +304,39 @@ impl ReferenceEvidence {
         verified: &mut HashMap<&'a str, Option<String>>,
         checked: &mut Option<bool>,
     ) -> Option<DeploymentProof> {
-        if fact.action != binding.destination {
+        let proof = self.endpoint_method(plan, binding.domain_revision, fact, verified)?;
+        if fact.method != proof.method {
             return None;
         }
-        let (Some(deployment), Some(output), Some(owner)) = (
-            &self.deployment,
-            self.evaluated.compilation_output(),
-            fact.action.source.to_str(),
-        ) else {
-            return None;
-        };
-        let mut slots = plan
-            .http_endpoint_slots_for_target(
-                fact.attribute_identity,
-                crate::layers::meta::http::EndpointRecipeTarget::Method,
-            )
-            .filter(|(_, _, output)| {
-                *output
-                    == (Output::HttpEndpoint {
-                        domain_revision: binding.domain_revision,
-                    })
-            })
-            .peekable();
-        slots.peek()?;
-        let project = self.evaluated.project_sources(&binding.project, owner)?;
-        let bound = self.bind(owner, fact, verified)?;
-        let endpoint_receipts: Vec<_> = slots
-            .filter_map(|(package, slot, output)| {
-                let resolved = plan
-                    .resolve(package, fact.attribute_identity, slot, output, |atom| {
-                        bound.prove(package, atom)
-                    })
-                    .ok()?;
-                (plan.http_endpoint_method(&resolved.primary.claim) == Some(fact.method)).then(
-                    || {
-                        CatalogClaimReceipt::capture(
-                            package,
-                            fact.attribute_identity,
-                            slot,
-                            output,
-                            &resolved,
-                        )
-                    },
-                )
-            })
-            .collect();
-        if endpoint_receipts.is_empty() {
+        self.prove_deployment(binding, fact, request, &proof, verified, checked)
+    }
+
+    fn prove_deployment<'a>(
+        &'a self,
+        binding: &Binding,
+        fact: &crate::dotnet_meta::semantic::aspnet_http::EndpointOccurrence<'_>,
+        request: (Method, &[&str]),
+        proof: &EndpointMethodProof<'a>,
+        verified: &mut HashMap<&'a str, Option<String>>,
+        checked: &mut Option<bool>,
+    ) -> Option<DeploymentProof> {
+        if fact.action != binding.destination || proof.method != request.0 {
             return None;
         }
-        let (Some((operation, identity)), Some(path)) = (bound.action_operation, output.to_str())
-        else {
+        let deployment = self.deployment.as_ref()?;
+        let output = self.evaluated.compilation_output()?;
+        let path = output.to_str()?;
+        let project = self.evaluated.project_sources(&binding.project, fact.action.source.to_str()?)?;
+        let bound = &proof.reference;
+        if bound.target != project.target.framework {
             return None;
-        };
+        }
+        let (operation, identity) = bound.action_operation?;
         let symbols = self.symbols.as_ref()?;
-        if !symbols.compilation_current(
+        if !self.runtime_inputs_current(verified) || !symbols.compilation_current(
             identity,
             project.sources,
-            self.inputs.iter().chain(&self.runtime_inputs),
+            self.inputs.iter(),
             verified,
             checked,
         ) {
@@ -339,13 +365,15 @@ impl ReferenceEvidence {
                         service = binding.service.as_str(),
                         registration_inventory_complete = deployment.covers_registrations(),
                         registration = ?registration,
-                        endpoint_receipts = ?endpoint_receipts,
+                        endpoint_receipts = ?proof.claims,
                         "HTTP deployment operation evidence"
                     );
                 }
+                let registration = registration?.to_observed();
+                let action = endpoint::ClrActionEvidence::capture(proof);
                 Some(DeploymentProof::Clr(Box::new(ClrDeploymentProof {
-                    registration: registration?.to_observed(),
-                    endpoint_claims: endpoint_receipts,
+                    registration,
+                    endpoint_claims: action.claims,
                     authority_inputs: self
                         .inputs
                         .iter()
@@ -353,13 +381,14 @@ impl ReferenceEvidence {
                         .chain(self.runtime_inputs.iter().cloned())
                         .chain(symbols.compilation_dependencies())
                         .collect(),
-                    attribute: bound.attribute.clone(),
-                    reference_owner: bound.ownership.clone(),
+                    attribute: action.reference,
+                    reference_owner: action.reference_owner,
                     image_path: output.into(),
                 })))
             })
     }
 
+    #[cfg(all(test, feature = "dotnet"))]
     fn bind<'a>(
         &'a self,
         owner: &str,
@@ -369,12 +398,46 @@ impl ReferenceEvidence {
         if fact.action.source.to_str() != Some(owner) {
             return None;
         }
-        let native = self.symbols.as_ref()?.bind_evaluated_reference(
-            &self.evaluated,
+        self.bind_occurrence(
             owner,
             &fact.action.source_hash,
             fact.attribute,
-            fact.attribute_identity,
+            fact.attribute_identity.as_str(),
+            (fact.action.start, fact.action.end),
+            verified,
+        )
+    }
+
+    #[cfg(all(test, feature = "dotnet"))]
+    fn bind_occurrence<'a>(
+        &'a self,
+        owner: &str,
+        revision: &str,
+        attribute: crate::ir::csharp_resolution::CSharpSourceSpan,
+        identity: &str,
+        action: (usize, usize),
+        verified: &mut HashMap<&'a str, Option<String>>,
+    ) -> Option<CapturedReference<'a>> {
+        self.bind_selected_occurrence(
+            owner, revision, attribute, |captured| captured == identity, action, verified,
+        )
+    }
+
+    fn bind_selected_occurrence<'a>(
+        &'a self,
+        owner: &str,
+        revision: &str,
+        attribute: crate::ir::csharp_resolution::CSharpSourceSpan,
+        demands_type: impl FnOnce(&str) -> bool,
+        action: (usize, usize),
+        verified: &mut HashMap<&'a str, Option<String>>,
+    ) -> Option<CapturedReference<'a>> {
+        let native = self.symbols.as_ref()?.bind_evaluated_reference(
+            &self.evaluated,
+            owner,
+            revision,
+            attribute,
+            demands_type,
             verified,
         )?;
         Some(CapturedReference {
@@ -383,7 +446,7 @@ impl ReferenceEvidence {
             attribute: native.occurrence,
             action_operation: native
                 .occurrence
-                .action_operation(fact.action.start, fact.action.end),
+                .action_operation(action.0, action.1),
         })
     }
 }
@@ -476,8 +539,9 @@ pub(crate) use consumer::Observer;
 #[path = "shadow_http_endpoint.rs"]
 mod endpoint;
 #[cfg(feature = "csharp")]
-pub(crate) use endpoint::observe_endpoints;
-
+pub(crate) use endpoint::{
+    MvcActionSnapshot, mvc_action_plan_identity, project_mvc_generation, reprove_mvc_actions,
+};
 #[cfg(feature = "csharp")]
 #[path = "shadow_http_batch.rs"]
 mod batch;

@@ -97,10 +97,16 @@ impl IRPass for CoreIRPass {
             state.csharp_declarations.collect_class_arities(&captures);
             state
                 .csharp_declarations
-                .collect_attribute_strings(&captures);
+                .collect_attribute_evidence(&captures);
             captures.retain(|capture| {
                 !capture.name.starts_with("csharp.attribute_string")
                     && capture.name != "csharp.attribute_explicit_target"
+                    && capture.name != "csharp.attribute_method_target"
+                    && capture.name != "csharp.attribute_type_target"
+                    && capture.name != "csharp.attribute_without_arguments"
+                    && capture.name != "_attribute_arguments"
+                    && capture.name != "csharp.method_attribute_owner"
+                    && capture.name != "csharp.class_attribute_owner"
             });
         }
         if query_string == crate::queries::TS_QUERY {
