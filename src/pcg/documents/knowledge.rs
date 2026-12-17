@@ -395,7 +395,19 @@ impl Session {
             .diagnostics
             .extend(store::missing(&tx, &capture.nodes)?);
         record_phase("scan_and_validate");
+        let governance_started =
+            tracing::enabled!(target: "clean_ctx::pcg::protected_lookup", tracing::Level::TRACE)
+                .then_some(protected_path)
+                .flatten()
+                .map(|_| std::time::Instant::now());
         let governance = super::governance::prepare(&tx, trusted, &mut capture)?;
+        if let Some(started) = governance_started {
+            tracing::trace!(
+                target: "clean_ctx::pcg::protected_lookup",
+                duration_ns = started.elapsed().as_nanos() as u64,
+                "Governed authority state prepared"
+            );
+        }
         let protected = protected_path.is_some_and(|path| {
             governance.as_ref().is_some_and(|governance| {
                 governance.state["protected"]["components"]

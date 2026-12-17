@@ -118,6 +118,8 @@ try {
     $phaseDChecks = [ordered]@{
         protected_document_observation_refuses_added_and_removed_members = 1
         issue_192_protected_authority_requires_current_governed_whole_source = 1
+        knowledge_integrity_does_not_depend_on_a_legacy_response_projection = 1
+        knowledge_publication_detects_index_corruption_instead_of_silently_repairing_it = 1
         issue_192_spring_semantic_members_are_scanned_once_for_combined_roles = 1
         issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin = 1
         issue_192_java_route_recipe_preserves_missing_and_competing_members = 1

@@ -1,14 +1,17 @@
 //! Derived knowledge rows share the document publication transaction and revision owner.
-use super::{model::Candidate, store::sql};
+use super::{
+    model::Candidate,
+    store::{VerifiedSources, sql},
+};
 use crate::pcg::{Error, Result, require};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 type SearchRow = (String, String, i64, String, Option<String>, String);
 
 pub(super) fn components(c: &Connection, revision: &str) -> Result<Vec<Value>> {
-    let mut statement=sql(c.prepare("SELECT ordinal,role,label,path,source_sha,start,end,content_sha,selector FROM knowledge_component WHERE revision=? ORDER BY ordinal"))?;
+    let mut statement=sql(c.prepare_cached("SELECT ordinal,role,label,path,source_sha,start,end,content_sha,selector FROM knowledge_component WHERE revision=? ORDER BY ordinal"))?;
     sql(statement.query_map([revision],|r|Ok(json!({
         "ordinal":r.get::<_,usize>(0)?,"role":r.get::<_,String>(1)?,"label":r.get::<_,Option<String>>(2)?,
         "path":r.get::<_,String>(3)?,"source_sha":r.get::<_,String>(4)?,"start":r.get::<_,usize>(5)?,
@@ -16,13 +19,18 @@ pub(super) fn components(c: &Connection, revision: &str) -> Result<Vec<Value>> {
     }))))?.collect::<rusqlite::Result<_>>().map_err(|_|Error("document_database"))
 }
 
-pub fn publish(
+pub(super) fn publish<'a>(
     c: &Connection,
     g: &str,
-    nodes: &BTreeMap<String, Candidate>,
+    nodes: &'a BTreeMap<String, Candidate>,
     changed: bool,
+    mut checked_sources: VerifiedSources<'a>,
 ) -> Result<()> {
-    let mut source_keys = BTreeSet::new();
+    let mut source =
+        sql(c.prepare_cached("SELECT body FROM document_source WHERE path=? AND sha=?"))?;
+    let mut unit = sql(c.prepare_cached(
+        "SELECT scope,title,kind,status,track FROM knowledge_unit WHERE revision=?",
+    ))?;
     let mut expected_search = Vec::<SearchRow>::new();
     let mut expected_units = Vec::new();
     for (id, node) in nodes {
@@ -42,11 +50,10 @@ pub fn publish(
                 ],
             ))?;
         }
-        let actual: (String, String, String, String, String) = sql(c.query_row(
-            "SELECT scope,title,kind,status,track FROM knowledge_unit WHERE revision=?",
-            [&node.revision],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        ))?;
+        let actual: (String, String, String, String, String) = sql(unit
+            .query_row([&node.revision], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            }))?;
         require(
             actual
                 == (
@@ -71,7 +78,13 @@ pub fn publish(
         let mut composed = String::new();
         for (ordinal, component) in knowledge.components.iter().enumerate() {
             let binding = &component.binding;
-            if source_keys.insert((binding.path.clone(), component.source_sha.clone())) {
+            let key = (binding.path.as_str(), component.source_sha.as_str());
+            if let Some(previous) = checked_sources.get(&key) {
+                require(
+                    *previous == component.source.as_slice(),
+                    "knowledge_corruption",
+                )?;
+            } else {
                 if changed {
                     sql(c.execute(
                         "INSERT OR IGNORE INTO document_source VALUES(?,?,?)",
@@ -82,15 +95,11 @@ pub fn publish(
                         ],
                     ))?;
                 }
-                let body: Vec<u8> = sql(c.query_row(
-                    "SELECT body FROM document_source WHERE path=? AND sha=?",
-                    params![binding.path, component.source_sha],
-                    |r| r.get(0),
-                ))?;
-                require(
-                    body.as_slice() == component.source.as_slice(),
-                    "knowledge_corruption",
-                )?;
+                let matches = sql(source.query_row(params![binding.path, component.source_sha], |row| {
+                    Ok(matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Blob(body) if body == component.source.as_slice()))
+                }))?;
+                require(matches, "knowledge_corruption")?;
+                checked_sources.insert(key, component.source.as_slice());
             }
             if changed {
                 sql(c.execute(

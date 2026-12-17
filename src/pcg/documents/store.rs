@@ -83,8 +83,8 @@ fn reconcile(
     let generation = identity::hash(&publication);
     let old_head = head(tx)?;
     if old_head.as_ref() == Some(&generation) {
-        verify(tx, &generation, nodes, legacy_search)?;
-        super::knowledge_store::publish(tx, &generation, nodes, false)?;
+        let checked_sources = verify(tx, &generation, nodes, legacy_search)?;
+        super::knowledge_store::publish(tx, &generation, nodes, false, checked_sources)?;
         if let Some(governance) = governance {
             super::governance::publish(tx, &generation, governance)?;
         }
@@ -147,8 +147,8 @@ fn reconcile(
             ],
         ))?;
     }
-    verify(tx, &generation, nodes, true)?;
-    super::knowledge_store::publish(tx, &generation, nodes, true)?;
+    let checked_sources = verify(tx, &generation, nodes, true)?;
+    super::knowledge_store::publish(tx, &generation, nodes, true, checked_sources)?;
     if let Some(governance) = governance {
         super::governance::publish(tx, &generation, governance)?;
     }
@@ -163,13 +163,16 @@ fn reconcile(
     Ok(generation)
 }
 
+/// Exact stored source bodies already checked inside this publication transaction.
+pub(super) type VerifiedSources<'a> = BTreeMap<(&'a str, &'a str), &'a [u8]>;
+
 /// A full candidate is already acquired; do not certify absence against missing stored membership.
-fn verify(
+fn verify<'a>(
     c: &Connection,
     g: &str,
-    nodes: &BTreeMap<String, Candidate>,
+    nodes: &'a BTreeMap<String, Candidate>,
     search: bool,
-) -> Result<()> {
+) -> Result<VerifiedSources<'a>> {
     let mut statement =
         sql(c.prepare("SELECT id,revision FROM document_member WHERE g=? ORDER BY id"))?;
     let rows = sql(statement.query_map([g], |r| {
@@ -185,11 +188,17 @@ fn verify(
     require(actual == expected, "document_corruption")?;
     // Validate exact rows without constructing legacy full-source response Values.
     // A declaring source is checked once for this complete operation.
-    let mut checked_sources = std::collections::BTreeSet::new();
+    let mut checked_sources = VerifiedSources::new();
+    let mut source =
+        sql(c.prepare_cached("SELECT body FROM document_source WHERE path=? AND sha=?"))?;
+    let mut revision = sql(c.prepare_cached(
+        "SELECT id,path,source_sha,declaration,evidence FROM document_revision WHERE revision=?",
+    ))?;
     for (id, n) in nodes {
-        let row: (String,String,String,String,String)=sql(c.query_row(
-            "SELECT id,path,source_sha,declaration,evidence FROM document_revision WHERE revision=?",[&n.revision],
-            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))))?;
+        let row: (String, String, String, String, String) = sql(revision
+            .query_row([&n.revision], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            }))?;
         let declaration: Value =
             serde_json::from_str(&row.3).map_err(|_| Error("document_corruption"))?;
         let evidence: Value =
@@ -204,13 +213,15 @@ fn verify(
                 && evidence == json!(n.evidence),
             "document_corruption",
         )?;
-        if checked_sources.insert((&n.path, &n.source_sha)) {
-            let body: Vec<u8> = sql(c.query_row(
-                "SELECT body FROM document_source WHERE path=? AND sha=?",
-                params![n.path, n.source_sha],
-                |r| r.get(0),
-            ))?;
-            require(body.as_slice() == n.bytes.as_slice(), "document_corruption")?;
+        let key = (n.path.as_str(), n.source_sha.as_str());
+        if let Some(previous) = checked_sources.get(&key) {
+            require(*previous == n.bytes.as_slice(), "document_corruption")?;
+        } else {
+            let matches = sql(source.query_row(params![n.path, n.source_sha], |row| {
+                Ok(matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Blob(body) if body == n.bytes.as_slice()))
+            }))?;
+            require(matches, "document_corruption")?;
+            checked_sources.insert(key, n.bytes.as_slice());
         }
     }
     let mut statement = sql(c.prepare("SELECT source,kind,target,evidence FROM document_edge WHERE g=? ORDER BY source,kind,target"))?;
@@ -269,7 +280,7 @@ fn verify(
             .collect::<Result<_>>()?;
         require(actual == expected, "document_corruption")?;
     }
-    Ok(())
+    Ok(checked_sources)
 }
 pub(super) fn revision(c: &Connection, rev: &str) -> Result<Value> {
     let row: (String,String,String,Vec<u8>,String,Option<String>) = sql(c.query_row(
