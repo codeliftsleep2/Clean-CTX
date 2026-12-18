@@ -70,12 +70,15 @@ impl TypeScriptAuthority {
         &self,
         id: &DeclarationId,
     ) -> Option<&super::declaration_facets::DeclarationFacet> {
+        self.declaration_facet_index(id)
+            .and_then(|index| self.declaration_facets.get(index))
+    }
+
+    pub(crate) fn declaration_facet_index(&self, id: &DeclarationId) -> Option<usize> {
         // Capture emits the values of its DeclarationId-keyed BTreeMap.
-        let index = self
-            .declaration_facets
+        self.declaration_facets
             .binary_search_by(|facet| facet.declaration.cmp(id))
-            .ok()?;
-        self.declaration_facets.get(index)
+            .ok()
     }
 
     pub(crate) fn has_acquisition_scope(&self) -> bool {

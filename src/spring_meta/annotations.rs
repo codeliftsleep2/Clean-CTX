@@ -175,7 +175,8 @@ pub(crate) fn project_annotations(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum AnnotationKind {
     RestController,
     Controller,
@@ -257,68 +258,60 @@ fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<Annotatio
     None
 }
 
-pub(super) const STRONG_ANNOTATIONS: &[(&str, AnnotationKind)] = &[
-    ("@RestController", AnnotationKind::RestController),
-    ("@Controller", AnnotationKind::Controller),
-    ("@Service", AnnotationKind::Service),
-    ("@Repository", AnnotationKind::Repository),
-    ("@Configuration", AnnotationKind::Configuration),
-    ("@SpringBootApplication", AnnotationKind::Other),
-    ("@EnableAutoConfiguration", AnnotationKind::Other),
-    ("@ComponentScan", AnnotationKind::Other),
-    ("@RequestMapping", AnnotationKind::RequestMapping),
-];
-
-pub(super) const WEAK_ANNOTATIONS: &[(&str, AnnotationKind)] = &[
-    ("@Autowired", AnnotationKind::Autowired),
-    ("@Value(", AnnotationKind::Value),
-    ("@ConfigurationProperties", AnnotationKind::ConfigurationProperties),
-    ("@Bean", AnnotationKind::Bean),
-    ("@Primary", AnnotationKind::Other),
-    ("@Qualifier", AnnotationKind::Other),
-];
-
 fn classify_annotation(name: &str) -> AnnotationKind {
-    STRONG_ANNOTATIONS
+    annotation_profile()
         .iter()
-        .chain(WEAK_ANNOTATIONS)
-        .find_map(|&(pattern, kind)| {
-            (pattern.trim_start_matches('@').trim_end_matches('(') == name).then_some(kind)
-        })
-        .or_else(|| written_verb(name).map(AnnotationKind::Verb))
+        .find_map(|(identity, row)| (*identity == name).then_some(row.kind))
         .unwrap_or(AnnotationKind::Other)
 }
 
-fn written_verb(name: &str) -> Option<Method> {
-    written_http_verbs()
+pub(super) fn annotation_patterns(strong: bool) -> impl Iterator<Item = &'static str> {
+    annotation_profile()
         .iter()
-        .find_map(|&(annotation, method)| {
-            (annotation.strip_prefix('@') == Some(name)).then_some(method)
-        })
+        .filter_map(move |(_, row)| (row.strong == strong).then_some(row.pattern))
 }
 
-pub(super) fn written_http_verbs() -> &'static [(&'static str, Method)] {
-    static VERBS: std::sync::OnceLock<Vec<(&'static str, Method)>> = std::sync::OnceLock::new();
-    VERBS.get_or_init(|| {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenAnnotation<'a> {
+    pattern: &'a str,
+    strong: bool,
+    kind: AnnotationKind,
+}
+
+type AnnotationEntry = (&'static str, WrittenAnnotation<'static>);
+
+fn annotation_profile() -> &'static [AnnotationEntry] {
+    static PROFILE: std::sync::OnceLock<Vec<AnnotationEntry>> = std::sync::OnceLock::new();
+    PROFILE.get_or_init(|| {
         compile_reference(
-            include_str!("annotations/http-reference.json"),
-            |(name, method): (&'static str, &'static str)| {
-                name.strip_prefix('@').filter(|name| !name.is_empty())?;
-                Some((name, Method::from_token(method)?))
+            include_str!("annotations/written-reference.json"),
+            |row: WrittenAnnotation<'static>| {
+                let name = row.pattern.strip_prefix('@')?;
+                Some((name.strip_suffix('(').unwrap_or(name), row))
             },
         )
-        .expect("valid written Spring HTTP reference profile")
+        .expect("valid written Spring annotation reference profile")
     })
 }
 
 fn decode_verb_mappings(method: Method, arguments: &str) -> Vec<RequestMappingMapping> {
-    parse_mapping_paths(arguments)
-        .into_iter()
-        .map(|path| RequestMappingMapping {
+    let mut mappings = Vec::new();
+    let mut push_mapping = |path: &str| {
+        mappings.push(RequestMappingMapping {
             method: Some(method.as_str().to_owned()),
-            path,
-        })
-        .collect()
+            path: path.to_owned(),
+        });
+    };
+    if let Some(path) = mapping_literal(arguments) {
+        push_mapping(path);
+    }
+    visit_mapping_fields(arguments, |key, value| {
+        if matches!(key, "value" | "path") {
+            push_mapping(value);
+        }
+    });
+    mappings
 }
 
 fn visit_mapping_fields(arguments: &str, mut visit: impl FnMut(&str, &str)) {
@@ -354,19 +347,6 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
     path.map(|path| RequestMappingMapping { method, path })
         .into_iter()
         .collect()
-}
-
-fn parse_mapping_paths(arguments: &str) -> Vec<String> {
-    let mut paths: Vec<_> = mapping_literal(arguments)
-        .map(str::to_owned)
-        .into_iter()
-        .collect();
-    visit_mapping_fields(arguments, |key, value| {
-        if matches!(key, "value" | "path") {
-            paths.push(value.to_owned());
-        }
-    });
-    paths
 }
 
 pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationKind, String)> {

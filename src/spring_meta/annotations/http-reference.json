@@ -1,7 +1,0 @@
-[
-  ["@GetMapping", "GET"],
-  ["@PostMapping", "POST"],
-  ["@PutMapping", "PUT"],
-  ["@DeleteMapping", "DELETE"],
-  ["@PatchMapping", "PATCH"]
-]

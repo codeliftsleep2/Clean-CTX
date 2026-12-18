@@ -1,0 +1,22 @@
+[
+  {"pattern":"@RestController","strong":true,"kind":"rest_controller"},
+  {"pattern":"@Controller","strong":true,"kind":"controller"},
+  {"pattern":"@Service","strong":true,"kind":"service"},
+  {"pattern":"@Repository","strong":true,"kind":"repository"},
+  {"pattern":"@Configuration","strong":true,"kind":"configuration"},
+  {"pattern":"@SpringBootApplication","strong":true,"kind":"other"},
+  {"pattern":"@EnableAutoConfiguration","strong":true,"kind":"other"},
+  {"pattern":"@ComponentScan","strong":true,"kind":"other"},
+  {"pattern":"@RequestMapping","strong":true,"kind":"request_mapping"},
+  {"pattern":"@GetMapping","strong":true,"kind":{"verb":"GET"}},
+  {"pattern":"@PostMapping","strong":true,"kind":{"verb":"POST"}},
+  {"pattern":"@PutMapping","strong":true,"kind":{"verb":"PUT"}},
+  {"pattern":"@DeleteMapping","strong":true,"kind":{"verb":"DELETE"}},
+  {"pattern":"@PatchMapping","strong":true,"kind":{"verb":"PATCH"}},
+  {"pattern":"@Autowired","strong":false,"kind":"autowired"},
+  {"pattern":"@Value(","strong":false,"kind":"value"},
+  {"pattern":"@ConfigurationProperties","strong":false,"kind":"configuration_properties"},
+  {"pattern":"@Bean","strong":false,"kind":"bean"},
+  {"pattern":"@Primary","strong":false,"kind":"other"},
+  {"pattern":"@Qualifier","strong":false,"kind":"other"}
+]

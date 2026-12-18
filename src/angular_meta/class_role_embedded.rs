@@ -109,9 +109,8 @@ impl<'a> RoleEvidence<'a> {
                 .ok_or(Refusal::MissingProof)?;
             let index = self
                 .authority
-                .declaration_facets
-                .binary_search_by(|facet| facet.declaration.cmp(&owner.declaration))
-                .map_err(|_| Refusal::MissingProof)?;
+                .declaration_facet_index(&owner.declaration)
+                .ok_or(Refusal::MissingProof)?;
             let plan = installed.plan.as_ref().ok_or(Refusal::MissingProof)?;
             let selection = packages.select_owner(plan, (index, owner), |_| false, |_, _| {});
             return match selection.role {
@@ -194,14 +193,11 @@ impl<'a> RoleEvidence<'a> {
 
     #[cfg(feature = "angular")]
     pub(crate) fn standalone(&mut self, id: &DeclarationId) -> Option<bool> {
-        if let Some(eligible) = self.standalone.get(id) {
-            return *eligible;
-        }
-        #[cfg(test)]
-        crate::work_observations_af_perf_002::update(|work| {
-            work.angular_standalone_target_evaluations += 1;
-        });
         self.standalone_from_fields(id, |cache| {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|work| {
+                work.angular_standalone_target_evaluations += 1;
+            });
             let authority = cache.authority;
             let facet = authority.declaration_facet(id)?;
             let (decorator, kind) = cache.select(facet).ok().flatten()?;

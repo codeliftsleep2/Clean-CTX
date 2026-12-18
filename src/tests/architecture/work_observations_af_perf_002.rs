@@ -36,6 +36,7 @@ pub(crate) struct Counts {
     pub spring_detection_parse_bytes: usize,
     pub spring_method_scan_calls: usize,
     pub spring_method_route_decodes: usize,
+    pub spring_detection_import_scans: usize,
     pub spring_class_route_decodes: usize,
     pub spring_method_scan_bytes: usize,
     pub traversal_node_builds: usize,
@@ -104,6 +105,7 @@ pub(crate) struct Counts {
     pub csharp_context_method_visits: usize,
     #[cfg(feature = "csharp")]
     pub csharp_aspnet_method_visits: usize,
+    pub csharp_aspnet_route_fallback_scans: usize,
     #[cfg(feature = "csharp")]
     pub artifact_ir_instruction_clones: usize,
     #[cfg(feature = "csharp")]

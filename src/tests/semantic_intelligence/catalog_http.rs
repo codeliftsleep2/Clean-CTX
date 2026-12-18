@@ -31,10 +31,25 @@ fn semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision() {
     ));
     let plan = compile(package.clone()).unwrap();
     #[cfg(feature = "csharp")]
-    assert_eq!(
-        plan.http_endpoint_slots("NativeVerb").collect::<Vec<_>>(),
-        [("@scope/server", "example:endpoint", output)],
-    );
+    {
+        use crate::layers::meta::http::EndpointRecipeTarget;
+        use sha2::{Digest, Sha256};
+
+        assert_eq!(
+            plan.http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method)
+                .collect::<Vec<_>>(),
+            [("@scope/server", "example:endpoint", output)],
+        );
+        let mut expected = Sha256::new();
+        expected.update(b"mvc-action-plan-v1");
+        expected.update(4_u64.to_le_bytes());
+        expected.update(serde_json::to_vec(&plan.http_domain(4).unwrap()).unwrap());
+        expected.update(plan.definition_revisions["example:endpoint"].digest);
+        assert_eq!(
+            plan.mvc_action_plan_digest(4),
+            Some(expected.finalize().into())
+        );
+    }
     #[cfg(all(feature = "csharp", feature = "java"))]
     {
         use crate::layers::meta::http::EndpointRecipeTarget::{Method, TypePrefix};
@@ -312,6 +327,29 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
             .http_slots("@angular/common", "HttpClient.sendRequest")
             .count(),
         1
+    );
+    let overlapping_classification = builtin_roles(
+        "unrelated",
+        "@angular/common",
+        "unrelated:classification",
+        &[("HttpClient.request", "Component")],
+    );
+    let mixed = Plan::compile(
+        [
+            overlapping_classification,
+            serde_json::from_slice(&revised_bytes).unwrap(),
+            http_domain_fixture(1),
+        ],
+        limit(3),
+        limit(3),
+        |claim| Some(claim.to_owned()),
+    )
+    .unwrap();
+    assert_eq!(
+        mixed
+            .http_slots("@angular/common", "HttpClient.request")
+            .collect::<Vec<_>>(),
+        [("example:http-consumer", output)],
     );
     assert!(
         runtime

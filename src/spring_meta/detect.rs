@@ -20,7 +20,7 @@
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Parser, Query, QueryCursor};
 
-use super::annotations::{STRONG_ANNOTATIONS, WEAK_ANNOTATIONS, written_http_verbs};
+use super::annotations::annotation_patterns;
 use crate::compression::language::safe_java_language;
 
 /// Tree-sitter query to find annotation nodes in Java AST.
@@ -33,10 +33,7 @@ static COMPILED_SPRING_ANNOTATION_QUERY: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 fn strong_annotations() -> impl Iterator<Item = &'static str> {
-    STRONG_ANNOTATIONS
-        .iter()
-        .map(|&(annotation, _)| annotation)
-        .chain(written_http_verbs().iter().map(|&(annotation, _)| annotation))
+    annotation_patterns(true)
 }
 
 /// Spring-specific annotation names that are NOT unique to Spring
@@ -44,7 +41,7 @@ fn strong_annotations() -> impl Iterator<Item = &'static str> {
 /// used in non-Spring contexts). These count as weak signals and must
 /// be paired with a strong signal to trigger Meta-Layer output.
 fn weak_annotations() -> impl Iterator<Item = &'static str> {
-    WEAK_ANNOTATIONS.iter().map(|&(annotation, _)| annotation)
+    annotation_patterns(false)
 }
 
 /// Detects the presence of the Spring `org.springframework` import.
@@ -133,6 +130,7 @@ fn has_spring_annotation(
 
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
+    let mut has_spring_import = None;
 
     while let Some(mat) = matches.next() {
         for capture in mat.captures.iter() {
@@ -150,23 +148,17 @@ fn has_spring_annotation(
                     return true;
                 }
 
-                // Check for weak annotations (need org.springframework import too)
-                for weak_anno in weak_annotations() {
-                    if (text == weak_anno || text.starts_with(weak_anno))
-                        && source.contains(SPRING_IMPORT)
-                    {
-                        return true;
-                    }
-                }
-
-                // Try weak match without @ prefix
-                for weak_anno in weak_annotations() {
-                    let anno_name = weak_anno.trim_start_matches('@').trim_end_matches('(');
-                    if (text == anno_name || text.starts_with(anno_name))
-                        && source.contains(SPRING_IMPORT)
-                    {
-                        return true;
-                    }
+                if weak_annotations().any(|pattern| {
+                    text.starts_with(pattern)
+                        || text.starts_with(pattern.trim_start_matches('@').trim_end_matches('('))
+                }) && *has_spring_import.get_or_insert_with(|| {
+                    #[cfg(test)]
+                    crate::work_observations_af_perf_002::update(|counts| {
+                        counts.spring_detection_import_scans += 1;
+                    });
+                    source.contains(SPRING_IMPORT)
+                }) {
+                    return true;
                 }
             }
         }
@@ -181,75 +173,29 @@ fn has_spring_annotation(
 /// A-11 enhancement: We now check if the match is in a comment to avoid
 /// false positives from commented-out code or documentation.
 fn string_based_spring_detect(source: &str) -> bool {
-    // Tier 1: any strong annotation?
-    for anno in strong_annotations() {
-        if source.contains(anno) {
-            // Check if this match is in a comment or string literal
-            if !is_in_comment_or_string(source, anno) {
-                return true;
-            }
-        }
-    }
-
-    // Tier 2: Spring import + weak annotation pair?
-    if source.contains(SPRING_IMPORT) {
-        for weak in weak_annotations() {
-            if source.contains(weak) {
-                // Check if this match is in a comment or string literal
-                if !is_in_comment_or_string(source, weak) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    false
+    strong_annotations().any(|pattern| has_usable_pattern(source, pattern))
+        || source.contains(SPRING_IMPORT)
+            && weak_annotations().any(|pattern| has_usable_pattern(source, pattern))
 }
 
-/// Check if a pattern match appears to be in a comment or string literal.
-/// This is a simple heuristic to avoid false positives from documentation
-/// or commented-out code.
-fn is_in_comment_or_string(source: &str, pattern: &str) -> bool {
+/// Preserve the fallback's veto when any matching line looks quoted or commented.
+fn has_usable_pattern(source: &str, pattern: &str) -> bool {
+    let mut found = false;
     for line in source.lines() {
-        if line.contains(pattern) {
-            let trimmed = line.trim();
-            // Single-line comment
-            if trimmed.starts_with("//") {
-                return true;
-            }
-            // Multi-line comment start
-            if trimmed.starts_with("/*") {
-                return true;
-            }
-            // Check if we're inside a multi-line comment (simplified check)
-            if line.contains("*/") && line.find("/*") < line.find(pattern) {
-                return true;
-            }
-            // Check if pattern is inside a string literal
-            if is_in_string_literal(line, pattern) {
-                return true;
-            }
+        let Some(position) = line.find(pattern) else {
+            continue;
+        };
+        let trimmed = line.trim();
+        let before = &line[..position];
+        if trimmed.starts_with("//")
+            || trimmed.starts_with("/*")
+            || (line.contains("*/") && line.find("/*") < Some(position))
+            || before.matches('"').count() % 2 == 1
+            || before.matches('\'').count() % 2 == 1
+        {
+            return false;
         }
+        found = true;
     }
-    false
-}
-
-/// Check if a pattern appears to be inside a string literal.
-/// Looks for quote characters before and after the pattern.
-fn is_in_string_literal(line: &str, pattern: &str) -> bool {
-    if let Some(pattern_pos) = line.find(pattern) {
-        // Count quotes before the pattern
-        let before = &line[..pattern_pos];
-        let quote_count = before.matches('"').count();
-        // If odd number of quotes before pattern, we're inside a string
-        if quote_count % 2 == 1 {
-            return true;
-        }
-        // Also check for single quotes
-        let single_quote_count = before.matches('\'').count();
-        if single_quote_count % 2 == 1 {
-            return true;
-        }
-    }
-    false
+    found
 }

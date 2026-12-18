@@ -277,35 +277,31 @@ fn project_occurrences<'a, 'input, Evidence>(
                 .methods
                 .iter()
                 .filter(move |method| method.file == file)
-                .map(move |method| {
-                    let mut exact_fallback = true;
-                    let mut sibling_route = None;
-                    for attribute in action_attributes(method.span, file, &method.attributes) {
-                        if resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE) {
-                            if sibling_route.replace(attribute).is_none() {
-                                continue;
-                            }
-                        } else if attribute.without_arguments
-                            && aspnet_http_profile::resolved_method(attribute).is_some()
-                        {
-                            continue;
-                        }
-                        exact_fallback = false;
-                        break;
-                    }
-                    (method, prefix, exact_fallback, sibling_route)
+                .map(move |method| (method, prefix))
+        })
+        .flat_map(move |(method, prefix)| {
+            let mut fallback = None;
+            action_attributes(method.span, file, &method.attributes)
+                .map(move |attribute| {
+                    let (exact, sibling_route) = if attribute.without_arguments {
+                        *fallback.get_or_insert_with(|| {
+                            action_route_fallback(action_attributes(
+                                method.span,
+                                file,
+                                &method.attributes,
+                            ))
+                        })
+                    } else {
+                        (false, None)
+                    };
+                    (method, prefix, exact, sibling_route, attribute)
                 })
         })
-        .flat_map(move |(method, prefix, exact_fallback, sibling_route)| {
-            action_attributes(method.span, file, &method.attributes)
-                .map(move |attribute| (method, prefix, exact_fallback, sibling_route, attribute))
-        })
         .filter_map(
-            move |(method, prefix, exact_fallback, sibling_route, attribute)| {
+            move |(method, prefix, allows_route_fallback, sibling_route, attribute)| {
                 let span = attribute.span;
                 let evidence = select(method.span, attribute)?;
                 let action = canonical_action(file, revision, method.span, &method.name);
-                let allows_route_fallback = attribute.without_arguments && exact_fallback;
                 let argument = positional_literal(attribute, file, source).or_else(|| {
                     if !allows_route_fallback {
                         return None;
@@ -345,4 +341,27 @@ fn project_occurrences<'a, 'input, Evidence>(
                 ))
             },
         )
+}
+
+fn action_route_fallback<'a>(
+    attributes: impl Iterator<Item = &'a CSharpResolvedAttribute>,
+) -> (bool, Option<&'a CSharpResolvedAttribute>) {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|work| {
+        work.csharp_aspnet_route_fallback_scans += 1;
+    });
+    let mut sibling_route = None;
+    for attribute in attributes {
+        if resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE) {
+            if sibling_route.replace(attribute).is_none() {
+                continue;
+            }
+        } else if attribute.without_arguments
+            && aspnet_http_profile::resolved_method(attribute).is_some()
+        {
+            continue;
+        }
+        return (false, None);
+    }
+    (true, sibling_route)
 }

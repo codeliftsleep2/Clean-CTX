@@ -11,7 +11,11 @@ param(
     [string]$DurableCapture,
     [string]$ClrCatalogCapture,
     [string]$JvmFixture,
-    [string]$JvmInventory
+    [string]$JvmInventory,
+    [string]$ClrVerbFixture,
+    [string]$MatchedHttpFixture,
+    [string]$MatchedBaselineBuild,
+    [switch]$CheckPublicationDocuments
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,13 +71,36 @@ try {
     if ([bool]$JvmFixture -ne [bool]$JvmInventory) {
         throw '-JvmFixture and -JvmInventory must be supplied together'
     }
+    if ([bool]$MatchedHttpFixture -ne [bool]$MatchedBaselineBuild) {
+        throw '-MatchedHttpFixture and -MatchedBaselineBuild must be supplied together'
+    }
+    if ($MatchedHttpFixture) {
+        $MatchedHttpFixture = (Resolve-Path -LiteralPath $MatchedHttpFixture).Path
+        $MatchedBaselineBuild = (Resolve-Path -LiteralPath $MatchedBaselineBuild).Path
+        $matchedBaseline = Get-Content -Raw -LiteralPath $MatchedBaselineBuild | ConvertFrom-Json
+        if (-not $matchedBaseline.Path -or -not $matchedBaseline.Hash -or
+            (Get-FileHash -LiteralPath $matchedBaseline.Path).Hash -ne $matchedBaseline.Hash) {
+            throw 'The matched Phase D baseline executable does not match its receipt'
+        }
+        $null = Resolve-Path -LiteralPath (Join-Path $MatchedHttpFixture 'semantic-shadow.json')
+        $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
+    }
+    if ($ClrVerbFixture) {
+        $ClrVerbFixture = (Resolve-Path -LiteralPath $ClrVerbFixture).Path
+        $null = Resolve-Path -LiteralPath (Join-Path $ClrVerbFixture 'semantic-shadow.json')
+        $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
+    }
+    if ($CheckPublicationDocuments) {
+        $documentProfile = (Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json').Path
+    }
     if ($JvmFixture) {
         $JvmFixture = (Resolve-Path -LiteralPath $JvmFixture).Path
         $JvmInventory = (Resolve-Path -LiteralPath $JvmInventory).Path
         $null = Resolve-Path -LiteralPath (Join-Path $JvmFixture 'semantic-shadow.json')
         $null = Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json'
     }
-    if ($RunSpring -or $DurableCapture -or $ClrCatalogCapture -or $JvmFixture -or $RunAngularRoleLifecycle) {
+    if ($RunSpring -or $DurableCapture -or $ClrCatalogCapture -or $JvmFixture -or
+        $RunAngularRoleLifecycle -or $MatchedHttpFixture -or $ClrVerbFixture) {
         $requiredTools = @('python')
         if ($RunSpring -and -not $SpringCapture) {
             $requiredTools += @('java', 'javac', 'mvn')
@@ -215,6 +242,7 @@ try {
                 'verification/research/issue-192/java-annotation-evidence/ObserveSpringRegistration.java'
                 'verification/research/issue-192/java-annotation-evidence/spring-fixture/pom.xml'
                 'verification/research/issue-192/COMPLETION_PLAN.md'
+                'verification/research/issue-192/PHASE_E.md'
             )
             $builtInputs = @($recorded.ChangedFiles | Where-Object Path -CNotIn $operatorOnly)
             $currentInputs = @($current.ChangedFiles | Where-Object Path -CNotIn $operatorOnly)
@@ -244,15 +272,96 @@ try {
             throw 'The current executable differs from the Phase D build receipt'
         }
         $durableFailure = $null
-        if ($ClrCatalogCapture) {
+        if ($CheckPublicationDocuments) {
             try {
-                & (Join-Path $PSScriptRoot 'Invoke-ClrCatalogAttributeVerification.ps1') -VerifyReceipt $VerifyReceipt -CaptureRoot $ClrCatalogCapture
+                $descriptionPath = Join-Path $VerifyReceipt 'publication-describe.json'
+                & $binary.Path pcg documents describe --profile $documentProfile |
+                    Set-Content -LiteralPath $descriptionPath -Encoding utf8NoBOM
+                if ($LASTEXITCODE -ne 0) { throw "Document description failed. See $descriptionPath" }
+                $description = Get-Content -Raw -LiteralPath $descriptionPath | ConvertFrom-Json
+                if ($description.diagnostics.Count -or -not $description.descriptor.accepted_state_digest -or
+                    $description.descriptor.accepted_state_digest -cne $description.descriptor.proposed_state_digest) {
+                    throw "Publication documents need reconciliation. See $descriptionPath"
+                }
+                $requests = Join-Path $VerifyReceipt 'publication-context-requests.json'
+                $authorities = @(
+                    'AUTH.ENGINEERING_CONSTITUTION',
+                    'AUTH.HTTP_DURABLE_RELATIONSHIPS',
+                    'AUTH.ANGULAR_CLASS_ROLE_CATALOG'
+                )
+                $queries = @($authorities | ForEach-Object {
+                    @{ workspaceRoot = $workspace; mode = 'context'; id = $_; maxNodes = 128; maxEdges = 512 }
+                })
+                ConvertTo-Json -InputObject $queries -Depth 4 |
+                    Set-Content -LiteralPath $requests -Encoding utf8NoBOM
+                $knowledge = Join-Path $VerifyReceipt ('publication-knowledge-' + [Guid]::NewGuid().ToString('N'))
+                $documentLaunch = "$knowledge-launch"
+                [void][IO.Directory]::CreateDirectory($documentLaunch)
+                @{
+                    cbm = @{ enabled = $false; auto_launch = $false }
+                    proxy = @{ auto_start = $false }
+                    cache = @{ enabled = $false }
+                    persistence = @{ enabled = $false }
+                } | ConvertTo-Json -Depth 4 |
+                    Set-Content -LiteralPath (Join-Path $documentLaunch '.clean-ctx.json') -Encoding utf8NoBOM
+                & (Join-Path $workspace 'verification/pcg-175/invoke-workspace-knowledge.ps1') `
+                    -WorkspaceRoot $workspace -Profile $documentProfile -Binary $binary.Path `
+                    -Requests $requests -OutputRoot $knowledge -LaunchDirectory $documentLaunch
+                $documentReceiptPath = Join-Path $knowledge 'receipt.json'
+                $documentReceipt = Get-Content -Raw -LiteralPath $documentReceiptPath | ConvertFrom-Json
+                if ($documentReceipt.process_exit_code -ne 0 -or $documentReceipt.binary_sha256 -ine $binary.Hash -or
+                    ($documentReceipt.queries.node -join '|') -cne ($authorities -join '|') -or
+                    ($documentReceipt.queries | Where-Object {
+                        $_.result_state -cne 'ready' -or -not $_.catalog_current -or
+                        -not $_.complete -or $_.diagnostics.Count
+                    })) {
+                    throw "Authority context verification failed. See $documentReceiptPath"
+                }
             } catch {
                 $durableFailure = $_.Exception.Message
             }
             if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
                 ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during publication document verification'
+            }
+        }
+        if ($MatchedHttpFixture) {
+            try {
+                & (Join-Path $PSScriptRoot 'Invoke-MatchedHttpPublication.ps1') `
+                    -Fixture $MatchedHttpFixture -PhaseDBuild $MatchedBaselineBuild `
+                    -PhaseEBuild (Join-Path $VerifyReceipt 'binary.json') `
+                    -OwnerProfile '.clean-ctx/pcg-documents/profile.json'
+            } catch {
+                $durableFailure = (@($durableFailure, $_.Exception.Message) -ne $null) -join "`n"
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during matched HTTP publication'
+            }
+        }
+        if ($ClrCatalogCapture) {
+            try {
+                & (Join-Path $PSScriptRoot 'Invoke-ClrCatalogAttributeVerification.ps1') -VerifyReceipt $VerifyReceipt -CaptureRoot $ClrCatalogCapture
+            } catch {
+                $durableFailure = (@($durableFailure, $_.Exception.Message) -ne $null) -join "`n"
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
                 throw 'Source identity changed during CLR catalog lifecycle verification'
+            }
+        }
+        if ($ClrVerbFixture) {
+            $verbLog = Join-Path $VerifyReceipt ('clr-verb-parity-' + [Guid]::NewGuid().ToString('N') + '.log')
+            $ownerProfile = (Resolve-Path -LiteralPath '.clean-ctx/pcg-documents/profile.json').Path
+            python (Join-Path $PSScriptRoot 'verify_http_lifecycle.py') --binary $binary.Path `
+                --binary-sha256 $binary.Hash --fixture $ClrVerbFixture --owner-profile $ownerProfile `
+                --clr-verb-parity 2>&1 | Tee-Object -FilePath $verbLog | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                $durableFailure = (@($durableFailure, "CLR verb parity failed. See $verbLog") -ne $null) -join "`n"
+            }
+            if (($recorded | ConvertTo-Json -Depth 4 -Compress) -cne
+                ((Get-PhaseDSourceIdentity) | ConvertTo-Json -Depth 4 -Compress)) {
+                throw 'Source identity changed during CLR verb verification'
             }
         }
         if ($DurableCapture) {
@@ -504,6 +613,7 @@ try {
     if ($RecordProductionInventory -and $phaseDBinary) {
         $inventoryPath = Join-Path $phaseDEvidence 'production-inventory.json'
         $baselines = @('7f8b6c73dffbc86ffa9d90ce26418ab46be0b2e8', 'c99f2b9c')
+        if ($MatchedHttpFixture) { $baselines += 'a048aada' }
         $inventory = @(& (Join-Path $PSScriptRoot 'Measure-ProductionInventory.ps1') -Baseline $baselines)
         ConvertTo-Json -InputObject $inventory -Depth 4 |
             Set-Content -LiteralPath $inventoryPath -Encoding utf8NoBOM
@@ -520,11 +630,14 @@ try {
     }
     $phaseDBinary | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'binary.json') -Encoding utf8NoBOM
     Write-Host "Phase D verified build: $($phaseDBinary.Path)"
-    if ($RunSpring -or $DurableCapture -or $ClrCatalogCapture -or $JvmFixture -or $RunAngularRoleLifecycle) {
+    if ($RunSpring -or $DurableCapture -or $ClrCatalogCapture -or $JvmFixture -or
+        $RunAngularRoleLifecycle -or $MatchedHttpFixture -or $ClrVerbFixture -or $CheckPublicationDocuments) {
         & $PSCommandPath -VerifyReceipt $phaseDEvidence -RunSpring:$RunSpring `
             -RunAngularRoleLifecycle:$RunAngularRoleLifecycle `
             -SpringCapture $SpringCapture -DurableCapture $DurableCapture -ClrCatalogCapture $ClrCatalogCapture -RunSpringRegistration:$RunSpringRegistration `
-            -SpringRegistrationReceipt $SpringRegistrationReceipt -JvmFixture $JvmFixture -JvmInventory $JvmInventory
+            -SpringRegistrationReceipt $SpringRegistrationReceipt -JvmFixture $JvmFixture -JvmInventory $JvmInventory `
+            -MatchedHttpFixture $MatchedHttpFixture -MatchedBaselineBuild $MatchedBaselineBuild -ClrVerbFixture $ClrVerbFixture `
+            -CheckPublicationDocuments:$CheckPublicationDocuments
     } else {
         Write-Output $phaseDEvidence
     }

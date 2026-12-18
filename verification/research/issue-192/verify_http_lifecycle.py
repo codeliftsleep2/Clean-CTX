@@ -386,7 +386,7 @@ def main():
     modes.add_argument("--clr-verb-parity", action="store_true")
     modes.add_argument("--clr-catalog-attribute", dest="clr_producer_release",
                        action="store_const", const="catalog-attribute")
-    modes.add_argument("--measure-publication", choices=("phase-c", "phase-d"))
+    modes.add_argument("--measure-publication", choices=("phase-c", "phase-d", "phase-e"))
     parser.add_argument("--publication-run-id")
     modes.add_argument("--jvm-inventory", type=Path,
                        help="Disposable, enrolled JVM service inventory to stale during restore")
@@ -873,6 +873,11 @@ def main():
         if file_sha256(binary) != binary_hash:
             raise RuntimeError("Clean-CTX executable changed during measurement")
         save(output / "publication-timings.json", timings)
+        save(output / "publication-work.json", [
+            {key: value for key, value in event.items() if key not in ("message", "catalog_epoch")}
+            for event in trace_events(output, "publish")
+            if event.get("message") == "HTTP composition work"
+        ])
     checks["publication"] = "pass"
     save(receipt, checks)
     if args.measure_publication:

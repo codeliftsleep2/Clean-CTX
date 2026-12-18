@@ -192,6 +192,17 @@ fn issue_192_spring_capture_detection_matches_source_only() {
     let language = crate::compression::language::safe_java_language().unwrap();
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).unwrap();
+    let weak_only = r#"class Values {
+        @Value("first") String first;
+        @Value("second") String second;
+    }"#;
+    let tree = parser.parse(weak_only, None).unwrap();
+    crate::work_observations_af_perf_002::reset();
+    assert!(!is_spring_java_capture(weak_only, &language, &tree));
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().spring_detection_import_scans,
+        1
+    );
     for source in [
         "class Ordinary {}",
         "@RestController class Controller {}",

@@ -174,9 +174,8 @@ pub(crate) fn resolve_written_role<'a, Claim: Eq>(
         return Err(Refusal::DifferentIdentity);
     }
     let index = authority
-        .declaration_facets
-        .binary_search_by(|facet| facet.declaration.cmp(owner))
-        .map_err(|_| Refusal::MissingProof)?;
+        .declaration_facet_index(owner)
+        .ok_or(Refusal::MissingProof)?;
     resolve_facet_role(
         plan,
         packages,

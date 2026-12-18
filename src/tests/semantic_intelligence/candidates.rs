@@ -36,28 +36,39 @@ fn semantic_rule_candidates_reconcile_claims_without_hiding_independent_slots() 
         row("other", "role", "service", "irrelevant"),
     ];
     let plan = CandidateIndex::compile(rules, NonZeroUsize::new(4).unwrap()).unwrap();
+    let mut authorizations = 0;
+    let missing = plan.resolve_unique("api", &"missing", || {
+        authorizations += 1;
+        Ok(|_: &&str| Evidence::Proved)
+    });
+    assert_eq!(missing.err(), Some(Refusal::MissingProof));
+    assert_eq!(authorizations, 0);
     let (claim, origins) = plan
-        .resolve_unique("api", &"role", |origin| match *origin {
-            "base" | "alias" => Evidence::Proved,
-            "competing" => Evidence::Disproved,
-            _ => panic!("an unrelated dispatch key or projection slot was evaluated"),
+        .resolve_unique("api", &"role", || {
+            authorizations += 1;
+            Ok(|origin: &&str| match *origin {
+                "base" | "alias" => Evidence::Proved,
+                "competing" => Evidence::Disproved,
+                _ => panic!("an unrelated dispatch key or projection slot was evaluated"),
+            })
         })
         .unwrap()
         .into_parts();
+    assert_eq!(authorizations, 1);
     assert_eq!(*claim, "component");
     assert_eq!(origins.copied().collect::<Vec<_>>(), ["base", "alias"]);
     assert_eq!(
-        plan.resolve_unique("api", &"role", |_| Evidence::Proved)
+        plan.resolve_unique("api", &"role", || Ok(|_: &&str| Evidence::Proved))
             .err(),
         Some(Refusal::CompetingProof),
     );
     let (claim, _) = plan
-        .resolve_unique("api", &"tag", |_| Evidence::Proved)
+        .resolve_unique("api", &"tag", || Ok(|_: &&str| Evidence::Proved))
         .unwrap()
         .into_parts();
     assert_eq!(*claim, "exported");
     assert_eq!(
-        plan.resolve_unique("api", &"role", |_| Evidence::Disproved)
+        plan.resolve_unique("api", &"role", || Ok(|_: &&str| Evidence::Disproved))
             .err(),
         Some(Refusal::NoApplicableRule),
     );
@@ -155,11 +166,11 @@ fn semantic_rule_candidates_unknown_blocks_only_the_affected_slot() {
         }
     };
     assert_eq!(
-        plan.resolve_unique("api", &"role", evidence).err(),
+        plan.resolve_unique("api", &"role", || Ok(evidence)).err(),
         Some(Refusal::UndeterminedApplicability)
     );
     let (tag, _) = plan
-        .resolve_unique("api", &"tag", evidence)
+        .resolve_unique("api", &"tag", || Ok(evidence))
         .unwrap()
         .into_parts();
     assert_eq!(*tag, "exported");

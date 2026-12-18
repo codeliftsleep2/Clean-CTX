@@ -1,9 +1,50 @@
 //! Immutable catalog provenance for a projected claim.
 #[cfg(test)]
 use super::{Atom, Evidence, Plan};
+#[cfg(feature = "csharp")]
+use super::{ClassificationRevision, EndpointDefinitions, Error, model::HttpRoutePolicy};
 use super::{Origin, Output, Resolved};
 #[cfg(test)]
 use crate::semantic_intelligence::Refusal;
+#[cfg(feature = "csharp")]
+use std::collections::BTreeMap;
+
+#[cfg(feature = "csharp")]
+impl EndpointDefinitions {
+    pub(super) fn mvc_action_digests(
+        &self,
+        domains: &BTreeMap<u64, HttpRoutePolicy>,
+        outputs: &BTreeMap<String, Output>,
+        revisions: &BTreeMap<String, ClassificationRevision>,
+    ) -> Result<BTreeMap<u64, [u8; 32]>, Error> {
+        use crate::layers::meta::http::EndpointRecipeTarget::Method;
+        use sha2::{Digest, Sha256};
+
+        let mut digests = BTreeMap::new();
+        for (&revision, policy) in domains {
+            let mut digest = Sha256::new();
+            digest.update(b"mvc-action-plan-v1");
+            digest.update(revision.to_le_bytes());
+            digest.update(serde_json::to_vec(policy).map_err(|_| Error::InvalidDescriptor)?);
+            digests.insert(revision, digest);
+        }
+        // The descriptor map keeps the v1 slot order and visits each slot once.
+        for (slot, &target) in &self.targets {
+            if target == Method
+                && let Output::HttpEndpoint { domain_revision } = outputs[slot]
+            {
+                digests
+                    .get_mut(&domain_revision)
+                    .ok_or(Error::InvalidDescriptor)?
+                    .update(revisions.get(slot).ok_or(Error::InvalidDescriptor)?.digest);
+            }
+        }
+        Ok(digests
+            .into_iter()
+            .map(|(revision, digest)| (revision, digest.finalize().into()))
+            .collect())
+    }
+}
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/catalog_receipt.rs"]

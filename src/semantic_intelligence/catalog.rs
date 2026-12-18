@@ -32,6 +32,8 @@ pub(crate) struct Origin {
 
 type Index<Claim> = CandidateIndex<String, String, Claim, Origin, Atom>;
 pub(crate) type Resolved<'a, Claim> = EstablishedClaim<'a, String, Claim, Origin, Atom>;
+#[cfg(feature = "angular")]
+type ConsumerSlots = BTreeMap<String, BTreeMap<String, Vec<(String, Output)>>>;
 #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
 type DomainExports =
     BTreeMap<String, BTreeMap<String, crate::layers::meta::http::EndpointRecipeTarget>>;
@@ -55,6 +57,8 @@ pub(crate) struct Plan<Claim> {
     definition_revisions: BTreeMap<String, ClassificationRevision>,
     #[cfg(feature = "angular")]
     http_recipes: BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
+    #[cfg(feature = "angular")]
+    http_consumers: ConsumerSlots,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_endpoints: EndpointSlots,
     #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
@@ -63,6 +67,8 @@ pub(crate) struct Plan<Claim> {
     http_methods: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_domains: BTreeMap<u64, model::HttpRoutePolicy>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    mvc_action_digests: BTreeMap<u64, [u8; 32]>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,7 +96,7 @@ fn identifier(value: &str) -> bool {
 impl<Claim: Eq> Plan<Claim> {
     #[cfg(feature = "angular")]
     pub(crate) fn has_http_slots(&self) -> bool {
-        !self.http_recipes.is_empty()
+        !self.http_consumers.is_empty()
     }
 
     pub(crate) fn compile(
@@ -147,9 +153,23 @@ impl<Claim: Eq> Plan<Claim> {
         let mut http_endpoints = EndpointSlots::new();
         #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
         let mut http_endpoint_demands = EndpointDemands::new();
-        #[cfg(all(feature = "angular", feature = "csharp"))]
+        #[cfg(feature = "angular")]
+        let mut http_consumers = ConsumerSlots::new();
+        #[cfg(feature = "angular")]
         for (package, rules) in &by_package {
             for (export, rule) in rules {
+                if let Some(output @ Output::HttpConsumerToEndpoint(_)) = outputs.get(&rule.slot)
+                {
+                    let slots = http_consumers
+                        .entry(package.clone())
+                        .or_default()
+                        .entry(export.clone())
+                        .or_default();
+                    if !slots.iter().any(|(slot, _)| slot == &rule.slot) {
+                        slots.push((rule.slot.clone(), *output));
+                    }
+                }
+                #[cfg(feature = "csharp")]
                 if matches!(outputs.get(&rule.slot), Some(Output::HttpEndpoint { .. })) {
                     http_endpoints
                         .entry(endpoints.targets[&rule.slot])
@@ -180,12 +200,17 @@ impl<Claim: Eq> Plan<Claim> {
                     .map_err(Error::RuleBound)
             })
             .collect::<Result<_, _>>()?;
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        let mvc_action_digests =
+            endpoints.mvc_action_digests(&http_domains, &outputs, &definition_revisions)?;
         Ok(Self {
             packages,
             outputs,
             definition_revisions,
             #[cfg(feature = "angular")]
             http_recipes,
+            #[cfg(feature = "angular")]
+            http_consumers,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_endpoints,
             #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
@@ -194,6 +219,8 @@ impl<Claim: Eq> Plan<Claim> {
             http_methods: endpoints.recipes,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_domains,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            mvc_action_digests,
         })
     }
 
@@ -215,18 +242,6 @@ impl<Claim: Eq> Plan<Claim> {
         claim: &str,
     ) -> Option<&crate::layers::meta::http::EndpointRecipe> {
         self.http_methods.get(claim)
-    }
-
-    #[cfg(all(feature = "angular", feature = "csharp", test))]
-    pub(crate) fn http_endpoint_slots(
-        &self,
-        export: &str,
-    ) -> impl Iterator<Item = (&str, &str, Output)> {
-        self.http_endpoints
-            .values()
-            .filter_map(move |slots| slots.get(export))
-            .flatten()
-            .map(|(package, slot)| (package.as_str(), slot.as_str(), self.outputs[slot]))
     }
 
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -293,25 +308,7 @@ impl<Claim: Eq> Plan<Claim> {
 
     #[cfg(all(feature = "angular", feature = "csharp"))]
     fn mvc_action_plan_digest(&self, domain_revision: u64) -> Option<[u8; 32]> {
-        let policy = self.http_domains.get(&domain_revision)?;
-        let slots: BTreeSet<_> = self
-            .http_endpoints
-            .get(&crate::layers::meta::http::EndpointRecipeTarget::Method)
-            .into_iter()
-            .flat_map(|exports| exports.values().flatten())
-            .map(|(_, slot)| slot)
-            .filter(|slot| {
-                self.outputs.get(*slot) == Some(&Output::HttpEndpoint { domain_revision })
-            })
-            .collect();
-        let mut digest = Sha256::new();
-        digest.update(b"mvc-action-plan-v1");
-        digest.update(domain_revision.to_le_bytes());
-        digest.update(serde_json::to_vec(policy).ok()?);
-        for slot in slots {
-            digest.update(self.definition_revisions.get(slot)?.digest);
-        }
-        Some(digest.finalize().into())
+        self.mvc_action_digests.get(&domain_revision).copied()
     }
 
     pub(crate) fn classify(
@@ -325,21 +322,17 @@ impl<Claim: Eq> Plan<Claim> {
     }
 
     #[cfg(feature = "angular")]
-    pub(crate) fn http_slots<'a>(
-        &'a self,
+    pub(crate) fn http_slots(
+        &self,
         package: &str,
-        export: &'a str,
-    ) -> impl Iterator<Item = (&'a str, Output)> + 'a {
-        let mut seen = BTreeSet::new();
-        self.packages
+        export: &str,
+    ) -> impl Iterator<Item = (&str, Output)> + use<'_, Claim> {
+        self.http_consumers
             .get(package)
+            .and_then(|exports| exports.get(export))
             .into_iter()
-            .flat_map(move |index| index.slots(export))
-            .filter_map(move |slot| {
-                let &output = self.outputs.get(slot)?;
-                (matches!(output, Output::HttpConsumerToEndpoint(_)) && seen.insert(slot))
-                    .then_some((slot.as_str(), output))
-            })
+            .flatten()
+            .map(|(slot, output)| (slot.as_str(), *output))
     }
 
     pub(crate) fn resolve(
@@ -354,19 +347,18 @@ impl<Claim: Eq> Plan<Claim> {
             return Err(Refusal::MissingProof);
         }
         let index = self.packages.get(package).ok_or(Refusal::MissingProof)?;
-        if !index.contains_slot(export, slot) {
-            return Err(Refusal::MissingProof);
-        }
         // Exact native dispatch proof is mandatory for both output shapes.
         // Profile expressions cannot bypass or negate the proof boundary.
-        match native(&Atom::PackageExport) {
-            Evidence::Proved => {}
-            Evidence::Disproved => return Err(Refusal::DifferentIdentity),
-            Evidence::Unknown => return Err(Refusal::MissingProof),
-        }
-        index.resolve_unique(export, slot, |atom| match atom {
-            Atom::PackageExport => Evidence::Proved,
-            Atom::ExactVersion(_) | Atom::WrittenBoolean { .. } => native(atom),
+        index.resolve_unique(export, slot, || {
+            match native(&Atom::PackageExport) {
+                Evidence::Proved => {}
+                Evidence::Disproved => return Err(Refusal::DifferentIdentity),
+                Evidence::Unknown => return Err(Refusal::MissingProof),
+            }
+            Ok(move |atom: &Atom| match atom {
+                Atom::PackageExport => Evidence::Proved,
+                Atom::ExactVersion(_) | Atom::WrittenBoolean { .. } => native(atom),
+            })
         })
     }
 }

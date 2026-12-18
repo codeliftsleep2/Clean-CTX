@@ -157,7 +157,13 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
         std::slice::from_ref(artifact.csharp_resolution_unit().unwrap()),
         &crate::dotnet_meta::semantic::known_csharp_type_identities(),
     );
+    crate::work_observations_af_perf_002::reset();
     let facts = artifact.csharp_http_endpoint_facts(&classes);
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().csharp_aspnet_route_fallback_scans,
+        8,
+        "scan sibling routes only for actions with argumentless attributes and once per method"
+    );
     assert_eq!(facts.len(), 25);
     for (action, verb) in [
         ("Read", "Get"),
