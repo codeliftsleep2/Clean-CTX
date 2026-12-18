@@ -158,8 +158,7 @@ impl<Claim: Eq> Plan<Claim> {
         #[cfg(feature = "angular")]
         for (package, rules) in &by_package {
             for (export, rule) in rules {
-                if let Some(output @ Output::HttpConsumerToEndpoint(_)) = outputs.get(&rule.slot)
-                {
+                if let Some(output @ Output::HttpConsumerToEndpoint(_)) = outputs.get(&rule.slot) {
                     let slots = http_consumers
                         .entry(package.clone())
                         .or_default()

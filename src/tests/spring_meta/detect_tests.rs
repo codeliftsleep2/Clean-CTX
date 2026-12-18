@@ -221,7 +221,10 @@ fn issue_192_spring_capture_detection_matches_source_only() {
         );
     }
 
-    for source in ["@ServiceLike class Similar {}", "@ComponentScan class Scan {}"] {
+    for source in [
+        "@ServiceLike class Similar {}",
+        "@ComponentScan class Scan {}",
+    ] {
         assert!(is_spring_file(source));
         assert!(
             crate::spring_meta::annotations::extract_annotations(

@@ -242,7 +242,11 @@ impl PhiLine for RequestMappingLine<'_> {
     }
 }
 
-fn render_mapped_class(token: &str, class_name: &str, mappings: &[RequestMappingMapping]) -> String {
+fn render_mapped_class(
+    token: &str,
+    class_name: &str,
+    mappings: &[RequestMappingMapping],
+) -> String {
     use std::fmt::Write;
 
     let mut line = format!("{token}:{class_name}");

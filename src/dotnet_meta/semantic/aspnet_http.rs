@@ -281,21 +281,20 @@ fn project_occurrences<'a, 'input, Evidence>(
         })
         .flat_map(move |(method, prefix)| {
             let mut fallback = None;
-            action_attributes(method.span, file, &method.attributes)
-                .map(move |attribute| {
-                    let (exact, sibling_route) = if attribute.without_arguments {
-                        *fallback.get_or_insert_with(|| {
-                            action_route_fallback(action_attributes(
-                                method.span,
-                                file,
-                                &method.attributes,
-                            ))
-                        })
-                    } else {
-                        (false, None)
-                    };
-                    (method, prefix, exact, sibling_route, attribute)
-                })
+            action_attributes(method.span, file, &method.attributes).map(move |attribute| {
+                let (exact, sibling_route) = if attribute.without_arguments {
+                    *fallback.get_or_insert_with(|| {
+                        action_route_fallback(action_attributes(
+                            method.span,
+                            file,
+                            &method.attributes,
+                        ))
+                    })
+                } else {
+                    (false, None)
+                };
+                (method, prefix, exact, sibling_route, attribute)
+            })
         })
         .filter_map(
             move |(method, prefix, allows_route_fallback, sibling_route, attribute)| {
