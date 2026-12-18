@@ -20,6 +20,7 @@
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Parser, Query, QueryCursor};
 
+use super::annotations::{STRONG_ANNOTATIONS, WEAK_ANNOTATIONS, written_http_verbs};
 use crate::compression::language::safe_java_language;
 
 /// Tree-sitter query to find annotation nodes in Java AST.
@@ -31,41 +32,20 @@ static COMPILED_SPRING_ANNOTATION_QUERY: std::sync::OnceLock<
     Result<Query, tree_sitter::QueryError>,
 > = std::sync::OnceLock::new();
 
-/// Spring-specific annotation names that we treat as a strong signal
-/// of a Spring Boot file. A single match anywhere in the source is enough
-/// to consider the file Spring.
-const STRONG_ANNOTATIONS: &[&str] = &[
-    "@RestController",
-    "@Controller",
-    "@Service",
-    "@Repository",
-    "@Configuration",
-    "@SpringBootApplication",
-    "@EnableAutoConfiguration",
-    "@ComponentScan",
-    "@RequestMapping",
-];
-
 fn strong_annotations() -> impl Iterator<Item = &'static str> {
-    STRONG_ANNOTATIONS.iter().copied().chain(
-        super::annotations::written_http_verbs()
-            .iter()
-            .map(|&(annotation, _)| annotation),
-    )
+    STRONG_ANNOTATIONS
+        .iter()
+        .map(|&(annotation, _)| annotation)
+        .chain(written_http_verbs().iter().map(|&(annotation, _)| annotation))
 }
 
 /// Spring-specific annotation names that are NOT unique to Spring
 /// (e.g. `@Autowired` is also used in plain Spring, `@Value` can be
 /// used in non-Spring contexts). These count as weak signals and must
 /// be paired with a strong signal to trigger Meta-Layer output.
-const WEAK_ANNOTATIONS: &[&str] = &[
-    "@Autowired",
-    "@Value(",
-    "@ConfigurationProperties",
-    "@Bean",
-    "@Primary",
-    "@Qualifier",
-];
+fn weak_annotations() -> impl Iterator<Item = &'static str> {
+    WEAK_ANNOTATIONS.iter().map(|&(annotation, _)| annotation)
+}
 
 /// Detects the presence of the Spring `org.springframework` import.
 /// Almost every Spring Boot file imports something from
@@ -171,7 +151,7 @@ fn has_spring_annotation(
                 }
 
                 // Check for weak annotations (need org.springframework import too)
-                for &weak_anno in WEAK_ANNOTATIONS {
+                for weak_anno in weak_annotations() {
                     if (text == weak_anno || text.starts_with(weak_anno))
                         && source.contains(SPRING_IMPORT)
                     {
@@ -180,7 +160,7 @@ fn has_spring_annotation(
                 }
 
                 // Try weak match without @ prefix
-                for &weak_anno in WEAK_ANNOTATIONS {
+                for weak_anno in weak_annotations() {
                     let anno_name = weak_anno.trim_start_matches('@').trim_end_matches('(');
                     if (text == anno_name || text.starts_with(anno_name))
                         && source.contains(SPRING_IMPORT)
@@ -213,7 +193,7 @@ fn string_based_spring_detect(source: &str) -> bool {
 
     // Tier 2: Spring import + weak annotation pair?
     if source.contains(SPRING_IMPORT) {
-        for weak in WEAK_ANNOTATIONS {
+        for weak in weak_annotations() {
             if source.contains(weak) {
                 // Check if this match is in a comment or string literal
                 if !is_in_comment_or_string(source, weak) {

@@ -72,6 +72,15 @@ namespace Decoy {
 "#;
 
 const ADDITIONAL_ACTIONS: &str = r#"
+        [HttpDelete("/orders/{id}")]
+        public string Delete(int id) => "";
+        [HttpPatch("/orders/{id}")]
+        public string Patch(int id) => "";
+        [HttpHead("/orders/{id}")]
+        public string Head(int id) => "";
+        [HttpOptions("/orders/{id}")]
+        public string Options(int id) => "";
+
         [Route("/nested-only")]
         private class NestedRoute {}
 
@@ -149,7 +158,26 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
         &crate::dotnet_meta::semantic::known_csharp_type_identities(),
     );
     let facts = artifact.csharp_http_endpoint_facts(&classes);
-    assert_eq!(facts.len(), 21);
+    assert_eq!(facts.len(), 25);
+    for (action, verb) in [
+        ("Read", "Get"),
+        ("Write", "Post"),
+        ("Archive", "Put"),
+        ("Delete", "Delete"),
+        ("Patch", "Patch"),
+        ("Head", "Head"),
+        ("Options", "Options"),
+    ] {
+        let fact = facts
+            .iter()
+            .find(|fact| fact.action.name == action)
+            .unwrap();
+        assert_eq!(fact.method.as_str(), verb.to_ascii_uppercase());
+        assert_eq!(
+            fact.attribute_identity,
+            format!("Microsoft.AspNetCore.Mvc.Http{verb}Attribute")
+        );
+    }
     for (name, without_arguments) in [
         ("Named", false),
         ("Omitted", true),
@@ -416,5 +444,23 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
             prefix
         );
         assert!(source[fact.action.start..fact.action.end].contains(name));
+    }
+
+    #[cfg(feature = "angular")]
+    {
+        let retained = super::retain_occurrences(
+            &classes,
+            artifact.canonical_owner(),
+            artifact.source_hash(),
+            source,
+        );
+        let embedded: Vec<_> = retained
+            .iter()
+            .filter_map(super::RetainedEndpoint::embedded)
+            .collect();
+        assert_eq!(embedded.len(), facts.len());
+        for (retained, fact) in embedded.into_iter().zip(facts) {
+            assert_eq!(retained, &fact.into_owned());
+        }
     }
 }

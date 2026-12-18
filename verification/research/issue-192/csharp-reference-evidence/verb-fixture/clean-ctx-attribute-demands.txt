@@ -1,0 +1,7 @@
+Microsoft.AspNetCore.Mvc.HttpGetAttribute
+Microsoft.AspNetCore.Mvc.HttpPostAttribute
+Microsoft.AspNetCore.Mvc.HttpPutAttribute
+Microsoft.AspNetCore.Mvc.HttpDeleteAttribute
+Microsoft.AspNetCore.Mvc.HttpPatchAttribute
+Microsoft.AspNetCore.Mvc.HttpHeadAttribute
+Microsoft.AspNetCore.Mvc.HttpOptionsAttribute

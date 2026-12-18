@@ -12,7 +12,6 @@
 use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::spring_meta::annotations::{AnnotationKind, Capture, MethodAnnotation};
-use crate::spring_meta::markers::RequestMappingMapping;
 
 /// Extract Spring semantic edges from a single class capture.
 /// Reuses the same string-scanning patterns as the existing Spring
@@ -30,24 +29,24 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
 
     let mut is_controller = false;
     let mut is_configuration = false;
-    let mut request_mappings: Vec<RequestMappingMapping> = Vec::new();
-    let mut bean_methods: Vec<String> = Vec::new();
+    let mut request_mappings = Vec::new();
+    let mut bean_methods = Vec::new();
     let mut has_config_props = false;
 
     for anno in capture.annotations() {
         match anno.kind {
             AnnotationKind::RestController | AnnotationKind::Controller => {
                 is_controller = true;
-                request_mappings.extend_from_slice(anno.request_mappings());
+                request_mappings.extend(anno.request_mappings());
             }
             AnnotationKind::RequestMapping => {
-                request_mappings.extend_from_slice(anno.request_mappings());
+                request_mappings.extend(anno.request_mappings());
             }
             AnnotationKind::Configuration => {
                 is_configuration = true;
             }
             AnnotationKind::Bean => {
-                bean_methods.push(anno.arg.trim().to_string());
+                bean_methods.push(anno.arg.trim());
             }
             AnnotationKind::ConfigurationProperties => {
                 has_config_props = true;
@@ -61,9 +60,9 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     if maps_endpoints || is_configuration {
         for annotation in capture.methods() {
             match annotation {
-                MethodAnnotation::Bean(name) if is_configuration => body_beans.push(name),
+                MethodAnnotation::Bean(name) if is_configuration => body_beans.push(name.as_str()),
                 MethodAnnotation::Mapping { .. } if maps_endpoints => {
-                    request_mappings.extend_from_slice(annotation.mappings())
+                    request_mappings.extend(annotation.mappings())
                 }
                 _ => {}
             }
@@ -73,7 +72,7 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     // Controller -> EndpointMapsTo -> handler
     if maps_endpoints {
         let controller = EntityRef::new("spring", "Controller", class_name);
-        for mapping in &request_mappings {
+        for mapping in request_mappings {
             let endpoint = mapping.to_string();
             edges.push(SemanticEdge {
                 relation: SemanticRelation::EndpointMapsTo,
@@ -96,7 +95,7 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
             edges.push(SemanticEdge {
                 relation: SemanticRelation::Autowired,
                 subject: controller.clone(),
-                object: EntityRef::new("spring", "Service", &field.type_name),
+                object: EntityRef::new("spring", "Service", field.type_name),
                 layer: "spring",
                 call_evidence: None,
             });
@@ -106,7 +105,7 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     // Configuration -> BeanProduces
     if is_configuration {
         let config = EntityRef::new("spring", "Configuration", class_name);
-        for method in body_beans.into_iter().chain(&bean_methods) {
+        for method in body_beans.into_iter().chain(bean_methods) {
             edges.push(SemanticEdge {
                 relation: SemanticRelation::BeanProduces,
                 subject: config.clone(),

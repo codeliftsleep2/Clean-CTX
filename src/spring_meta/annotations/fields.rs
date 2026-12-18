@@ -4,13 +4,13 @@ use super::{AnnotationKind, next_written_annotation};
 use crate::meta_util::consume_call_expression;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AnnotatedField {
-    pub(crate) name: String,
-    pub(crate) type_name: String,
+pub(crate) struct AnnotatedField<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) type_name: &'a str,
     pub(crate) kind: AnnotationKind,
 }
 
-pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField> {
+pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField<'_>> {
     let mut fields = Vec::new();
     let bytes = body.as_bytes();
     let mut cursor = 0;
@@ -34,17 +34,15 @@ pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField> {
         while cursor < bytes.len() && !matches!(bytes[cursor], b';' | b'=' | b'\n' | b'\r') {
             cursor += 1;
         }
-        let declaration = body[declaration_start..cursor].trim();
-        let tokens: Vec<&str> = declaration.split_whitespace().collect();
-        if tokens.len() < 2 {
+        let mut tokens = body[declaration_start..cursor].split_whitespace().rev();
+        let (Some(name), Some(type_name)) = (tokens.next(), tokens.next()) else {
             continue;
-        }
-        let name = tokens[tokens.len() - 1].trim_end_matches("[]");
-        let type_name = tokens[tokens.len() - 2];
-        if !name.is_empty() && !type_name.is_empty() {
+        };
+        let name = name.trim_end_matches("[]");
+        if !name.is_empty() {
             fields.push(AnnotatedField {
-                name: name.to_string(),
-                type_name: type_name.to_string(),
+                name,
+                type_name,
                 kind,
             });
         }

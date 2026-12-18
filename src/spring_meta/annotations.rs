@@ -52,8 +52,8 @@ pub(crate) fn project_annotations(
 
     let mut lines: Vec<String> = Vec::new();
     let mut request_mappings: Vec<RequestMappingMapping> = Vec::new();
-    let mut autowired_fields: Vec<String> = Vec::new();
-    let mut value_fields: Vec<String> = Vec::new();
+    let mut autowired_fields = Vec::new();
+    let mut value_fields = Vec::new();
     let mut bean_methods: Vec<String> = Vec::new();
     let mut config_props_class: Option<String> = None;
     let mut class_kind: Option<AnnotationKind> = None; // Track class-level annotation
@@ -87,23 +87,13 @@ pub(crate) fn project_annotations(
             AnnotationKind::Verb(method) => {
                 request_mappings.extend(decode_verb_mappings(method, &anno.arg));
             }
-            AnnotationKind::Autowired => {
-                if fidelity == Fidelity::High {
-                    // Field-level @Autowired is handled in the body scan below
-                }
-            }
-            AnnotationKind::Value => {
-                if fidelity == Fidelity::High {
-                    // Field-level @Value is handled in the body scan below
-                }
-            }
             AnnotationKind::Bean => {
                 bean_methods.push(anno.arg.trim().to_string());
             }
             AnnotationKind::ConfigurationProperties => {
                 config_props_class = Some(class_name.clone());
             }
-            AnnotationKind::Other => {}
+            AnnotationKind::Autowired | AnnotationKind::Value | AnnotationKind::Other => {}
         }
     }
 
@@ -148,10 +138,10 @@ pub(crate) fn project_annotations(
         for field in capture.fields() {
             match field.kind {
                 AnnotationKind::Autowired => {
-                    autowired_fields.push(field.name.clone());
+                    autowired_fields.push(field.name);
                 }
                 AnnotationKind::Value => {
-                    value_fields.push(field.name.clone());
+                    value_fields.push(field.name);
                 }
                 _ => {}
             }
@@ -159,12 +149,12 @@ pub(crate) fn project_annotations(
     }
 
     // Emit field-level @Autowired markers
-    for field in &autowired_fields {
+    for field in autowired_fields {
         lines.push(build_autowired_line(field));
     }
 
     // Emit field-level @Value markers
-    for field in &value_fields {
+    for field in value_fields {
         lines.push(build_value_line(field));
     }
 
@@ -267,20 +257,36 @@ fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<Annotatio
     None
 }
 
+pub(super) const STRONG_ANNOTATIONS: &[(&str, AnnotationKind)] = &[
+    ("@RestController", AnnotationKind::RestController),
+    ("@Controller", AnnotationKind::Controller),
+    ("@Service", AnnotationKind::Service),
+    ("@Repository", AnnotationKind::Repository),
+    ("@Configuration", AnnotationKind::Configuration),
+    ("@SpringBootApplication", AnnotationKind::Other),
+    ("@EnableAutoConfiguration", AnnotationKind::Other),
+    ("@ComponentScan", AnnotationKind::Other),
+    ("@RequestMapping", AnnotationKind::RequestMapping),
+];
+
+pub(super) const WEAK_ANNOTATIONS: &[(&str, AnnotationKind)] = &[
+    ("@Autowired", AnnotationKind::Autowired),
+    ("@Value(", AnnotationKind::Value),
+    ("@ConfigurationProperties", AnnotationKind::ConfigurationProperties),
+    ("@Bean", AnnotationKind::Bean),
+    ("@Primary", AnnotationKind::Other),
+    ("@Qualifier", AnnotationKind::Other),
+];
+
 fn classify_annotation(name: &str) -> AnnotationKind {
-    match name {
-        "RestController" => AnnotationKind::RestController,
-        "Controller" => AnnotationKind::Controller,
-        "Service" => AnnotationKind::Service,
-        "Repository" => AnnotationKind::Repository,
-        "Configuration" => AnnotationKind::Configuration,
-        "RequestMapping" => AnnotationKind::RequestMapping,
-        "Autowired" => AnnotationKind::Autowired,
-        "Value" => AnnotationKind::Value,
-        "Bean" => AnnotationKind::Bean,
-        "ConfigurationProperties" => AnnotationKind::ConfigurationProperties,
-        _ => written_verb(name).map_or(AnnotationKind::Other, AnnotationKind::Verb),
-    }
+    STRONG_ANNOTATIONS
+        .iter()
+        .chain(WEAK_ANNOTATIONS)
+        .find_map(|&(pattern, kind)| {
+            (pattern.trim_start_matches('@').trim_end_matches('(') == name).then_some(kind)
+        })
+        .or_else(|| written_verb(name).map(AnnotationKind::Verb))
+        .unwrap_or(AnnotationKind::Other)
 }
 
 fn written_verb(name: &str) -> Option<Method> {

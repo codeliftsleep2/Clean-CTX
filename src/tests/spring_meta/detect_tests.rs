@@ -197,6 +197,7 @@ fn issue_192_spring_capture_detection_matches_source_only() {
         "@RestController class Controller {}",
         "@Autowired class Weak {}",
         "import org.springframework.Bean; @Bean class Config {}",
+        "import org.springframework.Value; class Values { @Value(\"x\") String value; }",
         "// @GetMapping\nclass Commented {}",
         r#"class Quoted { String text = "@PatchMapping"; }"#,
         "@RequestMapping( class Incomplete {",
@@ -206,6 +207,18 @@ fn issue_192_spring_capture_detection_matches_source_only() {
             is_spring_java_capture(source, &language, &tree),
             is_spring_file(source),
             "{source}"
+        );
+    }
+
+    for source in ["@ServiceLike class Similar {}", "@ComponentScan class Scan {}"] {
+        assert!(is_spring_file(source));
+        assert!(
+            crate::spring_meta::annotations::extract_annotations(
+                source,
+                crate::compression::Fidelity::High,
+            )
+            .is_none(),
+            "detection alone must not project metadata for {source}"
         );
     }
 }

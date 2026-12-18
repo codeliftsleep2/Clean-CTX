@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$CaptureRoot,
     [Parameter(Mandatory, ParameterSetName = 'Prepare')][string]$OutputRoot,
-    [Parameter(Mandatory, ParameterSetName = 'Verify')][switch]$VerifyOnly
+    [Parameter(Mandatory, ParameterSetName = 'Verify')][switch]$VerifyOnly,
+    [switch]$BuiltInVerbs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,8 +41,13 @@ $evaluated = Read-Json $enrollment.path
 $compiler = Read-Json $enrollment.symbols.path
 $deployment = Read-Json $enrollment.deployment.path
 $attributes = @($compiler.runs.results | Where-Object ruleId -CEQ 'CCTX0192')
-if ($attributes.Count -ne 1) { throw 'Expected one fixture compiler attribute' }
-$action = $attributes[0].message.text | ConvertFrom-Json -AsHashtable
+$actions = @($attributes | ForEach-Object { $_.message.text | ConvertFrom-Json -AsHashtable })
+$expectedCount = if ($BuiltInVerbs) { 7 } else { 1 }
+$readActions = @($actions | Where-Object { $_.operation -ceq 'OrdersController::Read(System.Int32)' })
+if ($actions.Count -ne $expectedCount -or $readActions.Count -ne 1) {
+    throw 'Compiler receipt does not describe the requested fixture'
+}
+$action = $readActions[0]
 $reference = @($evaluated.Items.ReferencePath | Where-Object FullPath -CEQ $action.assembly)
 $nativePackage = $null
 $nativeVersion = $null
@@ -59,8 +65,8 @@ if ($reference.Count -eq 1) {
 }
 if (-not $nativePackage -or [string]::IsNullOrWhiteSpace($nativeVersion) -or
     $action.operation -cne 'OrdersController::Read(System.Int32)' -or
-    $deployment.service -cne 'orders' -or $deployment.registrations.Count -ne 1 -or
-    $deployment.registrations[0].operation -cne $action.operation -or
+    $deployment.service -cne 'orders' -or $deployment.registrations.Count -ne $expectedCount -or
+    @($deployment.registrations | Where-Object operation -CEQ $action.operation).Count -ne 1 -or
     (Get-Sha256 $action.source) -cne $action.source_hash) {
     throw 'The compiler and deployment receipts no longer describe the expected fixture operation'
 }
@@ -119,6 +125,21 @@ $consumer = New-KnowledgePackage 'fixture-angular' 'invocation' @{
 $endpoint = New-KnowledgePackage 'fixture-aspnet' 'declaration' @{
     http_endpoint = @{ domain_revision = 1 }
 } $nativePackage $action.type $nativeVersion 'GET'
+if ($BuiltInVerbs) {
+    $endpoint.rules = @(foreach ($verb in @('Get', 'Post', 'Put', 'Delete', 'Patch', 'Head', 'Options')) {
+        $identity = "Microsoft.AspNetCore.Mvc.Http${verb}Attribute"
+        $matches = @($actions | Where-Object { $_.type -ceq $identity })
+        if ($matches.Count -ne 1 -or $matches[0].assembly -cne $action.assembly -or
+            $matches[0].source -cne $action.source -or $matches[0].source_hash -cne $action.source_hash) {
+            throw "Missing exact fixture compiler evidence for $identity"
+        }
+        @{
+            id = "orders-$($verb.ToLowerInvariant())"; native_package = $nativePackage
+            export = $identity; descriptor = 'fixture-aspnet:http'; descriptor_revision = 1
+            claim = $verb.ToUpperInvariant(); recognition = $endpoint.rules[0].recognition
+        }
+    })
+}
 $packages = @($domain, $consumer, $endpoint)
 $approved = @($packages | ForEach-Object {
     $file = Join-Path $output "$($_.namespace).json"

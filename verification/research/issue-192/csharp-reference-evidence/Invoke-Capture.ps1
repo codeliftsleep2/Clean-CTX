@@ -2,10 +2,12 @@
 param(
     [Parameter(Mandatory)][string]$OutputRoot,
     [switch]$CompilerOnly,
-    [switch]$CatalogAttribute
+    [switch]$CatalogAttribute,
+    [switch]$BuiltInVerbs
 )
 
 $ErrorActionPreference = 'Stop'
+if ($BuiltInVerbs -and $CatalogAttribute) { throw 'Select one fixture' }
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $output = [IO.Path]::GetFullPath($OutputRoot)
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh evidence output directory' }
@@ -17,6 +19,11 @@ $demands = Join-Path $PSScriptRoot 'fixture/clean-ctx-attribute-demands.txt'
 $expectedSource = Join-Path $PSScriptRoot 'fixture/Program.cs'
 $expectedAttribute = 'Microsoft.AspNetCore.Mvc.HttpGetAttribute'
 $restoreProperties = @()
+if ($BuiltInVerbs) {
+    $fixture = Join-Path $PSScriptRoot 'verb-fixture/EndpointVerbFixture.csproj'
+    $demands = Join-Path $PSScriptRoot 'verb-fixture/clean-ctx-attribute-demands.txt'
+    $expectedSource = Join-Path $PSScriptRoot 'verb-fixture/Program.cs'
+}
 if ($CatalogAttribute) {
     $fixture = Join-Path $PSScriptRoot 'catalog-fixture/EndpointCatalogFixture.csproj'
     $demands = Join-Path $PSScriptRoot 'catalog-fixture/clean-ctx-attribute-demands.txt'
@@ -74,14 +81,26 @@ if ($packReferences.Count -ne 1 -or -not $packReferences[0].FrameworkReferenceVe
 }
 
 $log = [IO.File]::ReadAllText($sarif, $utf8) | ConvertFrom-Json
+$expectedOperations = @{
+    Read = @($expectedAttribute, 'GET')
+}
+if ($BuiltInVerbs) {
+    $expectedOperations.Create = @('Microsoft.AspNetCore.Mvc.HttpPostAttribute', 'POST')
+    $expectedOperations.Replace = @('Microsoft.AspNetCore.Mvc.HttpPutAttribute', 'PUT')
+    $expectedOperations.Remove = @('Microsoft.AspNetCore.Mvc.HttpDeleteAttribute', 'DELETE')
+    $expectedOperations.Update = @('Microsoft.AspNetCore.Mvc.HttpPatchAttribute', 'PATCH')
+    $expectedOperations.Head = @('Microsoft.AspNetCore.Mvc.HttpHeadAttribute', 'HEAD')
+    $expectedOperations.Options = @('Microsoft.AspNetCore.Mvc.HttpOptionsAttribute', 'OPTIONS')
+}
 $rows = @($log.runs.results | Where-Object ruleId -CEQ 'CCTX0192')
-if ($log.version -cne '2.1.0' -or $rows.Count -ne 1) { throw 'Expected one exact compiler attribute receipt' }
-$symbol = $rows[0].message.text | ConvertFrom-Json
+if ($log.version -cne '2.1.0' -or $rows.Count -ne $expectedOperations.Count) {
+    throw 'Compiler attribute receipt count differs from the fixture operations'
+}
+$symbols = @($rows | ForEach-Object { $_.message.text | ConvertFrom-Json })
 $compilationRows = @($log.runs.results | Where-Object ruleId -CEQ 'CCTX0193')
 if ($compilationRows.Count -ne 1) { throw 'Expected one compiler input receipt' }
 $compilation = $compilationRows[0].message.text | ConvertFrom-Json
-if ($compilation.assembly -cne $symbol.application_assembly -or
-    @($compilation.sources).Count -eq 0 -or @($compilation.references).Count -eq 0) {
+if (@($compilation.sources).Count -eq 0 -or @($compilation.references).Count -eq 0) {
     throw 'Compiler input receipt has incomplete scope'
 }
 $evaluatedSources = @($evaluated.Items.Compile | ForEach-Object { [IO.Path]::GetFullPath($_.FullPath) })
@@ -102,12 +121,17 @@ $expectedReference = if ($CatalogAttribute) {
         $_.NuGetPackageVersion -ceq '1.0.0'
     })
 } else { $packReferences }
-if (@($expectedReference).Count -ne 1 -or
-    $symbol.type -cne $expectedAttribute -or
-    $symbol.operation -cne 'OrdersController::Read(System.Int32)' -or
-    $symbol.assembly -cne @($expectedReference)[0].FullPath -or
-    $symbol.assembly_hash -cne (Get-FileHash -LiteralPath $symbol.assembly).Hash.ToLowerInvariant()) {
-    throw 'Compiler receipt did not join to the expected evaluated reference'
+if (@($expectedReference).Count -ne 1) { throw 'Expected one fixture reference' }
+$referenceFile = @($expectedReference)[0].FullPath
+$referenceHash = (Get-FileHash -LiteralPath $referenceFile).Hash.ToLowerInvariant()
+foreach ($name in $expectedOperations.Keys) {
+    $operation = "OrdersController::${name}(System.Int32)"
+    $matched = @($symbols | Where-Object operation -CEQ $operation)
+    if ($matched.Count -ne 1 -or $matched[0].type -cne $expectedOperations[$name][0] -or
+        $matched[0].application_assembly -cne $compilation.assembly -or
+        $matched[0].assembly -cne $referenceFile -or $matched[0].assembly_hash -cne $referenceHash) {
+        throw "Compiler receipt did not join to the expected evaluated reference for $operation"
+    }
 }
 
 function Get-Pin([string]$Path) {
@@ -129,17 +153,25 @@ $deployment = Join-Path $output 'deployment.json'
 & (Join-Path $PSScriptRoot 'Invoke-DeploymentCapture.ps1') -FixtureAssembly $assembly -ImageSha256 $assemblyHash -ManifestPath $deployment
 $manifest = [IO.File]::ReadAllText($deployment, $utf8) | ConvertFrom-Json
 $registrations = @($manifest.registrations)
-$methods = @($registrations[0].http_methods)
-if ($manifest.service -cne 'orders' -or $manifest.observed_endpoints -ne 1 -or $registrations.Count -ne 1 -or
+if ($manifest.service -cne 'orders' -or $manifest.observed_endpoints -ne $expectedOperations.Count -or
+    $registrations.Count -ne $expectedOperations.Count -or
     $manifest.service_image.assembly_identity -cne $compilation.assembly -or
-    $manifest.service_image.assembly_hash -cne $assemblyHash -or
-    $manifest.service_image.module_mvid -cne $registrations[0].module_mvid -or
-    $registrations[0].operation -cne $symbol.operation -or
-    $registrations[0].assembly_identity -cne $symbol.application_assembly -or
-    $registrations[0].assembly_hash -cne $assemblyHash -or
-    $methods.Count -ne 1 -or $methods[0] -cne 'GET' -or
-    $registrations[0].route_template -cnotin @('orders/{id}', '/orders/{id}')) {
-    throw 'Deployment action did not independently match the compiler operation'
+    $manifest.service_image.assembly_hash -cne $assemblyHash) {
+    throw 'Deployment image or endpoint count differs from the compiler capture'
+}
+foreach ($name in $expectedOperations.Keys) {
+    $operation = "OrdersController::${name}(System.Int32)"
+    $matched = @($registrations | Where-Object operation -CEQ $operation)
+    if ($matched.Count -ne 1) { throw "Expected one deployment registration for $operation" }
+    $registration = $matched[0]
+    $methods = @($registration.http_methods)
+    if ($manifest.service_image.module_mvid -cne $registration.module_mvid -or
+        $registration.assembly_identity -cne $compilation.assembly -or
+        $registration.assembly_hash -cne $assemblyHash -or
+        $methods.Count -ne 1 -or $methods[0] -cne $expectedOperations[$name][1] -or
+        $registration.route_template -cnotin @('orders/{id}', '/orders/{id}')) {
+        throw "Deployment registration differs from the compiler operation for $operation"
+    }
 }
 
 $pin.deployment = Get-Pin $deployment

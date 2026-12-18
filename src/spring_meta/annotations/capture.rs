@@ -43,7 +43,7 @@ pub(crate) struct Capture<'a> {
     pub(super) annotations: Vec<Annotation>,
     body: OnceCell<Option<&'a str>>,
     methods: OnceCell<Vec<MethodAnnotation>>,
-    fields: OnceCell<Vec<AnnotatedField>>,
+    fields: OnceCell<Vec<AnnotatedField<'a>>>,
 }
 
 impl<'a> Capture<'a> {
@@ -93,7 +93,7 @@ impl<'a> Capture<'a> {
         })
     }
 
-    pub(crate) fn fields(&self) -> &[AnnotatedField] {
+    pub(crate) fn fields(&self) -> &[AnnotatedField<'a>] {
         self.fields
             .get_or_init(|| self.body().map_or_else(Vec::new, collect_field_annotations))
     }

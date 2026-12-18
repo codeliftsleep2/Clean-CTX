@@ -181,12 +181,7 @@ pub struct RestControllerLine<'a> {
 
 impl PhiLine for RestControllerLine<'_> {
     fn render(&self) -> String {
-        if self.mappings.is_empty() {
-            format!("Φrest:{}", self.class_name)
-        } else {
-            let maps: Vec<String> = self.mappings.iter().map(|m| m.to_string()).collect();
-            format!("Φrest:{} map=[{}]", self.class_name, maps.join(","))
-        }
+        render_mapped_class("Φrest", self.class_name, self.mappings)
     }
 }
 
@@ -198,12 +193,7 @@ pub struct ControllerLine<'a> {
 
 impl PhiLine for ControllerLine<'_> {
     fn render(&self) -> String {
-        if self.mappings.is_empty() {
-            format!("Φctrl:{}", self.class_name)
-        } else {
-            let maps: Vec<String> = self.mappings.iter().map(|m| m.to_string()).collect();
-            format!("Φctrl:{} map=[{}]", self.class_name, maps.join(","))
-        }
+        render_mapped_class("Φctrl", self.class_name, self.mappings)
     }
 }
 
@@ -248,13 +238,22 @@ pub struct RequestMappingLine<'a> {
 
 impl PhiLine for RequestMappingLine<'_> {
     fn render(&self) -> String {
-        if self.mappings.is_empty() {
-            format!("Φmap:{}", self.class_name)
-        } else {
-            let maps: Vec<String> = self.mappings.iter().map(|m| m.to_string()).collect();
-            format!("Φmap:{} map=[{}]", self.class_name, maps.join(","))
-        }
+        render_mapped_class("Φmap", self.class_name, self.mappings)
     }
+}
+
+fn render_mapped_class(token: &str, class_name: &str, mappings: &[RequestMappingMapping]) -> String {
+    use std::fmt::Write;
+
+    let mut line = format!("{token}:{class_name}");
+    if let Some((first, rest)) = mappings.split_first() {
+        write!(line, " map=[{first}").expect("formatting a marker into a string succeeds");
+        for mapping in rest {
+            write!(line, ",{mapping}").expect("formatting a marker into a string succeeds");
+        }
+        line.push(']');
+    }
+    line
 }
 
 /// A `Φaut:<fieldName>` marker line for @Autowired field.

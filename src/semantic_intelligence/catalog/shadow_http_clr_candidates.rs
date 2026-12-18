@@ -53,12 +53,16 @@ pub(super) fn index_facts<'a>(
                 let fact = embedded?;
                 (fact.method, fact.attribute_identity.as_str())
             };
-            if embedded.is_none_or(|fact| method != fact.method) {
+            if proof.is_some() {
                 tracing::trace!(
                     target: "clean_ctx::semantic_http",
                     owner = %occurrence.action.source.display(),
+                    action_start = occurrence.action.start,
+                    action_end = occurrence.action.end,
                     attribute_start = occurrence.attribute.start_byte,
+                    attribute_end = occurrence.attribute.end_byte,
                     attribute_identity = %identity,
+                    embedded_identity = %embedded.map_or("", |fact| fact.attribute_identity.as_str()),
                     embedded_method = %embedded.map_or("", |fact| fact.method.as_str()),
                     catalog_method = %method,
                     "Installed CLR endpoint method selected"

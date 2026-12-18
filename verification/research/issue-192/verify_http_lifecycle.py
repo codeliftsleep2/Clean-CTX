@@ -383,6 +383,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--knowledge-release", action="store_true")
     modes.add_argument("--clr-producer-release", action="store_true")
+    modes.add_argument("--clr-verb-parity", action="store_true")
     modes.add_argument("--clr-catalog-attribute", dest="clr_producer_release",
                        action="store_const", const="catalog-attribute")
     modes.add_argument("--measure-publication", choices=("phase-c", "phase-d"))
@@ -444,11 +445,13 @@ def main():
         output = fixture / f"{output.name}-{uuid4().hex}"
     if args.clr_producer_release:
         output = fixture / f"clr-producer-release-{uuid4().hex}"
+    if args.clr_verb_parity:
+        output = fixture / f"clr-verb-parity-{uuid4().hex}"
     new_attribute = args.clr_producer_release == "catalog-attribute"
     output.mkdir()
-    if args.jvm_inventory or args.clr_producer_release:
+    if args.jvm_inventory or args.clr_producer_release or args.clr_verb_parity:
         enrollment["database"] = str(output / "catalog.sqlite")
-        if new_attribute:
+        if new_attribute or args.clr_verb_parity:
             properties = read_json(Path(enrollment["evaluated_references"]["path"]))["Properties"]
             enrollment["mvc_actions"] = {
                 "project": binding["project"],
@@ -541,17 +544,22 @@ def main():
     launch = output / "launch"
     launch.mkdir()
     database = launch / "contexts.sqlite"
-    save(launch / ".clean-ctx.json", {
+    fixture_sources_only = (
+        args.jvm_inventory or args.clr_producer_release
+        or args.knowledge_release or args.measure_publication or args.clr_verb_parity
+    )
+    launch_config = {
         "additional_roots": (
             [str(endpoint.parent), str(caller.parent)]
-            if args.jvm_inventory or args.clr_producer_release or args.measure_publication
+            if fixture_sources_only
             else [str(root)]
         ),
         "cbm": {"enabled": False, "auto_launch": False},
         "proxy": {"auto_start": False},
         "cache": {"enabled": False},
         "persistence": {"enabled": True, "auto_save": True, "db_path": str(database)},
-    })
+    }
+    save(launch / ".clean-ctx.json", launch_config)
     env = dict(os.environ, CLEAN_CTX_PROJECT_ROOT=str(launch),
                CLEAN_CTX_PCG_DOCUMENT_PROFILE=str(owner_profile),
                CLEAN_CTX_SEMANTIC_SHADOW_PROFILE=str(profile),
@@ -578,7 +586,29 @@ def main():
         })
 
     def source(path):
-        return {"workspaceRoot": str(root), "filePath": str(path)}
+        request_root = (
+            path.parent
+            if args.knowledge_release or args.measure_publication or args.clr_verb_parity
+            else root
+        )
+        return {"workspaceRoot": str(request_root), "filePath": str(path)}
+
+    baseline_mvc = None
+    if args.clr_verb_parity:
+        baseline_launch = output / "unenrolled-launch"
+        baseline_launch.mkdir()
+        baseline_database = baseline_launch / "contexts.sqlite"
+        save(baseline_launch / ".clean-ctx.json", dict(
+            launch_config, persistence=dict(launch_config["persistence"], db_path=str(baseline_database)),
+        ))
+        baseline_env = dict(env, CLEAN_CTX_PROJECT_ROOT=str(baseline_launch))
+        baseline_env.pop("CLEAN_CTX_SEMANTIC_SHADOW_PROFILE")
+        with session(binary, baseline_launch, baseline_env, output, "unenrolled-mvc") as call:
+            call("provide_code_context", dict(source(endpoint), fidelity="high"))
+        record = checkpoint(baseline_database, endpoint, before_relationship_publication=True)
+        if record is None or record["snapshot"].get("mvc_actions") is not None:
+            raise RuntimeError("Expected an ordinary MVC checkpoint outside catalog enrollment")
+        baseline_mvc = record["snapshot"]
 
     if new_attribute:
         with session(binary, launch, env, output, "before-attribute-activation", timings) as call:
@@ -630,10 +660,11 @@ def main():
             })
     else:
         with session(binary, launch, env, output, "publish", timings) as call:
-            endpoint_root = str(endpoint.parent) if args.measure_publication else str(root)
-            call("provide_code_context", dict(source(endpoint), workspaceRoot=endpoint_root, fidelity="high"))
-            caller_root = str(caller.parent) if args.clr_producer_release or args.measure_publication else str(root)
-            call("provide_code_context", dict(source(caller), workspaceRoot=caller_root, fidelity="high"))
+            call("provide_code_context", dict(source(endpoint), fidelity="high"))
+            caller_request = source(caller)
+            if args.clr_producer_release:
+                caller_request["workspaceRoot"] = str(caller.parent)
+            call("provide_code_context", dict(caller_request, fidelity="high"))
     if not committed(output, "publish", caller):
         events = [
             event for event in trace_events(output, "publish") if event.get("message") in {
@@ -660,6 +691,87 @@ def main():
     if not args.jvm_inventory and len(observations) != 1:
         raise RuntimeError("Expected one CLR relationship observation")
     observation = observations[0]
+    if args.clr_verb_parity:
+        sarif = read_json(Path(enrollment["evaluated_references"]["symbols"]["path"]))
+        compiler_rows = [
+            json.loads(row["message"]["text"])
+            for run in sarif["runs"] for row in run["results"]
+            if row["ruleId"] == "CCTX0192"
+        ]
+        methods = {
+            f"Microsoft.AspNetCore.Mvc.Http{verb}Attribute": verb.upper()
+            for verb in ("Get", "Post", "Put", "Delete", "Patch", "Head", "Options")
+        }
+        if (len(compiler_rows) != len(methods)
+                or {row["type"] for row in compiler_rows} != methods.keys()):
+            raise RuntimeError("Expected one compiler receipt for each built-in CLR verb")
+        expected = {
+            (row["action_start"], row["action_end"], row["type"], methods[row["type"]])
+            for row in compiler_rows
+        }
+        selections = [
+            event for event in trace_events(output, "publish")
+            if event.get("message") == "Installed CLR endpoint method selected"
+            and Path(event["owner"]).resolve() == endpoint
+        ]
+        save(output / "clr-endpoint-selector-parity.json", selections)
+        observed = {
+            (event["action_start"], event["action_end"],
+             event["attribute_identity"], event["catalog_method"])
+            for event in selections
+            if event["attribute_identity"] == event["embedded_identity"]
+            and event["catalog_method"] == event["embedded_method"]
+            and event["action_start"] <= event["attribute_start"]
+            < event["attribute_end"] <= event["action_end"]
+        }
+        if not selections or observed != expected or any(
+            event["attribute_identity"] != event["embedded_identity"]
+            or event["catalog_method"] != event["embedded_method"] for event in selections
+        ):
+            raise RuntimeError("Production selector parity must account for all seven compiler actions")
+        checks["clr_all_builtin_selectors"] = "pass"
+        enrolled_mvc = unrelated["snapshot"]
+        action_edges = [
+            edge for edge in enrolled_mvc["edges"] if edge["relation"] == "ControllerAction"
+        ]
+        claims = enrolled_mvc.get("mvc_actions", {}).get("claims", [])
+        claimed_spans = {
+            (claim["declaration"]["start"], claim["declaration"]["end"])
+            for claim in claims if claim.get("evidence")
+            and claim["declaration"]["source_hash"] == enrolled_mvc["source_hash"]
+        }
+        if (baseline_mvc["source_hash"] != enrolled_mvc["source_hash"]
+                or baseline_mvc["edges"] != enrolled_mvc["edges"]
+                or len(action_edges) != len(methods) or len(claims) != len(methods)
+                or claimed_spans != {(start, end) for start, end, _, _ in expected}):
+            raise RuntimeError("Enrolled MVC actions differ from the ordinary edge checkpoint")
+        save(output / "mvc-built-in-parity.json", {"unenrolled": baseline_mvc, "enrolled": enrolled_mvc})
+        with session(binary, launch, env, output, "builtin-mvc-restore") as call:
+            restored = call("restore_context", source(endpoint))["_meta"]
+        if (not restored.get("restored")
+                or restored["semantic_edge_count"] != len(enrolled_mvc["edges"])):
+            raise RuntimeError("Cold restore must reuse the enrolled built-in MVC checkpoint")
+        checks["clr_builtin_mvc_edge_parity_and_restore"] = "pass"
+    if args.clr_producer_release and not new_attribute:
+        selections = [
+            event for event in trace_events(output, "publish")
+            if event.get("message") == "Installed CLR endpoint method selected"
+            and Path(event["owner"]).resolve() == endpoint
+        ]
+        save(output / "clr-endpoint-selector-parity.json", selections)
+        destination = binding["destination"]
+        if not any(
+            event["attribute_identity"] == event["embedded_identity"]
+            == "Microsoft.AspNetCore.Mvc.HttpGetAttribute"
+            and event["catalog_method"] == event["embedded_method"] == "GET"
+            and (event["action_start"], event["action_end"])
+            == (destination["start"], destination["end"])
+            and event["action_start"] <= event["attribute_start"]
+            < event["attribute_end"] <= event["action_end"]
+            for event in selections
+        ):
+            raise RuntimeError("The installed CLR selector must independently prove the embedded GET")
+        checks["clr_builtin_selector_parity"] = "pass"
     if new_attribute:
         if not any(
             event.get("message") == "Installed CLR endpoint method selected"

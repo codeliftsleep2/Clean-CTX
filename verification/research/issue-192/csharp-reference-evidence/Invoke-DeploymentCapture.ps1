@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $assembly = [IO.Path]::GetFullPath($FixtureAssembly)
-if ([IO.Path]::GetFileName($assembly) -cne 'EndpointEvidenceFixture.dll') {
+if ([IO.Path]::GetFileName($assembly) -cnotin @('EndpointEvidenceFixture.dll', 'EndpointVerbFixture.dll')) {
     throw 'Select the compiled Issue #192 endpoint fixture'
 }
 $expected = $ImageSha256.ToLowerInvariant()

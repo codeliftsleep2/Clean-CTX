@@ -121,9 +121,14 @@ try {
         knowledge_integrity_does_not_depend_on_a_legacy_response_projection = 1
         knowledge_publication_detects_index_corruption_instead_of_silently_repairing_it = 1
         issue_192_spring_semantic_members_are_scanned_once_for_combined_roles = 1
+        test_high_fidelity_autowired = 1
+        test_low_fidelity_no_autowired = 1
+        autowired_field_maps_controller_to_the_injected_service_type = 1
         spring_rest_controller_with_mappings_e2e = 1
         test_all_mapping_annotations = 1
         spring_marker_kind_from_token = 1
+        'spring_meta::tests::markers_tests::test_rest_controller_line' = 2
+        'spring_meta::tests::markers_tests::test_controller_line' = 1
         issue_192_spring_capture_detection_matches_source_only = 1
         issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin = 1
         issue_192_java_route_recipe_preserves_missing_and_competing_members = 1
@@ -432,7 +437,8 @@ try {
     $phaseDStart = Get-PhaseDSourceIdentity
     $phaseDStart | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'source-before.json') -Encoding utf8NoBOM
     $phaseDResults = foreach ($check in $phaseDChecks.GetEnumerator()) {
-        $log = Join-Path $phaseDEvidence "$($check.Key).txt"
+        $logName = $check.Key.Replace('::', '.') + '.txt'
+        $log = Join-Path $phaseDEvidence $logName
         cargo test --all-features --lib $check.Key 2>&1 | Tee-Object -FilePath $log | Out-Host
         $exitCode = $LASTEXITCODE
         $summary = @(Select-String -LiteralPath $log -Pattern '^test result: ok\. ([0-9]+) passed; 0 failed;')

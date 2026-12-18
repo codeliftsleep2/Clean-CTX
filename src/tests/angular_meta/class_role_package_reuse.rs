@@ -14,14 +14,20 @@ fn issue_192_angular_mixed_owners_share_package_observation() {
     let owner = enrolled.join("panel.ts");
     let source = r#"
 import { Component } from '@angular/core';
-import { Peer } from '../peer';
-@Component({ standalone: true, imports: [Peer] })
+import { Peer, Duplicate } from '../peer';
+@Component({ standalone: true, imports: [Peer, Duplicate] })
 export class Panel {}
 "#;
     std::fs::write(&owner, source).unwrap();
     std::fs::write(
         root.join("peer.ts"),
-        "import { Component } from '@angular/core'; @Component({standalone: true}) export class Peer {}",
+        r#"
+import { Component } from '@angular/core';
+@Component({standalone: true}) export class Peer {}
+@Component({standalone: true})
+@Component({standalone: true})
+export class Duplicate {}
+"#,
     )
     .unwrap();
     let authority = TypeScriptAuthority::capture_with_demands(
@@ -79,8 +85,62 @@ export class Panel {}
             .observation_count(),
         1
     );
-    let (_, panel_kind) = roles.select(panel).unwrap().unwrap();
+    let (panel_decorator, panel_kind) = roles.select(panel).unwrap().unwrap();
     assert_eq!(panel_kind, ClassKind::Component);
+    let duplicate = facet("Duplicate");
+    assert!(
+        !roles
+            .installed
+            .as_ref()
+            .unwrap()
+            .admits(&duplicate.declaration)
+    );
+    assert_eq!(
+        roles.declaration(&duplicate.declaration),
+        Some(ClassKind::Component)
+    );
+    assert!(matches!(
+        roles.select(duplicate),
+        Err(Refusal::CompetingProof)
+    ));
+    let projection = crate::angular_meta::module_metadata::canonical::project_selected(
+        &authority,
+        panel,
+        panel_decorator,
+        panel_kind,
+        Some(&mut roles),
+        |_| None,
+    );
+    let [edge] = projection.edges.as_slice() else {
+        panic!("only the uniquely qualified peer should produce an import edge");
+    };
+    assert_eq!(
+        edge.relation,
+        crate::layers::meta::semantic::SemanticRelation::ImportsModule
+    );
+    assert_eq!(edge.subject.name, "Panel");
+    assert_eq!(edge.object.name, "Peer");
+    assert!(edge.subject.canonical.is_some());
+    assert!(edge.object.canonical.is_some());
+    let mut embedded = RoleEvidence::new(&authority);
+    let (embedded_decorator, embedded_kind) = embedded.select(panel).unwrap().unwrap();
+    let embedded_projection = crate::angular_meta::module_metadata::canonical::project_selected(
+        &authority,
+        panel,
+        embedded_decorator,
+        embedded_kind,
+        Some(&mut embedded),
+        |_| None,
+    );
+    let [embedded_edge] = embedded_projection.edges.as_slice() else {
+        panic!("the embedded plan should produce the same single import edge");
+    };
+    assert_eq!(edge.subject.canonical, embedded_edge.subject.canonical);
+    assert_eq!(edge.object.canonical, embedded_edge.object.canonical);
+    assert_eq!(
+        serde_json::to_value(&projection.edges).unwrap(),
+        serde_json::to_value(&embedded_projection.edges).unwrap()
+    );
     assert_eq!(
         roles
             .installed_packages
