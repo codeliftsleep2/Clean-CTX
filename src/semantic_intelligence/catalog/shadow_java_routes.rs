@@ -1,5 +1,52 @@
-use super::Occurrence;
+use super::{MemberValue, Occurrence};
+use crate::semantic_intelligence::{Refusal, reconcile_equivalent_by, select_unique};
 use std::collections::HashSet;
+
+#[cfg(test)]
+impl Occurrence {
+    pub(super) fn explicit_member<'a>(
+        &'a self,
+        aliases: &'a [String],
+        equivalent_aliases: Option<fn(&MemberValue, &MemberValue) -> bool>,
+    ) -> Result<Option<&'a MemberValue>, Refusal> {
+        let values = aliases.iter().filter_map(|alias| self.members.get(alias)?.eligible_value(false));
+        reconcile_explicit_members(values, equivalent_aliases)
+    }
+}
+
+fn reconcile_explicit_members<'a>(
+    values: impl Iterator<Item = &'a MemberValue>,
+    equivalent_aliases: Option<fn(&MemberValue, &MemberValue) -> bool>,
+) -> Result<Option<&'a MemberValue>, Refusal> {
+    let mut values = values.peekable();
+    if values.peek().is_none() {
+        return Ok(None);
+    }
+    let selected = if let Some(equivalent) = equivalent_aliases {
+        reconcile_equivalent_by(values, equivalent)?
+    } else {
+        select_unique(values)?
+    };
+    match selected {
+        MemberValue::Unprojected => Err(Refusal::MissingProof),
+        _ => Ok(Some(selected)),
+    }
+}
+
+fn route_strings(value: &MemberValue) -> Option<&[String]> {
+    match value {
+        MemberValue::String(value) => Some(std::slice::from_ref(value)),
+        MemberValue::Strings(values) => Some(values),
+        _ => None,
+    }
+}
+
+fn equivalent_route_members(left: &MemberValue, right: &MemberValue) -> bool {
+    match (route_strings(left), route_strings(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => left == right,
+    }
+}
 
 pub(super) fn project_route_alternatives<'a>(
     written: &'a [String],
@@ -9,12 +56,7 @@ pub(super) fn project_route_alternatives<'a>(
 ) -> Result<(), crate::semantic_intelligence::Refusal> {
     use crate::layers::meta::http::RouteShape;
 
-    let routes = written
-        .iter()
-        .map(String::as_str)
-        .chain(written.is_empty().then_some("/"));
-    let mut seen = HashSet::new();
-    let routes = routes.filter(|route| seen.insert(*route));
+    let routes = distinct_written_routes(written);
     if let Some(prefixes) = prefixes.filter(|prefixes| prefixes.len() > 1) {
         // Preflight the fan-out before emitting candidates. The index still
         // applies its own limit to each method and arity partition.
@@ -26,19 +68,28 @@ pub(super) fn project_route_alternatives<'a>(
         for route in routes {
             let shape = RouteShape::from_written(route);
             for prefix in prefixes {
-                push(shape.clone().prefixed(prefix.clone()));
+                push(shape.prefixed(prefix));
             }
         }
     } else {
         for route in routes {
             let shape = RouteShape::from_written(route);
             push(match prefixes.and_then(|prefixes| prefixes.first()) {
-                Some(prefix) => shape.prefixed(prefix.clone()),
+                Some(prefix) => shape.prefixed(prefix),
                 None => shape,
             });
         }
     }
     Ok(())
+}
+
+pub(super) fn distinct_written_routes(written: &[String]) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    written
+        .iter()
+        .map(String::as_str)
+        .chain(written.is_empty().then_some("/"))
+        .filter(move |route| seen.insert(*route))
 }
 
 pub(super) fn merge_written_route<'a>(
@@ -50,33 +101,50 @@ pub(super) fn merge_written_route<'a>(
     }
 }
 
+#[cfg(test)]
 pub(super) fn select_written_route<'a>(
     occurrence: &'a Occurrence,
+    recipe: &'a crate::layers::meta::http::EndpointRecipe,
+) -> Option<&'a [String]> {
+    select_written_route_with_count(recipe, explicit_member_count(occurrence), |name| {
+        occurrence.members.get(name)
+    })
+}
+
+pub(super) fn explicit_member_count(occurrence: &Occurrence) -> usize {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|work| work.jvm_explicit_member_scans += 1);
+    occurrence.members.values().filter(|member| member.explicit).count()
+}
+
+pub(super) fn select_written_route_with_count<'a>(
     recipe: &crate::layers::meta::http::EndpointRecipe,
+    explicit_count: usize,
+    mut read: impl FnMut(&str) -> Option<&'a super::Member>,
 ) -> Option<&'a [String]> {
     let members = &recipe.path_members;
-    if occurrence
-        .members
-        .iter()
-        .any(|(name, member)| member.explicit && !members.contains(name))
-    {
-        return None;
-    }
-    let mut explicit = members
-        .iter()
-        .filter_map(|name| occurrence.members.get(name))
-        .filter(|member| member.explicit);
-    if let Some(member) = explicit.next() {
-        return (!member.values.is_empty()
-            && explicit
-                .all(|other| recipe.allow_equal_path_aliases && other.values == member.values))
-        .then_some(member.values.as_slice());
+    // Admitted recipes contain unique aliases. Count recognized explicit
+    // members to confirm that the recipe accounts for the whole occurrence.
+    if explicit_count != 0 {
+        let equivalent = recipe.allow_equal_path_aliases
+            .then_some(equivalent_route_members as fn(&MemberValue, &MemberValue) -> bool);
+        let mut recognized = 0;
+        let values = members
+            .iter()
+            .filter_map(|name| read(name)?.eligible_value(false))
+            .inspect(|_| recognized += 1);
+        let value = reconcile_explicit_members(values, equivalent).ok()??;
+        if recognized != explicit_count {
+            return None;
+        }
+        let values = route_strings(value)?;
+        return (!values.is_empty()).then_some(values);
     }
     (recipe.empty_default_path
         && members.iter().all(|name| {
-            occurrence.members.get(name).is_some_and(|member| {
-                member.values.is_empty()
-                    || matches!(member.values.as_slice(), [value] if value.is_empty())
+            read(name).and_then(|member| member.eligible_value(true)).is_some_and(|member| {
+                route_strings(member).is_some_and(|values|
+                    values.is_empty() || matches!(values, [value] if value.is_empty()))
             })
         }))
     .then_some(&[])

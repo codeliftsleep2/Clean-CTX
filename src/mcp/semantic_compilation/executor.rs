@@ -59,6 +59,8 @@ impl SemanticCompilerExecutor {
         let _ = documents;
         #[cfg(feature = "angular")]
         let installed_roles = std::sync::OnceLock::new();
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        let installed_clr_roles = std::sync::OnceLock::new();
         #[cfg(test)]
         self.full_semantic_parses
             .fetch_add(jobs.len(), std::sync::atomic::Ordering::SeqCst);
@@ -100,6 +102,14 @@ impl SemanticCompilerExecutor {
                                 installed_roles
                                     .get_or_init(|| shadow::installed_role_plan(owner, documents))
                                     .clone()
+                            },
+                            #[cfg(all(feature = "angular", feature = "csharp"))]
+                            |owner| {
+                                use crate::semantic_intelligence::catalog::shadow;
+                                if !shadow::is_clr_role_enrolled(owner) {
+                                    return None;
+                                }
+                                installed_clr_roles.get_or_init(|| shadow::installed_clr_role_plan(owner, documents)).clone()
                             },
                         )
                     }))

@@ -10,6 +10,9 @@ use std::{
 pub(super) struct Reader {
     scope: crate::workspace::scope::WorkspaceScope,
     class_roles_enrolled: bool,
+    members_enrolled: bool,
+    #[cfg(feature = "csharp")]
+    clr_roles_enrolled: (bool, bool),
     #[cfg(feature = "csharp")]
     mvc_actions: Option<super::MvcActionEnrollment>,
     source: Source,
@@ -53,6 +56,12 @@ impl Reader {
         let initial = Arc::new(enrollment(profile)?);
         let scope = initial.scope.clone();
         let class_roles_enrolled = initial.active.plan.declares_classification(super::SLOT);
+        let members_enrolled = initial.active.plan.member_revision().is_some();
+        #[cfg(feature = "csharp")]
+        let clr_roles_enrolled = (
+            initial.active.plan.native_type_revision(super::super::CLR_BASE_SLOT).is_some(),
+            initial.active.plan.native_type_revision(super::super::CLR_ATTRIBUTE_SLOT).is_some(),
+        );
         #[cfg(feature = "csharp")]
         let mvc_actions = initial
             .mvc_actions
@@ -79,6 +88,9 @@ impl Reader {
             scope,
             source,
             class_roles_enrolled,
+            members_enrolled,
+            #[cfg(feature = "csharp")]
+            clr_roles_enrolled,
             #[cfg(feature = "csharp")]
             mvc_actions,
         })
@@ -144,6 +156,24 @@ impl Reader {
         owner: &str,
     ) -> Option<&crate::workspace::scope::WorkspaceScope> {
         (self.class_roles_enrolled && self.admits(owner)).then_some(&self.scope)
+    }
+
+    pub(super) fn projection_scope(
+        &self,
+        owner: &str,
+    ) -> Option<&crate::workspace::scope::WorkspaceScope> {
+        ((self.class_roles_enrolled || self.members_enrolled) && self.admits(owner))
+            .then_some(&self.scope)
+    }
+
+    pub(super) fn members_enrolled(&self) -> bool {
+        self.members_enrolled
+    }
+
+    #[cfg(feature = "csharp")]
+    pub(super) fn clr_role_scope(&self, owner: &str) -> Option<(&crate::workspace::scope::WorkspaceScope, (bool, bool))> {
+        let (base, attribute) = self.clr_roles_enrolled;
+        ((base || attribute) && self.admits(owner)).then_some((&self.scope, self.clr_roles_enrolled))
     }
 
     pub(super) fn activation_dependencies(

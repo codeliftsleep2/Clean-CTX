@@ -1,0 +1,9 @@
+[
+  {"export": "CanActivateFn", "role": {"entry": "@angular/router", "kind": "Guard"}},
+  {"export": "CanMatchFn", "role": {"entry": "@angular/router", "kind": "Guard"}},
+  {"export": "ResolveFn", "role": {"entry": "@angular/router", "kind": "Resolver"}},
+  {
+    "export": "HttpInterceptorFn",
+    "role": {"entry": "@angular/common/http", "kind": "Interceptor", "package": "@angular/common"}
+  }
+]

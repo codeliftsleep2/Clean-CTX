@@ -25,20 +25,18 @@ pub fn extract_signalr(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
     let mut lines = Vec::new();
 
     // Detect Hub class
-    let is_hub = class_source.contains(": Hub<") || class_source.contains(": Hub");
-
-    if !is_hub {
+    if !class_source.contains(super::detect::written_hub_base()) {
         return None;
     }
 
     // Extract class name
-    let class_name = extract_class_name(class_source)?;
+    let class_name = super::written_operands::class_name(class_source)?;
 
     // Extract client interface (if Hub<T> where T is the client interface)
     let client_interface = extract_client_interface(class_source);
 
     // Emit Hub marker
-    lines.push(build_hub_line(&class_name, client_interface.as_deref()));
+    lines.push(build_hub_line(class_name, client_interface));
 
     // Extract hub methods
     if fidelity != Fidelity::Low {
@@ -57,133 +55,74 @@ pub fn extract_signalr(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
     }
 }
 
-/// Extract the class name from a class declaration.
-fn extract_class_name(source: &str) -> Option<String> {
-    let patterns = [
-        "public class ",
-        "internal class ",
-        "private class ",
-        "protected class ",
-        "class ",
-    ];
-
-    for pattern in &patterns {
-        if let Some(pos) = source.find(pattern) {
-            let start = pos + pattern.len();
-            let rest = &source[start..];
-            let end = rest
-                .find(|c: char| c == ':' || c == '<' || c.is_whitespace() || c == '{')
-                .unwrap_or(rest.len());
-            let name = rest[..end].trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
-            }
-        }
-    }
-
-    None
+/// Extract client interface from `Hub<T>` generic parameter.
+fn extract_client_interface(source: &str) -> Option<&str> {
+    let base = super::detect::written_hub_base();
+    let arguments = source
+        .match_indices(base)
+        .find_map(|(start, _)| source[start + base.len()..].strip_prefix('<'))?;
+    let (interface, _) = super::written_operands::type_list_tail(arguments)?;
+    let untyped = base.rsplit_once(' ')?.1;
+    (!interface.is_empty() && interface != untyped).then_some(interface)
 }
 
-/// Extract client interface from `Hub<T>` generic parameter.
-fn extract_client_interface(source: &str) -> Option<String> {
-    // Match `: Hub<IClientInterface>` or `: Hub<IClientInterface>`
-    if let Some(pos) = source.find(": Hub<") {
-        let start = pos + ": Hub<".len();
-        let rest = &source[start..];
+// Written compatibility signatures. Marker and edge consumers retain their own
+// lifecycle exclusions and qualification rules.
+fn written_public_signatures(
+    source: &str,
+) -> impl Iterator<Item = (&str, &str, &str, &str)> {
+    source
+        .match_indices("public ")
+        .filter_map(move |(start, prefix)| {
+            let rest = &source[start + prefix.len()..];
+            let (signature, parameters) = rest.split_once('(')?;
+            let name = signature.split_whitespace().last().unwrap_or("");
+            Some((name, signature, parameters, rest))
+        })
+}
 
-        if let Some(generic_end) = rest.find('>') {
-            let interface = rest[..generic_end].trim().to_string();
-            // Skip if it's just "Hub" (non-generic)
-            if interface != "Hub" && !interface.is_empty() {
-                return Some(interface);
-            }
-        }
-    }
-
-    None
+#[cfg(feature = "csharp")]
+pub(super) fn written_edge_methods(source: &str) -> impl Iterator<Item = &str> {
+    let exclusions = &reference().edge_excluded_method_prefixes;
+    written_public_signatures(source).filter_map(move |(name, _, _, _)| {
+        (!name.is_empty() && !exclusions.iter().any(|prefix| name.starts_with(*prefix)))
+            .then_some(name)
+    })
 }
 
 /// Extract hub methods with client invocations.
-#[allow(unused_variables)]
-fn extract_hub_methods(class_source: &str, fidelity: Fidelity) -> Vec<String> {
+fn extract_hub_methods(class_source: &str, _fidelity: Fidelity) -> Vec<String> {
     let mut methods = Vec::new();
-
-    // Look for public methods (hub methods)
-    let mut search_start = 0;
-    while let Some(pos) = class_source[search_start..].find("public ") {
-        let actual_pos = search_start + pos;
-        let rest = &class_source[actual_pos + "public ".len()..];
-
-        // Find method signature
-        if let Some(paren_pos) = rest.find('(') {
-            let signature = &rest[..paren_pos];
-            let params_str = &rest[paren_pos + 1..];
-
-            // Find closing paren
-            if let Some(close_paren) = params_str.find(')') {
-                let params = params_str[..close_paren].to_string();
-
-                // Extract method name (last word before '(')
-                let method_name = signature
-                    .split_whitespace()
-                    .last()
-                    .unwrap_or("")
-                    .to_string();
-
-                // Skip if it's a lifecycle method (handled separately)
-                if method_name == "OnConnectedAsync" || method_name == "OnDisconnectedAsync" {
-                    search_start = actual_pos + 1;
-                    continue;
-                }
-
-                // Extract return type
-                let return_type = if signature.contains(' ') {
-                    let parts: Vec<&str> = signature.trim().rsplitn(2, ' ').collect();
-                    if parts.len() == 2 {
-                        Some(parts[0].trim().to_string())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-
-                // Detect client invocation target
-                let target = detect_client_target(class_source, &method_name);
-
-                // Check if streaming
-                let is_streaming = return_type
-                    .as_ref()
-                    .map(|rt| rt.contains("ChannelReader") || rt.contains("IAsyncEnumerable"))
-                    .unwrap_or(false);
-
-                if is_streaming {
-                    let stream_type = return_type.unwrap_or_default();
-                    methods.push(build_stream_line(&method_name, &stream_type));
-                } else if let Some(client_target) = target {
-                    methods.push(build_hub_method_line(&method_name, &params, &client_target));
-                }
-
-                // Extract group management
-                methods.extend(extract_group_operations(rest, &method_name));
-
-                // Extract user targeting
-                methods.extend(extract_user_operations(rest, &method_name));
-            }
+    let profile = reference();
+    for (name, signature, parameters, rest) in written_public_signatures(class_source) {
+        let Some((parameters, _)) = parameters.split_once(')') else {
+            continue;
+        };
+        if profile.connection_events.contains(&name) {
+            continue;
         }
-
-        search_start = actual_pos + 1;
+        let return_type = signature
+            .trim()
+            .rsplit_once(' ')
+            .map(|(kind, _)| kind.trim());
+        if let Some(stream_type) = return_type.filter(|kind| {
+            profile.stream_return_types.iter().any(|token| kind.contains(*token))
+        })
+        {
+            methods.push(build_stream_line(name, stream_type));
+        } else if let Some(target) = detect_client_target(class_source) {
+            methods.push(build_hub_method_line(name, parameters, &target));
+        }
+        methods.extend(extract_group_operations(rest));
+        methods.extend(extract_user_operations(rest));
     }
-
     methods
 }
 
 /// Detect client invocation target (e.g., `Clients.All`, `Clients.Caller`, `Clients.User(id)`).
-#[allow(unused_variables)]
-fn detect_client_target(method_body: &str, method_name: &str) -> Option<String> {
+fn detect_client_target(method_body: &str) -> Option<String> {
     // Look for `Clients.` patterns
-    if let Some(pos) = method_body.find("Clients.") {
-        let rest = &method_body[pos + "Clients.".len()..];
+    if let Some((_, rest)) = method_body.split_once(reference().clients) {
 
         // Extract until ';' or newline
         let end = rest
@@ -200,17 +139,15 @@ fn detect_client_target(method_body: &str, method_name: &str) -> Option<String> 
 }
 
 /// Extract group management operations within a method.
-#[allow(unused_variables)]
-fn extract_group_operations(method_body: &str, method_name: &str) -> Vec<String> {
+fn extract_group_operations(method_body: &str) -> Vec<String> {
     let mut groups = Vec::new();
 
     // Look for `Groups.AddToGroupAsync` or `Groups.RemoveFromGroupAsync`
-    if method_body.contains("Groups.AddToGroupAsync")
-        || method_body.contains("Groups.RemoveFromGroupAsync")
+    let reference = reference();
+    if reference.group_operations.iter().any(|pattern| method_body.contains(*pattern))
     {
         // Extract group name (simplified)
-        if let Some(pos) = method_body.find("Groups.") {
-            let rest = &method_body[pos + "Groups.".len()..];
+        if let Some((_, rest)) = method_body.split_once(reference.groups) {
             if let Some(semicolon) = rest.find(';') {
                 let operation = rest[..semicolon].trim().to_string();
                 if let Some(group_name) = extract_group_name(&operation) {
@@ -237,19 +174,14 @@ fn extract_group_name(operation: &str) -> Option<String> {
 }
 
 /// Extract user targeting operations within a method.
-#[allow(unused_variables)]
-fn extract_user_operations(method_body: &str, method_name: &str) -> Vec<String> {
+fn extract_user_operations(method_body: &str) -> Vec<String> {
     let mut users = Vec::new();
 
     // Look for `Clients.User(userId)`
-    if method_body.contains("Clients.User(") {
-        if let Some(pos) = method_body.find("Clients.User(") {
-            let rest = &method_body[pos + "Clients.User(".len()..];
-            if let Some(close_paren) = rest.find(')') {
-                let user_id = rest[..close_paren].trim().to_string();
-                users.push(build_user_line(&user_id));
-            }
-        }
+    if let Some((_, rest)) = method_body.split_once(reference().user)
+        && let Some((user_id, _)) = rest.split_once(')')
+    {
+        users.push(build_user_line(user_id.trim()));
     }
 
     users
@@ -257,17 +189,45 @@ fn extract_user_operations(method_body: &str, method_name: &str) -> Vec<String> 
 
 /// Extract connection lifecycle events.
 fn extract_connection_events(class_source: &str) -> Vec<String> {
-    let mut events = Vec::new();
+    reference()
+        .connection_events
+        .iter()
+        .copied()
+        .filter(|name| class_source.contains(*name))
+        .map(build_connection_line)
+        .collect()
+}
 
-    if class_source.contains("OnConnectedAsync") {
-        events.push(build_connection_line("OnConnectedAsync"));
-    }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenReference<'a> {
+    clients: &'a str,
+    groups: &'a str,
+    #[serde(borrow)]
+    group_operations: Vec<&'a str>,
+    user: &'a str,
+    #[serde(borrow)]
+    connection_events: Vec<&'a str>,
+    #[serde(borrow)]
+    stream_return_types: Vec<&'a str>,
+    #[serde(borrow)]
+    edge_excluded_method_prefixes: Vec<&'a str>,
+}
 
-    if class_source.contains("OnDisconnectedAsync") {
-        events.push(build_connection_line("OnDisconnectedAsync"));
-    }
-
-    events
+fn reference() -> &'static WrittenReference<'static> {
+    static REFERENCE: std::sync::OnceLock<WrittenReference<'static>> = std::sync::OnceLock::new();
+    REFERENCE.get_or_init(|| {
+        let profile: WrittenReference<'_> =
+            serde_json::from_str(include_str!("signalr-reference.json"))
+                .expect("valid SignalR written reference");
+        assert!(
+            profile.stream_return_types.iter()
+                .chain(&profile.edge_excluded_method_prefixes)
+                .all(|pattern| !pattern.is_empty()),
+            "SignalR written method patterns must be nonempty"
+        );
+        profile
+    })
 }
 
 #[cfg(test)]

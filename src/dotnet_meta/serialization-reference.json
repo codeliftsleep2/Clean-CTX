@@ -1,0 +1,7 @@
+{
+  "property_name": "[JsonPropertyName",
+  "converter": "[JsonConverter",
+  "data_member": "[DataMember]",
+  "serializable": "[Serializable]",
+  "other_attributes": ["[JsonIgnore]", "[JsonConverter]", "[IgnoreDataMember]"]
+}

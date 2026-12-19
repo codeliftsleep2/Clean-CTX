@@ -37,6 +37,8 @@ pub(crate) fn compile_source_artifact(
         None,
         #[cfg(feature = "angular")]
         |_| None,
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        |_| None,
     )
 }
 
@@ -50,6 +52,7 @@ pub(crate) fn compile_source_artifact_in_operation(
     ) -> Option<
         crate::angular_meta::class_role_authority::InstalledRolePlan,
     >,
+    #[cfg(all(feature = "angular", feature = "csharp"))] installed_clr_roles: impl FnOnce(&str) -> Option<crate::dotnet_meta::semantic::InstalledClrRolePlan>,
 ) -> Result<SemanticCompilationArtifact, crate::error::CleanCtxError> {
     #[cfg(test)]
     if let Ok(injected) = TEST_INJECTED_IR_FAILURE.lock()
@@ -143,6 +146,11 @@ pub(crate) fn compile_source_artifact_in_operation(
     if let Some(authority) = request.csharp_authority {
         compiler.set_csharp_declaration_authority(authority.to_vec());
     }
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    if extension == "cs" {
+        compiler.installed_clr_roles = installed_clr_roles(request.canonical_owner)
+            .filter(|roles| roles.scope.admits(request.canonical_owner));
+    }
     #[cfg(feature = "angular")]
     if compiler
         .typescript_authority
@@ -155,6 +163,26 @@ pub(crate) fn compile_source_artifact_in_operation(
     {
         compiler.installed_angular_roles = installed_roles(request.canonical_owner)
             .filter(|roles| roles.scope.admits(request.canonical_owner));
+        if let (Some(roles), Some(authority)) = (
+            compiler.installed_angular_roles.as_ref(),
+            compiler.typescript_authority.as_mut(),
+        ) {
+            let fields = roles.uncovered_fields(authority, request.source);
+            if !fields.is_empty()
+                && let Some(extended) = authority.recapture_with_fields(
+                    request.source,
+                    request.authorized_roots,
+                    request.typescript_project,
+                    &fields,
+                    operation.clone(),
+                )
+                && crate::semantic_intelligence::catalog::shadow::compatible_extension(
+                    authority, &extended,
+                )
+            {
+                *authority = extended;
+            }
+        }
     }
 
     match extension {

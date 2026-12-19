@@ -120,9 +120,25 @@ fn issue_192_durable_http_empty_partition_retires_only_subscribers_and_rolls_bac
             &first_id,
             1,
             "messaging",
-            [Ok((other_domain.clone(), "old"))],
+            [
+                Ok((other_domain.clone(), "old")),
+                Ok((other_domain.clone(), "old")),
+            ],
         )
         .unwrap();
+    let conflicting = store.replace_partition_subscriptions(
+        &first_id,
+        1,
+        "messaging",
+        [
+            Ok((other_domain.clone(), "new")),
+            Ok((other_domain.clone(), "other")),
+        ],
+    );
+    assert_eq!(
+        conflicting.unwrap_err().to_string(),
+        "Competing revisions for one partition subscription"
+    );
     let wrong_domain =
         crate::layers::meta::semantic_partition::subscription_key("http", &"fixture").unwrap();
     assert!(

@@ -217,20 +217,10 @@ fn resolve_bound_facet_role<'a, Claim: Eq>(
 ) -> Result<Resolved<'a, Claim>, Refusal> {
     use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 
-    let operation = packages.operation;
-    let authority = operation.authority();
-    let owner = &facet.declaration;
-    if !authority
-        .declaration_facets
-        .get(facet_index)
-        .is_some_and(|retained| std::ptr::eq(retained, facet))
-    {
-        return Err(Refusal::MissingProof);
-    }
-    let decorator = facet
-        .decorators
-        .get(decorator_index)
-        .ok_or(Refusal::MissingProof)?;
+    let bound = packages
+        .operation
+        .bind_decorator(facet_index, facet, decorator_index)?;
+    let decorator = bound.decorator();
     let endpoint = match &decorator.callee.value {
         ExpressionValue::Reference(Resolution::Resolved(endpoint)) => endpoint,
         ExpressionValue::Reference(Resolution::Ambiguous(_)) => {
@@ -239,16 +229,25 @@ fn resolve_bound_facet_role<'a, Claim: Eq>(
         _ => return Err(Refusal::MissingProof),
     };
     let observation = packages.observation(endpoint)?;
-    let mut booleans = std::collections::BTreeMap::new();
+    let mut literals = std::collections::BTreeMap::new();
     resolve_role_claim(plan, endpoint, |atom| {
         role_evidence(atom, endpoint, observation, |property| {
-            if let Some(observed) = booleans.get(property).copied() {
+            if let Some(observed) = literals.get(property).copied() {
                 return observed;
             }
-            let proof = operation.written_boolean(owner, decorator, property, true);
-            observe(property, proof);
-            let observed = proof.unwrap_or(Evidence::Unknown);
-            booleans.insert(property.to_owned(), observed);
+            let proof = bound.written_literal(property);
+            observe(
+                property,
+                proof.map(|field| {
+                    if field.is_some() {
+                        Evidence::Proved
+                    } else {
+                        Evidence::Unknown
+                    }
+                }),
+            );
+            let observed = proof.ok().flatten();
+            literals.insert(property.to_owned(), observed);
             observed
         })
     })

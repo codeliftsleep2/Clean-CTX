@@ -1,0 +1,204 @@
+{
+  "schema": 1,
+  "operator_abi": 1,
+  "namespace": "dotnet",
+  "revision": 1,
+  "descriptors": [
+    {
+      "name": "dotnet:base-role",
+      "revision": 1,
+      "cardinality": "unique_per_slot",
+      "output": "native_type_classification",
+      "subject": "declaration"
+    },
+    {
+      "name": "dotnet:attribute-role",
+      "revision": 1,
+      "cardinality": "unique_per_slot",
+      "output": "native_type_classification",
+      "subject": "declaration"
+    }
+  ],
+  "rules": [
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:base-role",
+      "export": "Microsoft.EntityFrameworkCore.DbContext",
+      "id": "Microsoft.EntityFrameworkCore.DbContext",
+      "claim": "db_context",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:base-role",
+      "export": "AutoMapper.Profile",
+      "id": "AutoMapper.Profile",
+      "claim": "mapping_profile",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:base-role",
+      "export": "Microsoft.AspNetCore.SignalR.Hub",
+      "id": "Microsoft.AspNetCore.SignalR.Hub",
+      "claim": "hub",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ],
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 1,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:base-role",
+      "export": "Microsoft.AspNetCore.Mvc.Controller",
+      "id": "Microsoft.AspNetCore.Mvc.Controller",
+      "claim": "controller",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:base-role",
+      "export": "Microsoft.AspNetCore.Mvc.ControllerBase",
+      "id": "Microsoft.AspNetCore.Mvc.ControllerBase",
+      "claim": "controller",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:attribute-role",
+      "export": "Microsoft.AspNetCore.Mvc.ApiControllerAttribute",
+      "id": "Microsoft.AspNetCore.Mvc.ApiControllerAttribute",
+      "claim": "controller",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:attribute-role",
+      "export": "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+      "id": "Microsoft.AspNetCore.Mvc.ControllerAttribute",
+      "claim": "controller",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:attribute-role",
+      "export": "Microsoft.AspNetCore.Mvc.RouteAttribute",
+      "id": "Microsoft.AspNetCore.Mvc.RouteAttribute",
+      "claim": "route",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    },
+    {
+      "native_package": "clr:known-external",
+      "descriptor_revision": 1,
+      "descriptor": "dotnet:attribute-role",
+      "export": "Microsoft.VisualStudio.TestTools.UnitTesting.TestClassAttribute",
+      "id": "Microsoft.VisualStudio.TestTools.UnitTesting.TestClassAttribute",
+      "claim": "test_class",
+      "recognition": [
+        [
+          {
+            "negated": false,
+            "atom": {
+              "value": 0,
+              "kind": "native_arity"
+            }
+          }
+        ]
+      ]
+    }
+  ]
+}

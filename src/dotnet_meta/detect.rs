@@ -21,96 +21,133 @@ use streaming_iterator::StreamingIterator;
 use tree_sitter::{Parser, Query, QueryCursor};
 
 use crate::compression::language::safe_csharp_language;
+use super::semantic::aspnet_http_profile::detection_signals as aspnet_detection_signals;
 
-/// Strong .NET framework signals. A single match anywhere in the source
-/// is enough to consider the file a .NET framework file.
-const STRONG_SIGNALS: &[&str] = &[
-    // MSTest
-    "[TestClass]",
-    "[TestMethod]",
-    "[DataTestMethod]",
-    // ASP.NET Core
-    "[ApiController]",
-    "[Route(",
-    "[HttpGet(",
-    "[HttpPost(",
-    "[HttpPut(",
-    "[HttpDelete(",
-    "[HttpPatch(",
-    "[Authorize]",
-    "[AllowAnonymous]",
-    ": ControllerBase",
-    ": Controller",
-    // EF Core
-    ": DbContext",
-    "DbSet<",
-    "[Key]",
-    "[ForeignKey(",
-    "[Table(",
-    "[Column(",
-    "[Required]",
-    "[StringLength(",
-    // AutoMapper
-    ": Profile",
-    "CreateMap<",
-    // SignalR
-    ": Hub",
-    "IHubContext<",
-    "HubCallerContext",
-    // FluentValidation
-    "AbstractValidator<",
-    // Identity
-    "UserManager<",
-    "SignInManager<",
-    "IdentityUser",
-    "IdentityRole",
-    // Caching
-    "IMemoryCache",
-    "IDistributedCache",
-    "[ResponseCache",
-    // Background Jobs
-    "BackgroundJob",
-    "RecurringJob",
-    // Logging
-    "ILogger<",
-    "ILoggerFactory",
-    // DI
-    "AddScoped<",
-    "AddSingleton<",
-    "AddTransient<",
-    "AddDbContext<",
-    // JWT
-    "AddAuthentication",
-    "AddJwtBearer",
-    // OpenTelemetry / Metrics
-    "AddOpenTelemetry",
-    "AddApplicationInsights",
-];
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DetectionReference<'a> {
+    #[serde(borrow)]
+    signals: Vec<&'a str>,
+    #[serde(borrow)]
+    registrations: Vec<&'a str>,
+    #[serde(borrow)]
+    mapping: WrittenMapping<'a>,
+    hub_base: &'a str,
+    pub(super) in_memory_cache: &'a str,
+    pub(super) distributed_cache: &'a str,
+    pub(super) response_cache: &'a str,
+    #[serde(borrow)]
+    pub(super) jobs: Vec<&'a str>,
+    pub(super) logger_factory: &'a str,
+    #[serde(borrow)]
+    pub(super) jwt: RegistrationMarker<'a>,
+    #[serde(borrow)]
+    pub(super) telemetry: Vec<RegistrationMarker<'a>>,
+    #[serde(borrow)]
+    generic_markers: GenericMarkers<'a>,
+    #[serde(borrow)]
+    ef: WrittenEf<'a>,
+    #[serde(borrow)]
+    attributes: Vec<&'a str>,
+    #[serde(borrow)]
+    bases: Vec<&'a str>,
+}
 
-/// .NET-specific attribute names that we treat as a strong signal
-/// of a .NET framework file. A single match anywhere in the source
-/// is enough to consider the file .NET.
-const STRONG_C_SHARP_ATTRIBUTES: &[&str] = &[
-    "TestClass",
-    "TestMethod",
-    "DataTestMethod",
-    "ApiController",
-    "Route",
-    "HttpGet",
-    "HttpPost",
-    "HttpPut",
-    "HttpDelete",
-    "HttpPatch",
-    "Authorize",
-    "AllowAnonymous",
-    "Key",
-    "ForeignKey",
-    "Table",
-    "Column",
-    "Required",
-    "StringLength",
-    "ResponseCache",
-];
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RegistrationMarker<'a> {
+    registration: &'a str,
+    pub(super) marker: &'a str,
+}
+
+impl RegistrationMarker<'_> {
+    pub(super) fn matches_written(&self, source: &str) -> bool {
+        source.contains(self.marker) || source.contains(self.registration)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GenericMarkers<'a> {
+    pub(super) validator: &'a str,
+    #[serde(borrow)]
+    pub(super) identity: Vec<&'a str>,
+    pub(super) logger: &'a str,
+}
+
+pub(super) fn generic_markers() -> &'static GenericMarkers<'static> {
+    &reference().generic_markers
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WrittenMapping<'a> {
+    pub(super) profile: &'a str,
+    pub(super) create: &'a str,
+    pub(super) projection: &'a str,
+    pub(super) member: &'a str,
+    pub(super) ignore: &'a str,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WrittenEf<'a> {
+    pub(super) context: &'a str,
+    pub(super) set: &'a str,
+    pub(super) model: &'a str,
+    pub(super) entity: &'a str,
+    pub(super) key: &'a str,
+}
+
+pub(super) fn written_ef() -> &'static WrittenEf<'static> {
+    &reference().ef
+}
+
+pub(super) fn written_mapping() -> &'static WrittenMapping<'static> {
+    &reference().mapping
+}
+
+pub(super) fn written_hub_base() -> &'static str {
+    reference().hub_base
+}
+
+pub(super) fn written_registration_prefixes() -> &'static [&'static str] {
+    &reference().registrations
+}
+
+pub(super) fn reference() -> &'static DetectionReference<'static> {
+    static REFERENCE: std::sync::OnceLock<DetectionReference<'static>> =
+        std::sync::OnceLock::new();
+    REFERENCE.get_or_init(|| {
+        serde_json::from_str(include_str!("detection-reference.json"))
+            .expect("valid .NET detection reference")
+    })
+}
+
+struct AttributeDetection {
+    names: std::collections::BTreeSet<&'static str>,
+    #[cfg(feature = "dotnet")]
+    written_patterns: Vec<String>,
+}
+
+fn attribute_detection() -> &'static AttributeDetection {
+    static ATTRIBUTES: std::sync::OnceLock<AttributeDetection> = std::sync::OnceLock::new();
+    ATTRIBUTES.get_or_init(|| {
+        let names: std::collections::BTreeSet<_> = super::testing::detection_attributes()
+            .filter_map(|pattern| pattern.strip_prefix('[')?.strip_suffix(']'))
+            .chain(reference().attributes.iter().copied())
+            .chain(aspnet_detection_signals().map(|(attribute, _)| attribute))
+            .collect();
+        AttributeDetection {
+            #[cfg(feature = "dotnet")]
+            written_patterns: names
+                .iter()
+                .flat_map(|attribute| [format!("[{attribute}]"), format!("[{attribute}(")])
+                .collect(),
+            names,
+        }
+    })
+}
 
 /// Tree-sitter query to find attribute nodes in C# AST.
 /// In the C# tree-sitter grammar, attributes are represented as
@@ -122,16 +159,6 @@ const CS_ATTRIBUTE_QUERY: &str = r#"
 "#;
 static COMPILED_CS_ATTRIBUTE_QUERY: std::sync::OnceLock<Result<Query, tree_sitter::QueryError>> =
     std::sync::OnceLock::new();
-
-/// .NET-specific base class signals that we treat as strong indicators
-/// of a .NET framework file.
-const STRONG_BASE_CLASSES: &[&str] = &[
-    "ControllerBase",
-    "Controller",
-    "DbContext",
-    "Hub",
-    "Profile",
-];
 
 /// Tree-sitter query to find class declarations with base types in C# AST.
 /// Captures only the base type's name (not the entire class declaration).
@@ -194,14 +221,10 @@ pub(crate) fn is_dotnet_file_with_regions(
 
     // The AST detector additionally recognizes parameterless attributes such
     // as `[HttpGet]`; the fallback table contains only their argument forms.
-    STRONG_C_SHARP_ATTRIBUTES.iter().any(|attribute| {
-        [format!("[{attribute}]"), format!("[{attribute}(")]
-            .iter()
-            .any(|signal| {
-                source
-                    .match_indices(signal)
-                    .any(|(position, _)| !lexical_regions.contains(position))
-            })
+    attribute_detection().written_patterns.iter().any(|signal| {
+        source
+            .match_indices(signal.as_str())
+            .any(|(position, _)| !lexical_regions.contains(position))
     })
 }
 
@@ -243,14 +266,13 @@ fn ast_based_dotnet_detect(source: &str) -> bool {
 
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
+    let attributes = &attribute_detection().names;
 
     while let Some(mat) = matches.next() {
         for capture in mat.captures.iter() {
             if let Ok(attr_text) = capture.node.utf8_text(source.as_bytes()) {
-                for strong_attr in STRONG_C_SHARP_ATTRIBUTES {
-                    if attr_text == *strong_attr {
-                        return true;
-                    }
+                if attributes.contains(attr_text) {
+                    return true;
                 }
             }
         }
@@ -270,10 +292,8 @@ fn ast_based_dotnet_detect(source: &str) -> bool {
     while let Some(mat) = base_matches.next() {
         for capture in mat.captures.iter() {
             if let Ok(base_text) = capture.node.utf8_text(source.as_bytes()) {
-                for strong_base in STRONG_BASE_CLASSES {
-                    if base_text == *strong_base {
-                        return true;
-                    }
+                if reference().bases.contains(&base_text) {
+                    return true;
                 }
             }
         }
@@ -285,12 +305,29 @@ fn ast_based_dotnet_detect(source: &str) -> bool {
 /// Original string-based .NET detection (fallback).
 /// This is the pre-A-11 implementation kept for backward compatibility.
 fn string_based_dotnet_detect(source: &str) -> bool {
-    for signal in STRONG_SIGNALS {
-        if source.contains(signal) {
-            return true;
-        }
-    }
-    false
+    let generic = generic_markers();
+    let profile = reference();
+    super::testing::detection_attributes()
+        .chain(profile.signals.iter().copied())
+        .chain([
+            profile.in_memory_cache,
+            profile.distributed_cache,
+            profile.response_cache,
+            profile.logger_factory,
+        ])
+        .chain(profile.jobs.iter().copied())
+        .chain(
+            std::iter::once(&profile.jwt)
+                .chain(&profile.telemetry)
+                .map(|entry| entry.registration),
+        )
+        .chain(written_registration_prefixes().iter().copied())
+        .chain(aspnet_detection_signals().map(|(_, prefix)| prefix))
+        .chain([generic.validator, generic.logger])
+        .chain(generic.identity.iter().copied())
+        .chain([written_mapping().profile, written_mapping().create, written_hub_base()])
+        .chain([written_ef().context, written_ef().set, written_ef().key])
+        .any(|signal| source.contains(signal))
 }
 
 #[cfg(all(test, feature = "dotnet"))]

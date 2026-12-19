@@ -3,7 +3,8 @@ use crate::compression::Fidelity;
 
 #[test]
 fn semantic_http_reference_compiler_refuses_invalid_or_duplicate_mappings() {
-    use crate::layers::meta::http::{Method, compile_reference};
+    use crate::layers::meta::http::Method;
+    use crate::semantic_intelligence::compile_reference;
 
     let compile = |source: &'static str| {
         compile_reference(source, |(identity, method): (&str, &str)| {

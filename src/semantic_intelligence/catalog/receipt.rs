@@ -2,7 +2,7 @@
 #[cfg(test)]
 use super::{Atom, Evidence, Plan};
 #[cfg(feature = "csharp")]
-use super::{ClassificationRevision, EndpointDefinitions, Error, model::HttpRoutePolicy};
+use super::{ClassificationRevision, ProjectionDefinitions, Error, model::HttpRoutePolicy};
 use super::{Origin, Output, Resolved};
 #[cfg(test)]
 use crate::semantic_intelligence::Refusal;
@@ -10,7 +10,7 @@ use crate::semantic_intelligence::Refusal;
 use std::collections::BTreeMap;
 
 #[cfg(feature = "csharp")]
-impl EndpointDefinitions {
+impl ProjectionDefinitions {
     pub(super) fn mvc_action_digests(
         &self,
         domains: &BTreeMap<u64, HttpRoutePolicy>,

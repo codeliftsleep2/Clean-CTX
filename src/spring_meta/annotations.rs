@@ -6,18 +6,19 @@
 // reparsing. Field-level declarations are delegated to `annotations::fields`.
 
 use crate::compression::Fidelity;
-use crate::layers::meta::http::{Method, compile_reference};
-use crate::meta_util::{consume_call_expression, split_top_level};
+use crate::layers::meta::http::Method;
+use crate::semantic_intelligence::compile_reference;
+use crate::meta_util::{borrow_call_expression, split_top_level};
 use crate::spring_meta::markers::{
     RequestMappingMapping, build_autowired_line, build_bean_line, build_configuration_line,
-    build_configuration_properties_line, build_controller_line, build_repository_line,
-    build_request_mapping_line, build_rest_controller_line, build_service_line, build_value_line,
+    build_configuration_properties_line, build_repository_line, build_service_line,
+    build_value_line, mapping_suffix, render_mapped_class,
 };
 
 mod capture;
 mod fields;
-pub(crate) use capture::{Capture, MethodAnnotation};
-use fields::{AnnotatedField, collect_field_annotations};
+pub(crate) use capture::Capture;
+use fields::{FieldAnnotations, collect_field_annotations};
 
 /// Result of [`extract_annotations`]: the Φ marker lines.
 pub struct AnnotationsResult {
@@ -48,124 +49,50 @@ pub(crate) fn project_annotations(
     capture: &Capture<'_>,
     fidelity: Fidelity,
 ) -> Option<AnnotationsResult> {
-    let class_name = capture.name.clone().unwrap_or_else(|| "?".to_string());
+    let class_name = capture.class_name().unwrap_or("?");
 
-    let mut lines: Vec<String> = Vec::new();
-    let mut request_mappings: Vec<RequestMappingMapping> = Vec::new();
-    let mut autowired_fields = Vec::new();
-    let mut value_fields = Vec::new();
-    let mut bean_methods: Vec<String> = Vec::new();
-    let mut config_props_class: Option<String> = None;
-    let mut class_kind: Option<AnnotationKind> = None; // Track class-level annotation
-
-    for anno in &capture.annotations {
-        match anno.kind {
-            AnnotationKind::RestController => {
-                request_mappings.extend_from_slice(anno.request_mappings());
-                class_kind = Some(AnnotationKind::RestController);
-            }
-            AnnotationKind::Controller => {
-                request_mappings.extend_from_slice(anno.request_mappings());
-                class_kind = Some(AnnotationKind::Controller);
-            }
-            AnnotationKind::Service => {
-                lines.push(build_service_line(&class_name));
-            }
-            AnnotationKind::Repository => {
-                lines.push(build_repository_line(&class_name));
-            }
-            AnnotationKind::Configuration => {
-                lines.push(build_configuration_line(&class_name));
-            }
-            AnnotationKind::RequestMapping => {
-                request_mappings.extend_from_slice(anno.request_mappings());
-                // Don't set class_kind — @RequestMapping is supplementary to @RestController/@Controller
-                if class_kind.is_none() {
-                    class_kind = Some(AnnotationKind::RequestMapping);
-                }
-            }
-            AnnotationKind::Verb(method) => {
-                request_mappings.extend(decode_verb_mappings(method, &anno.arg));
-            }
-            AnnotationKind::Bean => {
-                bean_methods.push(anno.arg.trim().to_string());
-            }
-            AnnotationKind::ConfigurationProperties => {
-                config_props_class = Some(class_name.clone());
-            }
-            AnnotationKind::Autowired | AnnotationKind::Value | AnnotationKind::Other => {}
-        }
+    let class = &capture.class;
+    let mut lines: Vec<_> = class
+        .markers
+        .iter()
+        .map(|kind| match kind {
+            AnnotationKind::Service => build_service_line(class_name),
+            AnnotationKind::Repository => build_repository_line(class_name),
+            AnnotationKind::Configuration => build_configuration_line(class_name),
+            _ => unreachable!("only class stereotypes have immediate markers"),
+        })
+        .collect();
+    let include_methods = fidelity != Fidelity::Low;
+    let mappings = mapping_suffix(capture.mappings(true, include_methods));
+    match class.mapping_kind {
+        Some(AnnotationKind::RestController) => lines.push(render_mapped_class("Φrest", class_name, &mappings)),
+        Some(AnnotationKind::Controller) => lines.push(render_mapped_class("Φctrl", class_name, &mappings)),
+        _ => {}
     }
-
-    // Method-level markers: scan the class body for @Bean, @GetMapping, etc.
-    if fidelity != Fidelity::Low {
-        for annotation in capture.methods() {
-            match annotation {
-                MethodAnnotation::Bean(name) => bean_methods.push(name.clone()),
-                MethodAnnotation::Mapping { .. } => {
-                    request_mappings.extend_from_slice(annotation.mappings())
-                }
-            }
-        }
-    }
-
-    // Emit class-level lines now that all request_mappings are collected
-    if let Some(kind) = class_kind {
-        match kind {
-            AnnotationKind::RestController => {
-                lines.push(build_rest_controller_line(&class_name, &request_mappings));
-            }
-            AnnotationKind::Controller => {
-                lines.push(build_controller_line(&class_name, &request_mappings));
-            }
-            AnnotationKind::RequestMapping => {
-                lines.push(build_request_mapping_line(&class_name, &request_mappings));
-            }
-            _ => {}
-        }
-    }
-
-    // Emit separate Φmap: line for request mappings
-    if !request_mappings.is_empty() {
-        // Only emit a Φmap: line if one hasn't already been emitted
-        if !lines.iter().any(|l| l.starts_with("Φmap:")) {
-            lines.push(build_request_mapping_line(&class_name, &request_mappings));
-        }
+    if class.mapping_kind == Some(AnnotationKind::RequestMapping) || !mappings.is_empty() {
+        lines.push(render_mapped_class("Φmap", class_name, &mappings));
     }
 
     // Field-level markers: scan the class body for @Autowired and @Value
     if fidelity == Fidelity::High {
-        for field in capture.fields() {
-            match field.kind {
-                AnnotationKind::Autowired => {
-                    autowired_fields.push(field.name);
-                }
-                AnnotationKind::Value => {
-                    value_fields.push(field.name);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    // Emit field-level @Autowired markers
-    for field in autowired_fields {
-        lines.push(build_autowired_line(field));
-    }
-
-    // Emit field-level @Value markers
-    for field in value_fields {
-        lines.push(build_value_line(field));
+        let fields = capture.fields();
+        lines.extend(
+            fields
+                .autowired
+                .iter()
+                .map(|field| build_autowired_line(field.name)),
+        );
+        lines.extend(fields.values.iter().map(|name| build_value_line(name)));
     }
 
     // Emit @Bean method markers
-    for method in &bean_methods {
+    for method in class.bean_names().chain(capture.method_bean_names(include_methods)) {
         lines.push(build_bean_line(method));
     }
 
     // Emit @ConfigurationProperties marker
-    if let Some(class) = config_props_class {
-        lines.push(build_configuration_properties_line(&class));
+    if class.configuration_properties {
+        lines.push(build_configuration_properties_line(class_name));
     }
 
     if lines.is_empty() {
@@ -192,8 +119,8 @@ pub(crate) enum AnnotationKind {
     Other,
 }
 
-pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation> {
-    let mut annotations: Vec<Annotation> = Vec::new();
+pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
+    let mut annotations = Vec::new();
     let bytes = head.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -202,9 +129,9 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation> {
         while i < len && (bytes[i] == b' ' || bytes[i] == b'\t' || bytes[i] == b'\n') {
             i += 1;
         }
-        let mut arg = String::new();
+        let mut arg = "";
         if i < len && bytes[i] == b'(' {
-            if let Some((consumed, arg_str)) = consume_call_expression(head, i) {
+            if let Some((consumed, arg_str)) = borrow_call_expression(head, i) {
                 i += consumed;
                 arg = arg_str;
             } else {
@@ -222,20 +149,23 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Annotation {
-    pub(crate) arg: String,
+pub(crate) struct Annotation<'a> {
+    pub(crate) arg: &'a str,
     pub(crate) kind: AnnotationKind,
     request_mappings: std::cell::OnceCell<Vec<RequestMappingMapping>>,
 }
 
-impl Annotation {
+impl Annotation<'_> {
     pub(crate) fn request_mappings(&self) -> &[RequestMappingMapping] {
         self.request_mappings.get_or_init(|| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|counts| {
                 counts.spring_class_route_decodes += 1;
             });
-            parse_request_mappings(&self.arg)
+            match self.kind {
+                AnnotationKind::Verb(method) => decode_verb_mappings(method, self.arg),
+                _ => parse_request_mappings(self.arg),
+            }
         })
     }
 }
@@ -260,15 +190,14 @@ fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<Annotatio
 
 fn classify_annotation(name: &str) -> AnnotationKind {
     annotation_profile()
-        .iter()
-        .find_map(|(identity, row)| (*identity == name).then_some(row.kind))
-        .unwrap_or(AnnotationKind::Other)
+        .get(name)
+        .map_or(AnnotationKind::Other, |row| row.kind)
 }
 
 pub(super) fn annotation_patterns(strong: bool) -> impl Iterator<Item = &'static str> {
     annotation_profile()
-        .iter()
-        .filter_map(move |(_, row)| (row.strong == strong).then_some(row.pattern))
+        .values()
+        .filter_map(move |row| (row.strong == strong).then_some(row.pattern))
 }
 
 #[derive(serde::Deserialize)]
@@ -279,10 +208,10 @@ struct WrittenAnnotation<'a> {
     kind: AnnotationKind,
 }
 
-type AnnotationEntry = (&'static str, WrittenAnnotation<'static>);
+type AnnotationProfile = std::collections::BTreeMap<&'static str, WrittenAnnotation<'static>>;
 
-fn annotation_profile() -> &'static [AnnotationEntry] {
-    static PROFILE: std::sync::OnceLock<Vec<AnnotationEntry>> = std::sync::OnceLock::new();
+fn annotation_profile() -> &'static AnnotationProfile {
+    static PROFILE: std::sync::OnceLock<AnnotationProfile> = std::sync::OnceLock::new();
     PROFILE.get_or_init(|| {
         compile_reference(
             include_str!("annotations/written-reference.json"),
@@ -292,6 +221,8 @@ fn annotation_profile() -> &'static [AnnotationEntry] {
             },
         )
         .expect("valid written Spring annotation reference profile")
+        .into_iter()
+        .collect()
     })
 }
 
@@ -349,13 +280,15 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
         .collect()
 }
 
-pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationKind, String)> {
+fn visit_method_annotations<'a>(
+    body: &'a str,
+    mut visit: impl FnMut(&'a str, AnnotationKind, &'a str),
+) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| {
         counts.spring_method_scan_calls += 1;
         counts.spring_method_scan_bytes += body.len();
     });
-    let mut out: Vec<(String, AnnotationKind, String)> = Vec::new();
     let bytes = body.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -363,9 +296,9 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
     while let Some(kind) = next_written_annotation(body, &mut i) {
         if matches!(kind, AnnotationKind::Bean | AnnotationKind::Verb(_)) {
             // Extract annotation arguments
-            let mut arg = String::new();
+            let mut arg = "";
             if i < len && bytes[i] == b'(' {
-                if let Some((consumed, arg_str)) = consume_call_expression(body, i) {
+                if let Some((consumed, arg_str)) = borrow_call_expression(body, i) {
                     arg = arg_str;
                     i += consumed;
                 } else {
@@ -408,9 +341,9 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
                         {
                             j -= 1;
                         }
-                        let method_name = body[j..name_end].trim().to_string();
+                        let method_name = body[j..name_end].trim();
                         if !method_name.is_empty() {
-                            out.push((method_name, kind, arg));
+                            visit(method_name, kind, arg);
                         }
                         break;
                     }
@@ -426,8 +359,6 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
             }
         }
     }
-
-    out
 }
 
 // F-ANG-09: `consume_call_expression` now comes from the shared
@@ -435,22 +366,6 @@ pub(crate) fn collect_method_annotations(body: &str) -> Vec<(String, AnnotationK
 // It returns `None` if the call expression is unterminated (was
 // returning `i-open_paren` and slicing to end of text — silent EOF
 // behaviour).
-
-pub(crate) fn find_class_head_end(raw: &str) -> Option<usize> {
-    if let Some(pos) = raw.find("class ") {
-        return Some(pos);
-    }
-    if let Some(pos) = raw.find("interface ") {
-        return Some(pos);
-    }
-    if let Some(pos) = raw.find("record ") {
-        return Some(pos);
-    }
-    if let Some(pos) = raw.find('{') {
-        return Some(pos);
-    }
-    None
-}
 
 /// Find the byte offset of the `{` that opens the class body, not any `{`
 /// inside an annotation object literal. Scans from the type declaration keyword
@@ -477,21 +392,24 @@ pub(crate) fn find_class_body_open(raw: &str) -> Option<usize> {
     None
 }
 
-fn extract_class_name(raw: &str) -> Option<String> {
+fn written_class_head(raw: &str) -> Option<(&str, Option<&str>)> {
+    let mut annotation_head = None;
     for (keyword, delimiter) in [("class ", '<'), ("interface ", '<'), ("record ", '(')] {
-        let Some((_, after)) = raw.split_once(keyword) else {
+        let Some((head, after)) = raw.split_once(keyword) else {
             continue;
         };
+        let head = *annotation_head.get_or_insert(head);
         let trimmed = after.trim_start();
         let end = trimmed
             .find(|c: char| c.is_whitespace() || c == delimiter || c == '{' || c == ',')
             .unwrap_or(trimmed.len());
         let name = &trimmed[..end];
         if !name.is_empty() {
-            return Some(name.to_owned());
+            return Some((head, Some(name)));
         }
     }
-    None
+    annotation_head.or_else(|| raw.split_once('{').map(|(head, _)| head))
+        .map(|head| (head, None))
 }
 
 fn unquote(s: &str) -> &str {

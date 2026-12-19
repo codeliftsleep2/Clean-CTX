@@ -209,6 +209,10 @@ pub(super) fn extract_non_testing_edges(
                 invocations,
                 evidence.typescript_authority,
                 roles.as_mut(),
+                evidence.typescript_tree,
+                evidence.installed_roles
+                    .filter(|roles| roles.scope.admits(&source_id))
+                    .and_then(|roles| roles.current_member_plan()),
             ),
         );
     }

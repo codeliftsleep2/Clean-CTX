@@ -63,8 +63,55 @@ struct Occurrence {
     name: String,
     archive: String,
     class_digest: String,
-    type_owner: Option<TypeOwner>,
+    owner: Option<AnnotationOwner>,
     members: HashMap<String, Member>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AnnotationOwner {
+    Type(TypeOwner),
+    Method(MethodOwner),
+    Field(FieldOwner),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FieldOwner {
+    start: usize,
+    end: usize,
+    binary_type: String,
+    name: String,
+}
+
+impl Occurrence {
+    fn method_owner(&self) -> Option<&MethodOwner> {
+        match self.owner.as_ref()? {
+            AnnotationOwner::Method(owner) => Some(owner),
+            _ => None,
+        }
+    }
+
+    fn type_owner(&self) -> Option<&TypeOwner> {
+        match self.owner.as_ref()? {
+            AnnotationOwner::Type(owner) => Some(owner),
+            _ => None,
+        }
+    }
+
+    fn field_owner(&self) -> Option<&FieldOwner> {
+        match self.owner.as_ref()? {
+            AnnotationOwner::Field(owner) => Some(owner),
+            _ => None,
+        }
+    }
+}
+
+/// Pair one retained annotation with the resolved dependency from the same
+/// compiler capture. This observation conveys no deployment authority or
+/// assertion that the enclosing capture is current.
+#[derive(Clone, Copy)]
+struct AnnotationObservation<'a> {
+    occurrence: &'a Occurrence,
+    dependency: &'a ResolvedDependency,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,7 +144,22 @@ struct MethodOwner {
 #[derive(Debug, PartialEq, Eq)]
 struct Member {
     explicit: bool,
-    values: Vec<String>,
+    value: MemberValue,
+}
+
+#[cfg(feature = "csharp")]
+impl Member {
+    fn eligible_value(&self, allow_default: bool) -> Option<&MemberValue> {
+        (self.explicit || allow_default).then_some(&self.value)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum MemberValue {
+    String(String),
+    Strings(Vec<String>),
+    Boolean(bool),
+    Unprojected,
 }
 
 pub(super) struct Capture {
@@ -109,7 +171,6 @@ pub(super) struct Capture {
     occurrences: Vec<Occurrence>,
     demands: HashSet<String>,
     archives: HashMap<String, String>,
-    methods: HashMap<usize, MethodOwner>,
     artifacts: HashMap<String, ResolvedDependency>,
     dependency_witnesses: Vec<crate::layers::meta::semantic::SemanticDependency>,
     evaluated_target: Option<receipt::EvaluatedTarget>,
@@ -119,6 +180,15 @@ pub(super) struct Capture {
 }
 
 impl Capture {
+    fn annotation_observation(&self, index: usize) -> Option<AnnotationObservation<'_>> {
+        let occurrence = self.occurrences.get(index)?;
+        let dependency = self.artifacts.get(&occurrence.archive)?;
+        Some(AnnotationObservation {
+            occurrence,
+            dependency,
+        })
+    }
+
     #[cfg(feature = "csharp")]
     fn candidate_inputs_current(&self) -> bool {
         use crate::layers::meta::semantic::SemanticDependency;
@@ -139,14 +209,14 @@ impl Capture {
         self.occurrences.iter().all(|occurrence| {
             let (start, end) = occurrence.span;
             source.get(start..end).is_some()
-                && occurrence
-                    .type_owner
-                    .as_ref()
-                    .is_none_or(|owner| source.get(owner.start..owner.end).is_some())
-                && self
-                    .methods
-                    .get(&start)
-                    .is_none_or(|owner| source.get(owner.start..owner.end).is_some())
+                && occurrence.owner.as_ref().is_none_or(|owner| {
+                    let (start, end) = match owner {
+                        AnnotationOwner::Type(owner) => (owner.start, owner.end),
+                        AnnotationOwner::Method(owner) => (owner.start, owner.end),
+                        AnnotationOwner::Field(owner) => (owner.start, owner.end),
+                    };
+                    source.get(start..end).is_some()
+                })
         })
     }
 }
@@ -173,28 +243,28 @@ pub(crate) fn observe(owner: &str, revision: &str, source: &str) {
         && crate::layers::meta::semantic::SemanticDependency::all_current(
             &capture.dependency_witnesses,
         );
-    for occurrence in &capture.occurrences {
+    for (index, occurrence) in capture.occurrences.iter().enumerate() {
         let (start, end) = occurrence.span;
         let annotation = occurrence.name.as_str();
-        let method = capture.methods.get(&start);
+        let method = occurrence.method_owner();
         let method_owned = method.is_some();
         tracing::trace!(target: "clean_ctx::semantic_java", owner, revision, start, end, annotation,
             method_owned,
             evaluated_target = capture.evaluated_target.as_ref().filter(|_| version_current).map(|target| target.identity.as_str()),
             method_identity = ?method.map(|method| (&method.binary_type, &method.name, &method.parameters, method.start, method.end, method.direct_type)),
-            type_owner = ?occurrence.type_owner.as_ref().map(|owner| (&owner.binary_type, owner.start, owner.end)),
+            type_owner = ?occurrence.type_owner().map(|owner| (&owner.binary_type, owner.start, owner.end)),
+            field_owner = ?occurrence.field_owner().map(|owner| (&owner.binary_type, &owner.name, owner.start, owner.end)),
             annotation_class_hash = occurrence.class_digest.as_str(),
             "Admitted javac annotation occurrence");
-        if version_current && let Some(dependency) = capture.artifacts.get(&occurrence.archive) {
-            tracing::trace!(target: "clean_ctx::semantic_java", owner, revision, start, end, annotation,
-                artifact = dependency.artifact.as_str(), version = dependency.version.as_str(),
+        if version_current && let Some(observation) = capture.annotation_observation(index) {
+            tracing::trace!(target: "clean_ctx::semantic_java", owner, revision, start, end, annotation = observation.occurrence.name.as_str(),
+                artifact = observation.dependency.artifact.as_str(), version = observation.dependency.version.as_str(),
                 "Javac annotation joined to enrolled resolved dependency");
             #[cfg(feature = "csharp")]
             if method_owned {
                 project_endpoint(
                     &shadow.active.plan,
-                    occurrence,
-                    dependency,
+                    observation,
                     None,
                     false,
                     |_, _, _| {},
@@ -208,7 +278,7 @@ pub(crate) fn observe(owner: &str, revision: &str, source: &str) {
 #[path = "shadow_java_projection.rs"]
 mod projection;
 #[cfg(feature = "csharp")]
-use projection::{annotation_applicability, project_endpoint};
+use projection::project_endpoint;
 
 #[cfg(feature = "csharp")]
 pub(super) type EndpointCandidate<'a> = (
@@ -228,8 +298,7 @@ pub(super) struct EndpointOccurrence<'a> {
 #[cfg(feature = "csharp")]
 #[derive(Clone)]
 struct AnnotationProof<'a> {
-    occurrence: &'a Occurrence,
-    dependency: &'a ResolvedDependency,
+    observation: AnnotationObservation<'a>,
     origins: std::collections::BTreeSet<&'a super::super::Origin>,
     claims: Vec<super::super::receipt::CatalogClaimReceipt>,
 }
@@ -255,21 +324,21 @@ impl EndpointOccurrence<'_> {
             self.operation.binary_type.as_str(),
             self.operation.parameters.as_slice(),
             self.operation.descriptor.as_deref(),
-            self.method.occurrence.span,
-            self.method.dependency.sha256.as_str(),
-            self.method.dependency.version.as_str(),
+            self.method.observation.occurrence.span,
+            self.method.observation.dependency.sha256.as_str(),
+            self.method.observation.dependency.version.as_str(),
             self.prefix.as_ref().map(|proof| {
                 (
-                    proof.occurrence.span,
-                    proof.dependency.sha256.as_str(),
-                    proof.dependency.version.as_str(),
+                    proof.observation.occurrence.span,
+                    proof.observation.dependency.sha256.as_str(),
+                    proof.observation.dependency.version.as_str(),
                 )
             }),
         )
     }
 
     pub(super) fn same_occurrence(&self, other: &Self) -> bool {
-        self.method.occurrence.span == other.method.occurrence.span
+        self.method.observation.occurrence.span == other.method.observation.occurrence.span
             && self.declaration == other.declaration
             && self.operation.binary_type == other.operation.binary_type
             && self.operation.parameters == other.operation.parameters
@@ -288,13 +357,13 @@ impl EndpointOccurrence<'_> {
                 source = %self.declaration.source.display(),
                 source_revision = self.declaration.source_hash.as_str(),
                 recipe_target = target,
-                annotation_start = proof.occurrence.span.0,
-                annotation_end = proof.occurrence.span.1,
-                annotation = proof.occurrence.name.as_str(),
-                annotation_class_hash = proof.occurrence.class_digest.as_str(),
-                reference_sha256 = proof.dependency.sha256.as_str(),
-                artifact = proof.dependency.artifact.as_str(),
-                version = proof.dependency.version.as_str(),
+                annotation_start = proof.observation.occurrence.span.0,
+                annotation_end = proof.observation.occurrence.span.1,
+                annotation = proof.observation.occurrence.name.as_str(),
+                annotation_class_hash = proof.observation.occurrence.class_digest.as_str(),
+                reference_sha256 = proof.observation.dependency.sha256.as_str(),
+                artifact = proof.observation.dependency.artifact.as_str(),
+                version = proof.observation.dependency.version.as_str(),
                 profile_origins = ?proof.origins,
                 retained_catalog_claims = proof.claims.len(),
                 "HTTP artifact destination catalog provenance");
@@ -322,7 +391,10 @@ fn endpoint_demand_coverage(
                 let applicable = slots.any(|slot| {
                     !matches!(
                         plan.resolve(package, export, slot, output, |atom| {
-                            annotation_applicability(atom, version)
+                            atom.reference_applicability(
+                                crate::semantic_intelligence::recognition::Evidence::Proved,
+                                version,
+                            )
                         }),
                         Err(Refusal::NoApplicableRule)
                     )
@@ -388,18 +460,19 @@ pub(super) fn endpoint_candidates<'a>(
         return Err(Refusal::MissingProof);
     }
     let mut type_routes = HashMap::new();
-    for occurrence in &capture.occurrences {
-        let Some(type_owner) = &occurrence.type_owner else {
+    for (index, occurrence) in capture.occurrences.iter().enumerate() {
+        let Some(type_owner) = occurrence.type_owner() else {
             continue;
         };
-        let dependency = &capture.artifacts[&occurrence.archive];
+        let observation = capture
+            .annotation_observation(index)
+            .ok_or(Refusal::MissingProof)?;
         let mut projected = None;
         let mut origins = std::collections::BTreeSet::new();
         let mut claims = Vec::new();
         project_endpoint(
             plan,
-            occurrence,
-            dependency,
+            observation,
             Some(domain),
             retain_claim,
             |projection, proofs, claim| {
@@ -428,19 +501,11 @@ pub(super) fn endpoint_candidates<'a>(
                         (
                             type_owner,
                             method,
-                            {
-                                let mut seen = HashSet::new();
-                                paths
-                                    .iter()
-                                    .map(String::as_str)
-                                    .chain(paths.is_empty().then_some("/"))
-                                    .filter(|path| seen.insert(*path))
-                                    .map(RouteShape::from_written)
-                                    .collect::<Vec<_>>()
-                            },
+                            distinct_written_routes(paths)
+                                .map(RouteShape::from_written)
+                                .collect::<Vec<_>>(),
                             AnnotationProof {
-                                occurrence,
-                                dependency,
+                                observation,
                                 origins,
                                 claims,
                             },
@@ -450,16 +515,17 @@ pub(super) fn endpoint_candidates<'a>(
         }
     }
     let mut refusal = None;
-    for occurrence in &capture.occurrences {
-        let Some(method_owner) = capture.methods.get(&occurrence.span.0) else {
+    for (index, occurrence) in capture.occurrences.iter().enumerate() {
+        let Some(method_owner) = occurrence.method_owner() else {
             continue;
         };
-        let dependency = &capture.artifacts[&occurrence.archive];
+        let observation = capture
+            .annotation_observation(index)
+            .ok_or(Refusal::MissingProof)?;
         let mut routes = std::collections::BTreeMap::new();
         project_endpoint(
             &shadow.active.plan,
-            occurrence,
-            dependency,
+            observation,
             Some(domain),
             retain_claim,
             |projection, proofs, claim| match projection {
@@ -493,8 +559,7 @@ pub(super) fn endpoint_candidates<'a>(
                 }
             };
             let method_proof = AnnotationProof {
-                occurrence,
-                dependency,
+                observation,
                 origins,
                 claims,
             };
@@ -540,7 +605,9 @@ pub(super) fn endpoint_candidates<'a>(
 #[path = "shadow_java_routes.rs"]
 mod routes;
 #[cfg(feature = "csharp")]
-use routes::{merge_written_route, project_route_alternatives, select_written_route};
+use routes::{
+    distinct_written_routes, merge_written_route, project_route_alternatives,
+};
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/java_annotation_receipt.rs"]

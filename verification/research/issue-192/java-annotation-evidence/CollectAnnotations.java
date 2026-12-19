@@ -3,6 +3,7 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ModifiersTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
@@ -54,9 +55,10 @@ class CollectAnnotations {
     record MethodOwner(int start, int end, String binaryType, String name, boolean directType,
                        List<String> parameters, String descriptor) {}
     record TypeOwner(int start, int end, String binaryType) {}
+    record FieldOwner(int start, int end, String binaryType, String name) {}
     record AnnotationMember(String name, boolean explicit, String kind, List<String> values) {}
     record Occurrence(int start, int end, String type, ArchiveClass origin, MethodOwner method, TypeOwner typeOwner,
-                      List<AnnotationMember> members) {}
+                      FieldOwner field, List<AnnotationMember> members) {}
 
     public static void main(String[] args) throws Exception {
         if (args.length < 4) {
@@ -179,7 +181,8 @@ class CollectAnnotations {
                                     offsets[start], offsets[end], binaryName, archive,
                                     methodOwner(task, trees, unit, getCurrentPath(), offsets),
                                     typeOwner(task, trees, unit, getCurrentPath(), offsets),
-                                    stringMembers(task, trees, getCurrentPath(), node)));
+                                    fieldOwner(task, trees, unit, getCurrentPath(), offsets),
+                                    annotationMembers(task, trees, getCurrentPath(), node)));
                             }
                         }
                         return super.visitAnnotation(node, ignored);
@@ -233,6 +236,11 @@ class CollectAnnotations {
                 System.out.printf("type\t%d\t%d\t%d\t%s%n",
                     occurrence.start(), type.start(), type.end(), encode(type.binaryType()));
             }
+            if (occurrence.field() != null) {
+                var field = occurrence.field();
+                System.out.printf("field\t%d\t%d\t%d\t%s\t%s%n", occurrence.start(),
+                    field.start(), field.end(), encode(field.binaryType()), encode(field.name()));
+            }
             for (var member : occurrence.members()) {
                 System.out.printf("member\t%d\t%s\t%s\t%s", occurrence.start(),
                     encode(member.name()), member.explicit() ? "explicit" : "default",
@@ -245,8 +253,8 @@ class CollectAnnotations {
         }
     }
 
-    private static List<AnnotationMember> stringMembers(JavacTask task, Trees trees, TreePath annotation,
-                                                     AnnotationTree node) {
+    private static List<AnnotationMember> annotationMembers(JavacTask task, Trees trees,
+                                                            TreePath annotation, AnnotationTree node) {
         var modifiers = annotation.getParentPath();
         if (modifiers == null || !(modifiers.getLeaf() instanceof ModifiersTree)
                 || modifiers.getParentPath() == null) {
@@ -272,6 +280,8 @@ class CollectAnnotations {
             var value = entry.getValue().getValue();
             if (value instanceof String scalar) {
                 result.add(new AnnotationMember(name, written, "scalar", List.of(scalar)));
+            } else if (value instanceof Boolean scalar) {
+                result.add(new AnnotationMember(name, written, "boolean", List.of(scalar.toString())));
             } else if (value instanceof List<?> array
                     && member.getReturnType() instanceof javax.lang.model.type.ArrayType type
                     && task.getTypes().isSameType(type.getComponentType(),
@@ -364,6 +374,29 @@ class CollectAnnotations {
             throw new IllegalArgumentException("Missing byte span for demanded annotation type owner");
         }
         return new TypeOwner(offsets[start], offsets[end], task.getElements().getBinaryName(type).toString());
+    }
+
+    private static FieldOwner fieldOwner(JavacTask task, Trees trees, CompilationUnitTree unit,
+                                         TreePath annotation, int[] offsets) {
+        var modifiers = annotation.getParentPath();
+        var enclosing = modifiers == null ? null : modifiers.getParentPath();
+        if (enclosing == null || !(modifiers.getLeaf() instanceof ModifiersTree)
+                || !(enclosing.getLeaf() instanceof VariableTree declaration)) {
+            return null;
+        }
+        var field = trees.getElement(enclosing);
+        if (field == null || field.getKind() != ElementKind.FIELD
+                || !(field.getEnclosingElement() instanceof TypeElement type)) {
+            return null;
+        }
+        var positions = trees.getSourcePositions();
+        int start = Math.toIntExact(positions.getStartPosition(unit, declaration));
+        int end = Math.toIntExact(positions.getEndPosition(unit, declaration));
+        if (!hasByteSpan(offsets, start, end)) {
+            throw new IllegalArgumentException("Missing byte span for demanded annotation field owner");
+        }
+        return new FieldOwner(offsets[start], offsets[end],
+            task.getElements().getBinaryName(type).toString(), field.getSimpleName().toString());
     }
 
     private static boolean hasByteSpan(int[] offsets, int start, int end) {

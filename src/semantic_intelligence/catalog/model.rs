@@ -1,8 +1,51 @@
 //! Declarative catalog wire model. Admission converts it to typed dispatch.
+use crate::layers::meta::semantic::MemberRelationship;
 use serde::{Deserialize, Serialize};
 
 pub(super) const SCHEMA: u32 = 1;
 pub(super) const OPERATOR_ABI: u32 = 1;
+pub(crate) const MEMBER_RELATIONSHIP_SLOT: &str = "angular:member-signal";
+pub(crate) const CLR_TYPE_AUTHORITY: &str = "clr:known-external";
+pub(crate) const CLR_BASE_SLOT: &str = "dotnet:base-role";
+pub(crate) const CLR_ATTRIBUTE_SLOT: &str = "dotnet:attribute-role";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BaseRole {
+    DbContext,
+    MappingProfile,
+    Hub,
+    Controller,
+}
+
+impl BaseRole {
+    pub(crate) fn from_claim(claim: &str) -> Option<Self> {
+        Some(match claim {
+            "db_context" => Self::DbContext,
+            "mapping_profile" => Self::MappingProfile,
+            "hub" => Self::Hub,
+            "controller" => Self::Controller,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttributeRole {
+    Controller,
+    Route,
+    TestClass,
+}
+
+impl AttributeRole {
+    pub(crate) fn from_claim(claim: &str) -> Option<Self> {
+        Some(match claim {
+            "controller" => Self::Controller,
+            "route" => Self::Route,
+            "test_class" => Self::TestClass,
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -50,8 +93,35 @@ pub(crate) enum Cardinality {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Output {
     Classification,
+    NativeTypeClassification,
+    MemberRelationships,
     HttpConsumerToEndpoint(HttpRelationship),
     HttpEndpoint { domain_revision: u64 },
+}
+
+/// Ordered relationships emitted for an independently qualified member occurrence.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MemberRecipe {
+    pub(crate) relationships: Vec<MemberRelationship>,
+    pub(crate) required: bool,
+    pub(crate) written_required: bool,
+}
+
+impl MemberRecipe {
+    pub(crate) fn canonical_claim(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+
+    pub(crate) fn decode(claim: &str) -> Option<Self> {
+        use MemberRelationship::{Input, Output};
+        let recipe: Self = serde_json::from_str(claim).ok()?;
+        let valid = matches!(
+            recipe.relationships.as_slice(),
+            [Input | Output] | [Input, Output] | [Output, Input]
+        );
+        (valid && (!recipe.written_required || recipe.required)).then_some(recipe)
+    }
 }
 
 /// Shadow-only contract. Domain revision is independent of the owning
@@ -75,6 +145,32 @@ pub(crate) struct Definition {
     pub recognition: Vec<Vec<Condition>>,
 }
 
+/// These slots interpret qualified CLR type identities. They carry neither
+/// package ownership nor assembly-version evidence.
+pub(super) fn valid_native_type_rule(rule: &Definition) -> bool {
+    let valid_claim = match rule.descriptor.as_str() {
+        CLR_BASE_SLOT => BaseRole::from_claim(&rule.claim).is_some(),
+        CLR_ATTRIBUTE_SLOT => AttributeRole::from_claim(&rule.claim).is_some(),
+        _ => false,
+    };
+    valid_claim && rule.native_package == CLR_TYPE_AUTHORITY
+        && !rule.recognition.is_empty()
+        && rule.recognition.iter().all(|clause| {
+            let Some(arity) = clause.iter().find_map(|term| match term.atom {
+                Atom::NativeArity(arity) if !term.negated => Some(arity),
+                _ => None,
+            }) else {
+                return false;
+            };
+            (rule.descriptor == CLR_BASE_SLOT || arity == 0)
+                && clause.iter().all(|term| match term.atom {
+                    Atom::NativeArity(expected) => (expected == arity) != term.negated,
+                    Atom::NativeTypeIdentity => !term.negated,
+                    _ => false,
+                })
+        })
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Condition {
@@ -82,10 +178,99 @@ pub(crate) struct Condition {
     pub negated: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub(crate) enum Atom {
     PackageExport,
+    NativeTypeIdentity,
+    NativeArity(usize),
     ExactVersion(String),
     WrittenBoolean { property: String, value: bool },
+    WrittenString { property: String, value: String },
+    WrittenPresence { property: String },
+    JvmAnnotationBoolean {
+        member: String,
+        value: bool,
+        #[serde(default)]
+        allow_default: bool,
+    },
+    JvmAnnotationString {
+        member: String,
+        value: String,
+        #[serde(default)]
+        allow_default: bool,
+    },
+}
+
+impl Atom {
+    #[cfg(feature = "angular")]
+    pub(super) fn reference_applicability(
+        &self,
+        identity: super::Evidence,
+        version: &str,
+    ) -> super::Evidence {
+        use super::Evidence;
+        match self {
+            Self::PackageExport => identity,
+            Self::ExactVersion(required) if required == version => Evidence::Proved,
+            Self::ExactVersion(_) => Evidence::Disproved,
+            Self::WrittenBoolean { .. }
+            | Self::WrittenString { .. }
+            | Self::WrittenPresence { .. }
+            | Self::JvmAnnotationBoolean { .. }
+            | Self::JvmAnnotationString { .. }
+            | Self::NativeTypeIdentity
+            | Self::NativeArity(_) => Evidence::Unknown,
+        }
+    }
+
+    pub(super) fn supported_by(&self, output: Output, rule: &Definition) -> bool {
+        if output == Output::NativeTypeClassification {
+            return matches!(self, Self::NativeTypeIdentity | Self::NativeArity(_));
+        }
+        match self {
+            Self::NativeTypeIdentity | Self::NativeArity(_) => false,
+            Self::JvmAnnotationBoolean { member, .. } | Self::JvmAnnotationString { member, .. } => {
+                cfg!(all(feature = "angular", feature = "csharp", feature = "java"))
+                    && matches!(output, Output::HttpEndpoint { .. })
+                    && !member.trim().is_empty()
+            }
+            Self::WrittenBoolean { .. } => output == Output::Classification,
+            Self::WrittenString { .. } | Self::WrittenPresence { .. } => {
+                #[cfg(feature = "angular")]
+                {
+                    use crate::angular_meta::class_role_authority::{CORE, SLOT};
+                    output == Output::Classification
+                        && rule.descriptor == SLOT
+                        && rule.native_package == CORE
+                }
+                #[cfg(not(feature = "angular"))]
+                {
+                    let _ = rule;
+                    false
+                }
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn written_property(&self) -> Option<&str> {
+        match self {
+            Self::WrittenBoolean { property, .. }
+            | Self::WrittenString { property, .. }
+            | Self::WrittenPresence { property } => Some(property),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(feature = "angular")]
+pub(super) fn role_fields(package: &Package) -> impl Iterator<Item = &str> {
+    use crate::angular_meta::class_role_authority::{CORE, SLOT};
+    package
+        .rules
+        .iter()
+        .filter(|rule| rule.native_package == CORE && rule.descriptor == SLOT)
+        .flat_map(|rule| rule.recognition.iter().flatten())
+        .filter_map(|condition| condition.atom.written_property())
 }

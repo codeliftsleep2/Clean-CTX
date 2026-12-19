@@ -107,7 +107,7 @@ pub(crate) fn resolve_generation(
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[1] += units.len());
         let files: Vec<_> = peers.iter().map(|peer| peer.canonical_owner()).collect();
-        let (resolved, footprints) = resolve_units_and_obligations(&units, &files, &external);
+        let (resolved, footprints) = resolve_units_and_obligations(&units, &files, external);
         classes.extend(resolved);
         for (owner, obligations) in footprints {
             let dependencies = peers
@@ -233,7 +233,7 @@ pub(crate) fn reprove_mvc_snapshot(
     let (classes, _) = resolve_units_and_owner_obligations(
         std::slice::from_ref(unit),
         artifact.canonical_owner(),
-        &external,
+        external,
     );
     let dependencies = crate::semantic_intelligence::catalog::shadow::http::reprove_mvc_actions(
         state, &artifact, &classes, historical,
@@ -291,21 +291,40 @@ pub(crate) fn current_parts(
     crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[0] += units.len());
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
     let (classes, obligations) =
-        resolve_units_and_owner_obligations(&units, artifact.canonical_owner(), &external);
+        resolve_units_and_owner_obligations(&units, artifact.canonical_owner(), external);
+    #[cfg(feature = "angular")]
+    let installed = crate::semantic_intelligence::catalog::shadow::installed_clr_role_plan(
+        artifact.canonical_owner(), state.pcg.documents.as_ref(),
+    );
+    #[cfg(feature = "angular")]
+    let (roles, clr_role_digest) = match installed.as_ref() {
+        Some(plan) => {
+            let (roles, digest) = plan.decisions(&classes);
+            (roles, Some(digest))
+        }
+        None => (crate::dotnet_meta::semantic::RoleDecisions::new(&classes), None),
+    };
+    #[cfg(not(feature = "angular"))]
+    let roles = crate::dotnet_meta::semantic::RoleDecisions::new(&classes);
+    let roles = &roles;
     let declarations = merge_declarations(&artifacts);
     #[cfg(not(feature = "angular"))]
-    let edges = artifact.project_csharp_generation_semantics(&declarations, &classes)?;
-    let mut dependencies = artifact.semantic_dependencies_owned();
+    let edges = artifact.project_csharp_generation_with_roles(&declarations, roles, artifact.fidelity(), None)?;
+    let mut dependencies = artifact.generation_dependencies_owned();
     dependencies.extend(footprint(artifact.canonical_owner(), &peers, &obligations));
     #[cfg(feature = "angular")]
     let (edges, retained) = {
         let mut retained = retained;
+        retained.clr_role_digest = clr_role_digest;
+        if let Some(installed) = installed.as_ref() {
+            dependencies.extend(installed.dependencies.iter().cloned());
+        }
         let (edges, mvc_actions) =
             crate::semantic_intelligence::catalog::shadow::http::project_mvc_generation(
                 state,
                 &artifact,
                 &declarations,
-                &classes,
+                roles,
                 &mut dependencies,
                 artifact.fidelity(),
             )?;
@@ -313,11 +332,14 @@ pub(crate) fn current_parts(
         retained.mvc_actions = mvc_actions;
         (edges, retained)
     };
-    let compiled = artifact.project_csharp_generation_ir(&classes);
+    let compiled = artifact.project_csharp_generation_ir_with_roles(roles);
     let publication = CurrentPublication::admit(state, stamp, &artifact, dependencies)?;
     #[cfg(not(feature = "angular"))]
     if tracing::enabled!(target: "clean_ctx::semantic_http", tracing::Level::TRACE) {
-        publication.artifact.csharp_http_endpoint_facts(&classes);
+        crate::dotnet_meta::semantic::aspnet_http::project(
+            roles, publication.artifact.canonical_owner(),
+            publication.artifact.source_hash(), publication.artifact.source_snapshot(),
+        );
     }
     Ok((
         (

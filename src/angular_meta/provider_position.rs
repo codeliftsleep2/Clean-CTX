@@ -116,12 +116,7 @@ pub(super) fn registration_entry(
     if fields.iter().any(|(key, _)| key.is_empty()) {
         return None;
     }
-    let unique = |field: &str| {
-        let mut values = fields.iter().filter(|(key, _)| key == field);
-        let (_, value) = values.next()?;
-        values.next().is_none().then_some(value)
-    };
-    let token = unique("provide")?;
+    let token = crate::semantic_intelligence::typescript::select_field(fields, "provide").ok()?;
     let strategies: Vec<_> = fields
         .iter()
         .filter(|(key, _)| {

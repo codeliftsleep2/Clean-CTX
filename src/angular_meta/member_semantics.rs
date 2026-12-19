@@ -1,5 +1,7 @@
 //! Structured Angular member-signal and functional-inject interpretation.
 
+use super::member_authority::{MemberRecipes, signal_api};
+use crate::semantic_intelligence::catalog::{MemberRecipe, Plan};
 use crate::ir::invocation_evidence::{
     DeclarationContextKind, InvocationEvidenceView, InvocationOccurrence, SourceSpan, WrittenCallee,
 };
@@ -10,9 +12,14 @@ type SignalProjection<'a> = (
     &'static str,
     String,
     String,
-    SignalApi,
+    &'a MemberRecipe,
     Option<&'a MemberDeclaration>,
 );
+
+struct MemberProjection<'a> {
+    plan: Option<Option<&'a Plan<String>>>,
+    recipes: MemberRecipes<'a>,
+}
 
 #[cfg(test)]
 pub(crate) fn project(
@@ -20,7 +27,7 @@ pub(crate) fn project(
     source: &str,
     evidence: &InvocationEvidenceView<'_>,
 ) -> Vec<SemanticEdge> {
-    project_with_authority(source_id, source, evidence, None, None)
+    project_with_authority(source_id, source, evidence, None, None, None, None)
 }
 
 pub(crate) fn project_with_authority(
@@ -29,74 +36,83 @@ pub(crate) fn project_with_authority(
     evidence: &InvocationEvidenceView<'_>,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
     mut decisions: Option<&mut super::class_role_authority::RoleDecisions<'_, '_>>,
+    syntax: Option<&tree_sitter::Tree>,
+    member_plan: Option<Option<&Plan<String>>>,
 ) -> Vec<SemanticEdge> {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return Vec::new();
+    let parsed;
+    let tree = if let Some(tree) = syntax {
+        tree
+    } else {
+        let Some(language) = crate::compression::language::safe_typescript_language() else {
+            return Vec::new();
+        };
+        let mut parser = tree_sitter::Parser::new();
+        if parser.set_language(&language).is_err() {
+            return Vec::new();
+        }
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| {
+            counts.angular_member_fallback_parses += 1;
+        });
+        let Some(tree) = parser.parse(source, None) else {
+            return Vec::new();
+        };
+        parsed = tree;
+        &parsed
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
+    let root = tree.root_node();
+    if root.has_error() {
         return Vec::new();
     }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
-    else {
-        return Vec::new();
-    };
     let mut edges = Vec::new();
+    let mut functional_roles = std::collections::BTreeMap::new();
+    let mut members = MemberProjection {
+        plan: member_plan,
+        recipes: MemberRecipes::new(),
+    };
     for call in evidence.occurrences() {
         if let Some((owner_type, owner, member, kind, member_evidence)) = signal_call(
             source_id,
             source,
-            tree.root_node(),
+            root,
             call,
             authority,
             decisions.as_deref_mut(),
+            &mut members,
         ) {
-            let first = edges.len();
-            let subject = EntityRef::new("angular", owner_type, owner);
-            if matches!(kind, SignalApi::Input | SignalApi::Model) {
-                edges.push(SemanticEdge {
-                    relation: SemanticRelation::HasInput,
-                    subject: subject.clone(),
-                    object: EntityRef::new("angular", "InputField", &member),
-                    layer: "angular",
-                    call_evidence: None,
+            use crate::layers::meta::canonical_endpoint::CanonicalEndpoint;
+            let mut subject = EntityRef::new("angular", owner_type, owner);
+            let member_identity = member_evidence.map(|evidence| {
+                subject.file = Some(evidence.owner.source.to_string_lossy().into_owned());
+                subject.canonical = Some(CanonicalEndpoint::Declaration {
+                    declaration: (&evidence.owner).into(),
+                    site: Some((evidence.owner.start, evidence.owner.end)),
                 });
-            }
-            if matches!(kind, SignalApi::Output | SignalApi::Model) {
-                edges.push(SemanticEdge {
-                    relation: SemanticRelation::HasOutput,
-                    subject,
-                    object: EntityRef::new("angular", "OutputField", member),
-                    layer: "angular",
-                    call_evidence: None,
-                });
-            }
-            if let Some(evidence) = member_evidence {
-                use crate::layers::meta::canonical_endpoint::CanonicalEndpoint;
-                for edge in &mut edges[first..] {
-                    edge.subject.file = Some(evidence.owner.source.to_string_lossy().into_owned());
-                    edge.object.file = Some(evidence.member.source.to_string_lossy().into_owned());
-                    edge.subject.canonical = Some(CanonicalEndpoint::Declaration {
-                        declaration: (&evidence.owner).into(),
-                        site: Some((evidence.owner.start, evidence.owner.end)),
-                    });
-                    edge.object.canonical = Some(CanonicalEndpoint::Declaration {
+                (
+                    evidence.member.source.to_string_lossy().into_owned(),
+                    CanonicalEndpoint::Declaration {
                         declaration: (&evidence.member).into(),
                         site: Some(evidence.initializer),
-                    });
+                    },
+                )
+            });
+            for relationship in &kind.relationships {
+                let mut edge = relationship.project(subject.clone(), &member);
+                if let Some((file, endpoint)) = &member_identity {
+                    edge.object.file = Some(file.clone());
+                    edge.object.canonical = Some(endpoint.clone());
                 }
+                edges.push(edge);
             }
         }
         if let Some(authority) = authority {
             if let Some(edge) =
-                super::functional_authority::project(authority, tree.root_node(), call)
+                super::functional_authority::project(authority, root, call, &mut functional_roles)
             {
                 edges.push(edge);
             }
         } else if let Some((owner_type, owner, token)) =
-            functional_inject(source_id, source, tree.root_node(), evidence, call)
+            functional_inject(source_id, source, root, evidence, call)
         {
             edges.push(SemanticEdge {
                 relation: SemanticRelation::Injects,
@@ -110,13 +126,6 @@ pub(crate) fn project_with_authority(
     edges
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SignalApi {
-    Input,
-    Output,
-    Model,
-}
-
 fn signal_call<'a>(
     source_id: &str,
     source: &str,
@@ -124,47 +133,11 @@ fn signal_call<'a>(
     call: &InvocationOccurrence,
     authority: Option<&'a crate::ir::typescript_resolution::TypeScriptAuthority>,
     decisions: Option<&mut super::class_role_authority::RoleDecisions<'_, '_>>,
+    members: &mut MemberProjection<'a>,
 ) -> Option<SignalProjection<'a>> {
     if call.parent().is_some() {
         return None;
     }
-    let kind = if let Some(authority) = authority {
-        match super::member_authority::api(authority, source, call)? {
-            "input" => SignalApi::Input,
-            "output" => SignalApi::Output,
-            "model" => SignalApi::Model,
-            _ => return None,
-        }
-    } else {
-        let (binding_span, imported_name, kind) = match call.callee() {
-            WrittenCallee::Free { terminal } => {
-                let name = slice(source, *terminal)?;
-                let kind = match name {
-                    "input" => SignalApi::Input,
-                    "output" => SignalApi::Output,
-                    "model" => SignalApi::Model,
-                    _ => return None,
-                };
-                (*terminal, name, kind)
-            }
-            WrittenCallee::Member { receiver, terminal }
-                if slice(source, *receiver)? == "input"
-                    && slice(source, *terminal)? == "required" =>
-            {
-                (*receiver, "input", SignalApi::Input)
-            }
-            _ => return None,
-        };
-        let binding = crate::ir::typescript_value_import_binding::bind_named_value_import(
-            source_id,
-            source,
-            binding_span,
-        )?;
-        if binding.module_specifier != "@angular/core" || binding.imported_name != imported_name {
-            return None;
-        }
-        kind
-    };
     let context = call.declaration_context()?;
     if !matches!(
         context.kind(),
@@ -191,6 +164,36 @@ fn signal_call<'a>(
         .utf8_text(source.as_bytes())
         .ok()?
         .to_owned();
+    let kind = if let Some(authority) = authority {
+        let plan = members.plan.unwrap_or_else(|| Some(super::member_authority::native_plan()))?;
+        super::member_authority::api(authority, source, call, plan, &mut members.recipes)?
+    } else {
+        if members.plan.is_some() {
+            return None;
+        }
+        let (binding_span, imported_name, kind) = match call.callee() {
+            WrittenCallee::Free { terminal } => {
+                let name = slice(source, *terminal)?;
+                (*terminal, name, signal_api(name, false)?)
+            }
+            WrittenCallee::Member { receiver, terminal }
+                if slice(source, *terminal)? == "required" =>
+            {
+                let name = slice(source, *receiver)?;
+                (*receiver, name, signal_api(name, true)?)
+            }
+            _ => return None,
+        };
+        let binding = crate::ir::typescript_value_import_binding::bind_named_value_import(
+            source_id,
+            source,
+            binding_span,
+        )?;
+        if binding.module_specifier != "@angular/core" || binding.imported_name != imported_name {
+            return None;
+        }
+        kind
+    };
     let (owner_type, member_evidence) = match authority {
         Some(authority) => {
             let evidence = authority.member_at(context.declaration(), call.span())?;
@@ -254,18 +257,11 @@ fn functional_role(
     source: &str,
     declaration: tree_sitter::Node<'_>,
 ) -> Option<(&'static str, String)> {
-    let roles = [
-        ("CanActivateFn", "@angular/router", "Guard"),
-        ("CanMatchFn", "@angular/router", "Guard"),
-        ("ResolveFn", "@angular/router", "Resolver"),
-        ("HttpInterceptorFn", "@angular/common/http", "Interceptor"),
-    ];
     let mut found = Vec::new();
     collect_identifiers(declaration, &mut found);
     for identifier in found {
         let written = identifier.utf8_text(source.as_bytes()).ok()?;
-        let Some((_, module, owner_type)) = roles.iter().find(|(role, _, _)| *role == written)
-        else {
+        let Some(role) = super::functional_authority::functional_role(written) else {
             continue;
         };
         let span = SourceSpan::new(identifier.start_byte(), identifier.end_byte()).ok()?;
@@ -273,8 +269,8 @@ fn functional_role(
             crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import(
                 source_id, source, span,
             )?;
-        if binding.module_specifier() == *module && binding.imported_symbol_name() == written {
-            return Some((*owner_type, written.to_owned()));
+        if binding.module_specifier() == role.entry && binding.imported_symbol_name() == written {
+            return Some((role.kind, written.to_owned()));
         }
     }
     None

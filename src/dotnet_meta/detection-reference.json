@@ -1,0 +1,59 @@
+{
+  "signals": [
+    "[ApiController]",
+    "[Route(",
+    "[Authorize]",
+    "[AllowAnonymous]",
+    ": ControllerBase",
+    ": Controller",
+    "[ForeignKey(",
+    "[Table(",
+    "[Column(",
+    "[Required]",
+    "[StringLength(",
+    "IHubContext<",
+    "HubCallerContext",
+    "IdentityUser",
+    "IdentityRole",
+    "AddAuthentication"
+  ],
+  "registrations": ["AddScoped<", "AddSingleton<", "AddTransient<", "AddDbContext<"],
+  "mapping": {"profile": ": Profile", "create": "CreateMap<", "projection": "ProjectTo<", "member": "ForMember", "ignore": ".Ignore()"},
+  "hub_base": ": Hub",
+  "in_memory_cache": "IMemoryCache",
+  "distributed_cache": "IDistributedCache",
+  "response_cache": "[ResponseCache",
+  "jobs": ["BackgroundJob", "RecurringJob"],
+  "logger_factory": "ILoggerFactory",
+  "jwt": {"registration": "AddJwtBearer", "marker": "JwtBearer"},
+  "telemetry": [
+    {"registration": "AddApplicationInsights", "marker": "ApplicationInsights"},
+    {"registration": "AddOpenTelemetry", "marker": "OpenTelemetry"}
+  ],
+  "generic_markers": {
+    "validator": "AbstractValidator<",
+    "identity": ["UserManager<", "SignInManager<"],
+    "logger": "ILogger<"
+  },
+  "ef": {"context": ": DbContext", "set": "DbSet<", "model": "OnModelCreating", "entity": "modelBuilder.Entity<", "key": "[Key]"},
+  "attributes": [
+    "ApiController",
+    "Route",
+    "Authorize",
+    "AllowAnonymous",
+    "Key",
+    "ForeignKey",
+    "Table",
+    "Column",
+    "Required",
+    "StringLength",
+    "ResponseCache"
+  ],
+  "bases": [
+    "ControllerBase",
+    "Controller",
+    "DbContext",
+    "Hub",
+    "Profile"
+  ]
+}

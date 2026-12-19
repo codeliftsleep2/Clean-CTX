@@ -37,15 +37,16 @@ pub(super) fn admits(
     let ExpressionValue::Reference(Resolution::Resolved(target)) = &annotation.value else {
         return false;
     };
-    let mut sites = authority
-        .type_reference_sites
-        .iter()
-        .filter(|(s, e, _)| *s == annotation.start && *e == annotation.end);
-    let Some((_, _, Resolution::Resolved(actual))) = sites.next() else {
+    let Ok(span) =
+        crate::ir::invocation_evidence::SourceSpan::new(annotation.start, annotation.end)
+    else {
         return false;
     };
-    actual == target
-        && sites.next().is_none()
+    crate::semantic_intelligence::select_exact(
+        crate::semantic_intelligence::typescript::type_reference(authority, span),
+        target,
+    )
+    .is_ok()
         && super::class_role_authority::public_entry_api(
             authority,
             target,

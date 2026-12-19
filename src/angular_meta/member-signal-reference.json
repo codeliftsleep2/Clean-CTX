@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "operator_abi": 1,
+  "namespace": "angular",
+  "revision": 1,
+  "descriptors": [
+    {
+      "output": "member_relationships",
+      "subject": "invocation",
+      "cardinality": "unique_per_slot",
+      "revision": 1,
+      "name": "angular:member-signal"
+    }
+  ],
+  "rules": [
+    {
+      "native_package": "@angular/core",
+      "claim": "{\"relationships\":[\"HasInput\"],\"required\":true,\"written_required\":true}",
+      "descriptor": "angular:member-signal",
+      "recognition": [
+        []
+      ],
+      "descriptor_revision": 1,
+      "id": "input",
+      "export": "input"
+    },
+    {
+      "native_package": "@angular/core",
+      "claim": "{\"relationships\":[\"HasOutput\"],\"required\":false,\"written_required\":false}",
+      "descriptor": "angular:member-signal",
+      "recognition": [
+        []
+      ],
+      "descriptor_revision": 1,
+      "id": "output",
+      "export": "output"
+    },
+    {
+      "native_package": "@angular/core",
+      "claim": "{\"relationships\":[\"HasInput\",\"HasOutput\"],\"required\":true,\"written_required\":false}",
+      "descriptor": "angular:member-signal",
+      "recognition": [
+        []
+      ],
+      "descriptor_revision": 1,
+      "id": "model",
+      "export": "model"
+    }
+  ]
+}

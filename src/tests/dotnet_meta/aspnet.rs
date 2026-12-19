@@ -42,27 +42,28 @@ mod tests {
             [ApiController]
             [Route("api/[controller]")]
             public class UserController : ControllerBase {
-                [HttpGet("{id}")]
-                public IActionResult GetById(int id) { return Ok(); }
-                
                 [HttpPost]
                 public IActionResult Create([FromBody] User user) { return Created(); }
+
+                [HttpGet("{id}")]
+                public IActionResult GetById(int id) { return Ok(); }
+
+                [HttpGet]
+                public IActionResult GetAll() { return Ok(); }
             }
         "#;
         let result = extract_aspnet(source, Fidelity::Medium);
         assert!(result.is_some());
         let block = result.unwrap();
-        assert!(
-            block
-                .lines
-                .iter()
-                .any(|l| l.contains("Φaction:GET GetById"))
-        );
-        assert!(
-            block
-                .lines
-                .iter()
-                .any(|l| l.contains("Φaction:POST Create"))
+        assert_eq!(
+            block.lines.iter()
+                .filter(|line| line.starts_with("Φaction:"))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "Φaction:GET GetById(int id) → GetById",
+                "Φaction:POST Create([FromBody] User user) → Create",
+            ]
         );
     }
 

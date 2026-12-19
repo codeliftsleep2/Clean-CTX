@@ -118,10 +118,11 @@ impl SqliteStore {
             if let Some(refresh) = refresh {
                 validate_http_refresh(refresh)?;
                 for (key, revision) in &refresh.revisions {
-                    if partitions
-                        .insert(key.clone(), revision.as_str())
-                        .is_some_and(|previous| previous != revision.as_str())
-                    {
+                    if !crate::layers::meta::semantic_partition::record_revision(
+                        &mut partitions,
+                        key.clone(),
+                        revision.as_str(),
+                    ) {
                         return Err("competing current HTTP partition revisions".into());
                     }
                 }
@@ -312,10 +313,11 @@ fn observed_partition_revisions(
     for observation in observations {
         for subscription in observation.partition_subscriptions() {
             let (key, revision) = subscription?;
-            if partitions
-                .insert(key, revision)
-                .is_some_and(|previous| previous != revision)
-            {
+            if !crate::layers::meta::semantic_partition::record_revision(
+                &mut partitions,
+                key,
+                revision,
+            ) {
                 return Err("competing HTTP observations for one partition revision".into());
             }
         }

@@ -1,9 +1,6 @@
 //! Angular-owned role admission from exact neutral TypeScript endpoints.
 pub(crate) use super::class_role_reference::CORE;
-#[cfg(feature = "angular")]
 pub(crate) use super::class_role_reference::SLOT;
-#[cfg(not(feature = "angular"))]
-use super::class_role_reference::SLOT;
 use super::{class_role_reference::native_plan, decorators::ClassKind};
 use crate::ir::typescript_resolution::declaration_facets::{DeclarationFacet, DecoratorFacet};
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority, Witness};
@@ -26,6 +23,15 @@ pub(crate) struct RoleDecisions<'source, 'a> {
 mod embedded;
 #[cfg(feature = "angular")]
 pub(crate) use embedded::InstalledRolePlan;
+#[cfg(feature = "angular")]
+pub(crate) fn projection_digest(class: [u8; 32], member: [u8; 32]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"angular-member-projection-v1");
+    digest.update(class);
+    digest.update(member);
+    digest.finalize().into()
+}
 pub(crate) use embedded::RoleEvidence;
 
 impl<'source, 'a> RoleDecisions<'source, 'a> {
@@ -201,11 +207,19 @@ pub(crate) fn is_embedded_dispatch(export: &str) -> bool {
 }
 
 #[cfg(feature = "angular")]
-pub(crate) fn embedded_role_digest() -> [u8; 32] {
+pub(crate) fn embedded_class_role_digest() -> [u8; 32] {
     native_plan()
         .classification_revision(SLOT)
         .expect("embedded Angular class-role descriptor")
         .digest
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn embedded_role_digest() -> [u8; 32] {
+    projection_digest(
+        embedded_class_role_digest(),
+        super::member_authority::embedded_member_digest(),
+    )
 }
 
 fn embedded_endpoint(resolution: &Resolution) -> Result<&DeclarationId, Refusal> {
@@ -226,26 +240,56 @@ pub(crate) fn classify_embedded_role(
     endpoint: &DeclarationId,
     observation: &PackageObservation<'_>,
 ) -> Result<ClassKind, Refusal> {
-    let (role, _) = resolve_role_claim(native_plan(), endpoint, |atom| {
-        role_evidence(atom, endpoint, observation, |_| Evidence::Unknown)
+    let (role, _) = resolve_role_claim(native_plan(), endpoint, |atom| match atom {
+        Atom::PackageExport => observation.applies(endpoint, None),
+        Atom::ExactVersion(version) => observation.applies(endpoint, Some(version)),
+        _ => Evidence::Unknown,
     })?
     .into_parts();
     Ok(*role)
 }
 
-fn role_evidence(
+#[cfg(feature = "angular")]
+fn role_evidence<'a>(
     atom: &Atom,
     endpoint: &DeclarationId,
     observation: &PackageObservation<'_>,
-    mut written_boolean: impl FnMut(&str) -> Evidence,
+    mut written_literal: impl FnMut(
+        &str,
+    ) -> Option<
+        crate::semantic_intelligence::typescript::LiteralField<'a>,
+    >,
 ) -> Evidence {
+    use crate::semantic_intelligence::typescript::{WrittenField, WrittenLiteral};
+    let compare = |matches| {
+        if matches {
+            Evidence::Proved
+        } else {
+            Evidence::Disproved
+        }
+    };
     match atom {
         Atom::PackageExport => observation.applies(endpoint, None),
         Atom::ExactVersion(version) => observation.applies(endpoint, Some(version)),
-        Atom::WrittenBoolean { property, value } => {
-            let observed = written_boolean(property);
-            if *value { observed } else { observed.negate() }
-        }
+        Atom::WrittenBoolean { property, value } => match written_literal(property) {
+            Some(WrittenField::Present(Some(WrittenLiteral::Boolean(actual)))) => {
+                compare(actual == *value)
+            }
+            _ => Evidence::Unknown,
+        },
+        Atom::WrittenString { property, value } => match written_literal(property) {
+            Some(WrittenField::Present(Some(WrittenLiteral::String(actual)))) => {
+                compare(actual.iter().copied().eq(value.encode_utf16()))
+            }
+            _ => Evidence::Unknown,
+        },
+        Atom::WrittenPresence { property } => match written_literal(property) {
+            Some(WrittenField::Present(_)) => Evidence::Proved,
+            Some(WrittenField::Absent) => Evidence::Disproved,
+            None => Evidence::Unknown,
+        },
+        Atom::NativeTypeIdentity | Atom::NativeArity(_)
+        | Atom::JvmAnnotationBoolean { .. } | Atom::JvmAnnotationString { .. } => Evidence::Unknown,
     }
 }
 

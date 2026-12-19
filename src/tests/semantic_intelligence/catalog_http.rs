@@ -36,7 +36,7 @@ fn semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision() {
         use sha2::{Digest, Sha256};
 
         assert_eq!(
-            plan.http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method)
+            plan.http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method, None)
                 .collect::<Vec<_>>(),
             [("@scope/server", "example:endpoint", output)],
         );
@@ -132,15 +132,29 @@ fn semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision() {
         .unwrap();
         assert_eq!(
             split
-                .http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method)
+                .http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method, None)
                 .collect::<Vec<_>>(),
             [("@scope/server", "example:endpoint", output)],
         );
         assert_eq!(
             split
-                .http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::TypePrefix)
+                .http_endpoint_slots_for_target(
+                    "NativeVerb",
+                    EndpointRecipeTarget::TypePrefix,
+                    Some("@scope/server"),
+                )
                 .collect::<Vec<_>>(),
             [("@scope/server", "example:prefix", output)],
+        );
+        assert!(
+            split
+                .http_endpoint_slots_for_target(
+                    "NativeVerb",
+                    EndpointRecipeTarget::TypePrefix,
+                    Some("@scope/foreign"),
+                )
+                .next()
+                .is_none()
         );
 
         let mut member_package = package.clone();
@@ -411,7 +425,13 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
                                     Evidence::Proved
                                 }
                                 Atom::ExactVersion(_) => Evidence::Disproved,
-                                Atom::WrittenBoolean { .. } => Evidence::Unknown,
+                                Atom::WrittenBoolean { .. }
+                                | Atom::WrittenString { .. }
+                                | Atom::WrittenPresence { .. }
+                                | Atom::NativeTypeIdentity
+                                | Atom::JvmAnnotationBoolean { .. }
+                                | Atom::JvmAnnotationString { .. }
+                                | Atom::NativeArity(_) => Evidence::Unknown,
                             },
                         )
                         .ok()?;

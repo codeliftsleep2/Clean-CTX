@@ -197,7 +197,7 @@ fn semantic_http_composition_uses_native_artifacts_and_records_empty_partitions(
     let backend_artifact = compile_orders(&backend);
     let classes = resolve_compilation_units(
         std::slice::from_ref(backend_artifact.csharp_resolution_unit().unwrap()),
-        &known_csharp_type_identities(),
+        known_csharp_type_identities(),
     );
     let actions = backend_artifact.csharp_http_endpoint_facts(&classes);
     assert_eq!((requests.len(), actions.len()), (9, 7));

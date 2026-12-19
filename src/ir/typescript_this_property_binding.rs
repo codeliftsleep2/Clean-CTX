@@ -242,6 +242,33 @@ pub(crate) fn parameter_properties(
     result
 }
 
+pub(crate) enum ReceiverDeclaration<'tree> {
+    Parameter(SourceSpan),
+    Field(tree_sitter::Node<'tree>),
+}
+
+pub(crate) fn receiver_declaration<'tree>(
+    class: tree_sitter::Node<'tree>,
+    client: &str,
+    bytes: &[u8],
+) -> Option<ReceiverDeclaration<'tree>> {
+    let parameters = parameter_properties(class, client, bytes);
+    let body = class.child_by_field_name("body")?;
+    let mut cursor = body.walk();
+    let mut fields = body.named_children(&mut cursor).filter(|candidate| {
+        candidate
+            .child_by_field_name("name")
+            .and_then(|name| name.utf8_text(bytes).ok())
+            == Some(client)
+    });
+    let field = fields.next();
+    match (parameters.as_slice(), field, fields.next().is_none()) {
+        ([(_, Some(ty))], None, true) => Some(ReceiverDeclaration::Parameter(*ty)),
+        ([], Some(field), true) => Some(ReceiverDeclaration::Field(field)),
+        _ => None,
+    }
+}
+
 fn is_parameter_property(parameter: tree_sitter::Node<'_>) -> bool {
     parameter
         .children(&mut parameter.walk())

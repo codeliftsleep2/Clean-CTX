@@ -348,8 +348,12 @@ fn query_options(
         }
     }
     let read_token = read.qualify().map(|result| {
-        let Ok(node) = result else {
-            return unresolved(options, "duplicate_read");
+        let node = match result {
+            Ok(node) => node,
+            Err(crate::semantic_intelligence::Refusal::CompetingProof) => {
+                return unresolved(options, "duplicate_read");
+            }
+            Err(_) => return unresolved(options, "read_binding_unresolved"),
         };
         let Some(mut declaration) = declaration_reference(authority, node) else {
             return unresolved(node, "read_binding_unresolved");
@@ -360,8 +364,12 @@ fn query_options(
     let boolean =
         |field: crate::semantic_intelligence::WrittenProperty<Node<'_>>, duplicate, nonliteral| {
             field.qualify().map(|result| {
-                let Ok(node) = result else {
-                    return unresolved(options, duplicate);
+                let node = match result {
+                    Ok(node) => node,
+                    Err(crate::semantic_intelligence::Refusal::CompetingProof) => {
+                        return unresolved(options, duplicate);
+                    }
+                    Err(_) => return unresolved(options, nonliteral),
                 };
                 let value = match node.kind() {
                     "true" => true,

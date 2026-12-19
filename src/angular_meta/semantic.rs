@@ -11,7 +11,7 @@
 
 use crate::angular_meta::decorators::ClassKind;
 use crate::compression::Fidelity;
-use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+use crate::layers::meta::semantic::{EntityRef, MemberRelationship, SemanticEdge, SemanticRelation};
 
 /// Build semantic edges from the structured class metadata returned by
 /// `extract_graph_entries` plus the raw class text for input/output fields
@@ -116,23 +116,12 @@ pub fn class_to_semantic_edges(
     if kind == ClassKind::Component {
         let io_fields = crate::angular_meta::decorators::extract_io_fields(raw_class, fidelity);
         for (is_input, field_name) in &io_fields {
-            let relation = if *is_input {
-                SemanticRelation::HasInput
+            let relationship = if *is_input {
+                MemberRelationship::Input
             } else {
-                SemanticRelation::HasOutput
+                MemberRelationship::Output
             };
-            let obj_type = if *is_input {
-                "InputField"
-            } else {
-                "OutputField"
-            };
-            edges.push(SemanticEdge {
-                relation,
-                subject: subject.clone(),
-                object: EntityRef::new("angular", obj_type, field_name),
-                layer: "angular",
-                call_evidence: None,
-            });
+            edges.push(relationship.project(subject.clone(), field_name));
         }
     }
 

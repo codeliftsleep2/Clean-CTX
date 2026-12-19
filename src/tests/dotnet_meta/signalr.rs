@@ -11,7 +11,7 @@ mod tests {
     #[test]
     fn test_extracts_hub() {
         let source = r#"
-            public class ChatHub : Hub<IChatClient> {
+            public class ChatHub : Hub< IChatClient > {
                 public async Task SendMessage(string message) {
                     await Clients.All.ReceiveMessage(message);
                 }
@@ -37,6 +37,19 @@ mod tests {
         assert!(result.is_some());
         let block = result.unwrap();
         assert!(block.lines.iter().any(|l| l.contains("Φmethod:SendToUser")));
+    }
+
+    #[test]
+    fn written_signalr_profile_preserves_stream_and_connection_markers() {
+        let source = r#"
+            public class Events : Hub {
+                public IAsyncEnumerable<string> Watch() { return null; }
+                public Task OnConnectedAsync() { return null; }
+            }
+        "#;
+        let block = extract_signalr(source, Fidelity::High).unwrap();
+        assert!(block.lines.iter().any(|line| line.starts_with("Φstream:Watch")));
+        assert!(block.lines.iter().any(|line| line == "Φconn:OnConnectedAsync"));
     }
 
     #[test]

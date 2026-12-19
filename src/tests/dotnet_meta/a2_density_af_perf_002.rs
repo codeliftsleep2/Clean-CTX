@@ -47,7 +47,7 @@ fn af002_a2_density_roles_and_methods() {
             .collect();
         let classes = resolve_compilation_units(
             &units,
-            &crate::dotnet_meta::semantic::known_csharp_type_identities(),
+            crate::dotnet_meta::semantic::known_csharp_type_identities(),
         );
         assert_eq!(classes.len(), population);
         for (part, item) in artifacts.iter().enumerate() {

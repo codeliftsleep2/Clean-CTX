@@ -1,17 +1,24 @@
 //! Exact selection over adapter-owned receipts.
-#[cfg(feature = "typescript")]
+#[cfg(any(feature = "typescript", feature = "csharp"))]
 pub(crate) mod candidates;
-#[cfg(feature = "typescript")]
+#[cfg(any(feature = "typescript", feature = "csharp"))]
 pub(crate) mod catalog;
+#[cfg(any(feature = "typescript", feature = "csharp"))]
 mod native;
-#[cfg(feature = "typescript")]
+mod reference;
+pub(crate) use reference::compile_reference;
+#[cfg(any(feature = "typescript", feature = "csharp"))]
 pub(crate) mod recognition;
-#[cfg(all(feature = "csharp", feature = "dotnet"))]
+#[cfg(feature = "csharp")]
 pub(crate) use native::csharp;
 #[cfg(feature = "typescript")]
 pub(crate) use native::typescript;
-pub(crate) use native::{ExactEvidence, Refusal};
+#[cfg(feature = "typescript")]
+pub(crate) use native::ExactEvidence;
+#[cfg(any(feature = "typescript", feature = "csharp"))]
+pub(crate) use native::Refusal;
 
+#[cfg(feature = "typescript")]
 pub(crate) fn select_exact<'a, Identity: PartialEq + ?Sized, Proof: ?Sized>(
     evidence: Result<ExactEvidence<'a, Identity, Proof>, Refusal>,
     selector: &Identity,
@@ -25,7 +32,7 @@ pub(crate) fn select_exact<'a, Identity: PartialEq + ?Sized, Proof: ?Sized>(
 
 /// Consume a receipt when the caller needs any established native result at
 /// the selected occurrence rather than an additional identity restriction.
-#[cfg(feature = "angular")]
+#[cfg(feature = "typescript")]
 pub(crate) fn established<'a, Identity: ?Sized, Proof: ?Sized>(
     evidence: Result<ExactEvidence<'a, Identity, Proof>, Refusal>,
 ) -> Result<&'a Proof, Refusal> {
@@ -46,10 +53,20 @@ pub(crate) fn select_unique<T>(mut candidates: impl Iterator<Item = T>) -> Resul
 /// agrees. Retain the first borrowed record because every key is equivalent.
 #[cfg(feature = "typescript")]
 pub(crate) fn reconcile_equivalent<T: PartialEq>(
+    candidates: impl Iterator<Item = T>,
+) -> Result<T, Refusal> {
+    reconcile_equivalent_by(candidates, T::eq)
+}
+
+/// Reconcile compatible observations using the consumer's exact proof identity.
+#[cfg(feature = "typescript")]
+#[cfg(feature = "typescript")]
+pub(crate) fn reconcile_equivalent_by<T>(
     mut candidates: impl Iterator<Item = T>,
+    equivalent: impl Fn(&T, &T) -> bool,
 ) -> Result<T, Refusal> {
     let first = candidates.next().ok_or(Refusal::MissingProof)?;
-    if candidates.any(|candidate| candidate != first) {
+    if candidates.any(|candidate| !equivalent(&first, &candidate)) {
         return Err(Refusal::CompetingProof);
     }
     Ok(first)
@@ -73,7 +90,7 @@ pub(crate) fn required_and_optional<T>(
 /// proof that can be repeated by equivalent native acquisition paths.
 #[cfg(feature = "angular")]
 pub(crate) struct WrittenProperty<T> {
-    value: Option<T>,
+    value: Option<Option<T>>,
     competing: bool,
 }
 
@@ -90,8 +107,7 @@ impl<T> Default for WrittenProperty<T> {
 #[cfg(feature = "angular")]
 impl<T> WrittenProperty<T> {
     pub(crate) fn record(&mut self, value: Option<T>) {
-        self.competing |= self.value.is_some();
-        self.value = value;
+        self.competing |= self.value.replace(value).is_some();
     }
 
     pub(crate) fn qualify(self) -> Option<Result<T, Refusal>> {
@@ -99,7 +115,7 @@ impl<T> WrittenProperty<T> {
             if self.competing {
                 Err(Refusal::CompetingProof)
             } else {
-                Ok(value)
+                value.ok_or(Refusal::MissingProof)
             }
         })
     }

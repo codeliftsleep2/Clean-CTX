@@ -1,7 +1,7 @@
 //! Exact demanded JavaScript string values, including unpaired UTF-16 units.
 //! This is literal acquisition, not constant evaluation or Angular admission.
 
-pub(super) fn decode(raw: &str) -> Option<Vec<u16>> {
+pub(crate) fn decode(raw: &str) -> Option<Vec<u16>> {
     decode_units(raw, true)
 }
 

@@ -538,14 +538,20 @@ fn generic_argument_count(arguments: &str) -> Option<usize> {
     if arguments.trim().is_empty() {
         return None;
     }
-    let mut depth = 0usize;
+    let mut closing = Vec::new();
     let mut arity = 1usize;
     let mut argument_start = 0usize;
     for (index, character) in arguments.char_indices() {
         match character {
-            '<' => depth = depth.checked_add(1)?,
-            '>' => depth = depth.checked_sub(1)?,
-            ',' if depth == 0 => {
+            '<' => closing.push('>'),
+            '[' => closing.push(']'),
+            '(' => closing.push(')'),
+            '>' | ']' | ')' => {
+                if closing.pop() != Some(character) {
+                    return None;
+                }
+            }
+            ',' if closing.is_empty() => {
                 if arguments[argument_start..index].trim().is_empty() {
                     return None;
                 }
@@ -555,7 +561,7 @@ fn generic_argument_count(arguments: &str) -> Option<usize> {
             _ => {}
         }
     }
-    (depth == 0 && !arguments[argument_start..].trim().is_empty()).then_some(arity)
+    (closing.is_empty() && !arguments[argument_start..].trim().is_empty()).then_some(arity)
 }
 
 fn is_identifier(segment: &str) -> bool {

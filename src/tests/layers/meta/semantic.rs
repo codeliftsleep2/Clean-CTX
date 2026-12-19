@@ -8,6 +8,39 @@ use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::layers::meta::{MetaLayer, MetaLayerOutput};
 
+#[cfg(all(feature = "angular", feature = "csharp"))]
+#[test]
+fn issue_192_recorded_witnesses_require_exact_current_revisions() {
+    use crate::layers::meta::semantic::SemanticDependency;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("activation.json");
+    std::fs::write(&path, b"predecessor").unwrap();
+    let before = SemanticDependency::current(path.to_str().unwrap().to_owned());
+    let unrelated = SemanticDependency {
+        file_path: "unrelated".into(),
+        source_hash: Some("historical".into()),
+    };
+    assert!(SemanticDependency::recorded_current(
+        &[unrelated, before.clone()],
+        std::slice::from_ref(&before)
+    ));
+
+    std::fs::write(&path, b"successor").unwrap();
+    let after = SemanticDependency::current(before.file_path.clone());
+    assert!(!SemanticDependency::recorded_current(
+        std::slice::from_ref(&before),
+        std::slice::from_ref(&after)
+    ));
+    assert!(!SemanticDependency::recorded_current(
+        std::slice::from_ref(&before),
+        std::slice::from_ref(&before)
+    ));
+    assert!(SemanticDependency::recorded_current(
+        std::slice::from_ref(&after),
+        std::slice::from_ref(&after)
+    ));
+}
+
 #[test]
 fn entity_ref_equality_ignores_file() {
     let a = EntityRef::new("angular", "Component", "UserComponent");

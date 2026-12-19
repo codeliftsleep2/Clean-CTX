@@ -428,6 +428,11 @@ where
 /// "after the opening paren" position to land just past the matching `)`.
 /// For an unbalanced body, `end_offset == text.len()` and `body == text`.
 pub fn collect_call_body(text: &str) -> (String, usize) {
+    let (body, end) = borrow_call_body(text);
+    (body.to_owned(), end)
+}
+
+fn borrow_call_body(text: &str) -> (&str, usize) {
     let mut depth: i32 = 0;
     let mut chars = text.char_indices().peekable();
     let mut in_string: Option<(char, bool)> = None;
@@ -467,7 +472,7 @@ pub fn collect_call_body(text: &str) -> (String, usize) {
                 if depth == 0 {
                     // `i` is the char index of `)`; `i + 1` is the byte
                     // offset just past it (the close paren is always 1 byte).
-                    return (text[..i].to_string(), i + 1);
+                    return (&text[..i], i + 1);
                 }
                 depth -= 1;
             }
@@ -475,7 +480,7 @@ pub fn collect_call_body(text: &str) -> (String, usize) {
         }
     }
     // Unbalanced — return everything.
-    (text.to_string(), text.len())
+    (text, text.len())
 }
 
 /// Collect a balanced call expression starting at the `(` at byte index
@@ -493,8 +498,14 @@ pub fn collect_call_body(text: &str) -> (String, usize) {
 /// that already hold the index of the `(` (rather than a slice starting after
 /// it) can use the same primitive without re-implementing the scanner.
 pub fn consume_call_expression(text: &str, open_paren: usize) -> Option<(usize, String)> {
+    let (consumed, argument) = borrow_call_expression(text, open_paren)?;
+    Some((consumed, argument.to_owned()))
+}
+
+/// Borrow the written arguments using the same scanner as the owned adapter.
+pub(crate) fn borrow_call_expression(text: &str, open_paren: usize) -> Option<(usize, &str)> {
     let after = text.get(open_paren + 1..)?;
-    let (arg, end_offset) = collect_call_body(after);
+    let (arg, end_offset) = borrow_call_body(after);
     // Distinguish a genuinely terminated call from an unbalanced one:
     // `collect_call_body` returns the whole remainder when unbalanced,
     // which is indistinguishable from a balanced call whose `)` is the

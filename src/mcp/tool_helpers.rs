@@ -400,6 +400,8 @@ pub(crate) fn compile_source_ir_focused_with_identity(
                 state.pcg.documents.as_ref(),
             )
         },
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        |owner| crate::semantic_intelligence::catalog::shadow::installed_clr_role_plan(owner, state.pcg.documents.as_ref()),
     )
 }
 

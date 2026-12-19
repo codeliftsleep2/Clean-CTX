@@ -52,16 +52,16 @@ fn analyze_controller_markers(class_source: &str, fidelity: Fidelity) -> Option<
     let mut lines = Vec::new();
 
     // Extract class name
-    let class_name = extract_class_name(class_source)?;
+    let class_name = super::written_operands::class_name(class_source)?;
 
     // Detect ApiController attribute
     if class_source.contains("[ApiController]") {
-        lines.push(build_api_controller_line(&class_name));
+        lines.push(build_api_controller_line(class_name));
     }
 
     // Detect controller with route
     let route = extract_route(class_source);
-    lines.push(build_controller_line(&class_name, route.as_deref()));
+    lines.push(build_controller_line(class_name, route.as_deref()));
 
     // Detect authorization
     if class_source.contains("[Authorize]") || class_source.contains("[Authorize(") {
@@ -70,16 +70,8 @@ fn analyze_controller_markers(class_source: &str, fidelity: Fidelity) -> Option<
     }
 
     // Extract actions (methods with HTTP verb attributes)
-    let actions = (fidelity != Fidelity::Low).then(|| extract_action_facts(class_source));
-    if let Some(actions) = &actions {
-        lines.extend(actions.iter().filter(|action| action.marker).map(|action| {
-            build_action_line(
-                action.verb,
-                &action.name,
-                &action.params,
-                action.return_type.as_deref(),
-            )
-        }));
+    if fidelity != Fidelity::Low {
+        lines.extend(action_markers(class_source));
     }
 
     // Extract models/DTOs
@@ -94,33 +86,6 @@ fn analyze_controller_markers(class_source: &str, fidelity: Fidelity) -> Option<
             block: MetaBlock { lines },
         })
     }
-}
-
-/// Extract the class name from a class declaration.
-fn extract_class_name(source: &str) -> Option<String> {
-    let patterns = [
-        "public class ",
-        "internal class ",
-        "private class ",
-        "protected class ",
-        "class ",
-    ];
-
-    for pattern in &patterns {
-        if let Some(pos) = source.find(pattern) {
-            let start = pos + pattern.len();
-            let rest = &source[start..];
-            let end = rest
-                .find(|c: char| c == ':' || c == '<' || c.is_whitespace() || c == '{')
-                .unwrap_or(rest.len());
-            let name = rest[..end].trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
-            }
-        }
-    }
-
-    None
 }
 
 /// Extract route template from [Route("...")] attribute.
@@ -157,85 +122,27 @@ fn extract_authorize_policy(source: &str) -> Option<String> {
     None
 }
 
-/// Extract action methods with HTTP verb attributes.
-struct ActionFact {
-    verb: &'static str,
-    marker: bool,
-    name: String,
-    params: String,
-    return_type: Option<String>,
+/// Preserve the written marker contract of one occurrence per verb.
+fn action_markers(class_source: &str) -> impl Iterator<Item = String> {
+    super::semantic::aspnet_http_profile::written_methods().filter_map(move |(prefix, method)| {
+        let (_, trailing) = class_source.split_once(prefix)?;
+        let (name, params, return_type) = extract_method_signature(trailing)?;
+        Some(build_action_line(method.as_str(), name, params, return_type))
+    })
 }
 
-fn extract_action_facts(class_source: &str) -> Vec<ActionFact> {
-    let mut actions = Vec::new();
-
-    let verb_patterns = [
-        ("[HttpGet", "GET"),
-        ("[HttpPost", "POST"),
-        ("[HttpPut", "PUT"),
-        ("[HttpDelete", "DELETE"),
-        ("[HttpPatch", "PATCH"),
-        ("[HttpHead", "HEAD"),
-        ("[HttpOptions", "OPTIONS"),
-    ];
-
-    for (attr, verb) in &verb_patterns {
-        let mut search_start = 0;
-        let mut marker = true;
-        while let Some(pos) = class_source[search_start..].find(attr) {
-            let actual_pos = search_start + pos;
-            let rest = &class_source[actual_pos + attr.len()..];
-            if let Some((name, params, return_type)) = extract_method_signature(rest) {
-                actions.push(ActionFact {
-                    verb,
-                    marker,
-                    name,
-                    params,
-                    return_type,
-                });
-            }
-            marker = false;
-            search_start = actual_pos + 1;
+fn extract_method_signature(source: &str) -> Option<(&str, &str, Option<&str>)> {
+    for visibility in ["public ", "private ", "protected ", "internal "] {
+        if let Some((_, rest)) = source.split_once(visibility)
+            && let Some((signature, params)) = rest.split_once('(')
+        {
+            let (params, _) = params.split_once(')')?;
+            let method_name = signature.split_whitespace().last()?;
+            // The historical marker renders the final signature token.
+            let return_type = signature.rsplit_once(' ').map(|(_, token)| token);
+            return Some((method_name, params, return_type));
         }
     }
-
-    actions
-}
-
-/// Extract method name, params, and optional return type.
-fn extract_method_signature(source: &str) -> Option<(String, String, Option<String>)> {
-    let visibility_patterns = ["public ", "private ", "protected ", "internal "];
-
-    for vis in &visibility_patterns {
-        if let Some(pos) = source.find(vis) {
-            let start = pos + vis.len();
-            let rest = &source[start..];
-
-            if let Some(paren_pos) = rest.find('(') {
-                let signature = &rest[..paren_pos];
-                let params = &rest[paren_pos + 1..];
-
-                let close_paren = params.find(')')?;
-                let params_str = params[..close_paren].to_string();
-
-                let method_name = signature.split_whitespace().last()?.to_string();
-
-                let return_type = if signature.contains(' ') {
-                    let parts: Vec<&str> = signature.rsplitn(2, ' ').collect();
-                    if parts.len() == 2 {
-                        Some(parts[0].to_string())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-
-                return Some((method_name, params_str, return_type));
-            }
-        }
-    }
-
     None
 }
 

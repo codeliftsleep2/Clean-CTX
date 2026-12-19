@@ -15,6 +15,9 @@ pub(crate) struct RetainedAuthority {
     #[cfg(feature = "angular")]
     #[serde(skip)]
     pub angular_role_digest: Option<Option<[u8; 32]>>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[serde(skip)]
+    pub(crate) clr_role_digest: Option<[u8; 32]>,
     // None: unbound scope; Some(false): checked outside this producer scope;
     // Some(true): the actual configured evaluation requires the collection.
     // Rebind after decoding; never infer this from a conservative producer hint.
@@ -46,6 +49,10 @@ impl std::fmt::Debug for RetainedAuthority {
         #[cfg(feature = "angular")]
         if let Some(digest) = self.angular_role_digest {
             value.field("angular_role_digest", &digest);
+        }
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        if let Some(digest) = self.clr_role_digest {
+            value.field("clr_role_digest", &digest);
         }
         value.finish()
     }

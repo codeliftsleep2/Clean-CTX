@@ -126,9 +126,13 @@ impl FrameworkApplicability {
                 .get("angular")
                 .is_none_or(|layer| layer.enabled)
                 && crate::angular_meta::class_role_authority::has_decorated_class(source));
+        let dotnet = framework_applies(registry.meta_layers(), "dotnet", source, path, config);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        let dotnet = dotnet || (path.extension().and_then(|ext| ext.to_str()) == Some("cs")
+            && path.to_str().is_some_and(crate::semantic_intelligence::catalog::shadow::is_clr_role_enrolled));
         Self {
             angular,
-            dotnet: framework_applies(registry.meta_layers(), "dotnet", source, path, config),
+            dotnet,
             spring: framework_applies(registry.meta_layers(), "spring_boot", source, path, config),
         }
     }
@@ -219,6 +223,13 @@ fn semantic_config_identity(
         DotNetSemanticConfigIdentity {
             enabled: value.enabled,
             testing_enabled: value.testing.enabled,
+            #[cfg(all(feature = "csharp", not(feature = "angular")))]
+            native_role_digest: Some(crate::dotnet_meta::semantic::native_role_digest()),
+            #[cfg(all(feature = "csharp", feature = "angular"))]
+            native_role_digest: Some(path.to_str().and_then(crate::semantic_intelligence::catalog::shadow::clr_role_compatibility_digest)
+                .unwrap_or_else(crate::dotnet_meta::semantic::native_role_digest)),
+            #[cfg(not(feature = "csharp"))]
+            native_role_digest: None,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             mvc_action_plan: path.to_str().and_then(
                 crate::semantic_intelligence::catalog::shadow::http::mvc_action_plan_identity,

@@ -60,15 +60,26 @@ impl IRPass for MetaLayerPass {
             crate::ir::csharp_resolution::resolve_compilation_class_ancestry(
                 &state.captures,
                 &file_provenance,
-                &crate::dotnet_meta::semantic::known_csharp_type_identities(),
+                crate::dotnet_meta::semantic::known_csharp_type_identities(),
                 &state.instructions,
                 &state.csharp_declarations,
             )
         } else {
             Vec::new()
         };
-        #[cfg(all(feature = "csharp", not(feature = "dotnet")))]
-        let csharp_resolved_classes = Vec::new();
+        #[cfg(all(feature = "dotnet", not(feature = "angular")))]
+        let csharp_roles = crate::dotnet_meta::semantic::RoleDecisions::new(&csharp_resolved_classes);
+        #[cfg(all(feature = "dotnet", feature = "angular"))]
+        let csharp_roles = if let Some(installed) = state.installed_framework_roles.clr.as_ref()
+            .filter(|roles| state.query_string == crate::queries::CS_QUERY && roles.scope.admits(&file_provenance))
+        {
+            let (roles, digest) = installed.decisions(&csharp_resolved_classes);
+            state.installed_framework_roles.clr_digest = Some(digest);
+            state.installed_framework_roles.clr_dependencies = installed.dependencies.clone();
+            roles
+        } else {
+            crate::dotnet_meta::semantic::RoleDecisions::new(&csharp_resolved_classes)
+        };
         let mut context = crate::layers::meta::MetaLayerContext::new(
             &state.source,
             path,
@@ -95,7 +106,7 @@ impl IRPass for MetaLayerPass {
         #[cfg(feature = "angular")]
         {
             context.typescript_tree = state.typescript_tree.as_ref();
-            context.installed_angular_roles = state.installed_angular_roles.as_ref();
+            context.installed_angular_roles = state.installed_framework_roles.angular.as_ref();
         }
         #[cfg(feature = "typescript")]
         {
@@ -114,9 +125,9 @@ impl IRPass for MetaLayerPass {
         if state.query_string == crate::queries::CS_QUERY {
             context.structured_declarations = Some(&structured_declarations);
             context.structured_class_bases = Some(&structured_class_bases);
-            #[cfg(feature = "csharp")]
+            #[cfg(feature = "dotnet")]
             {
-                context.csharp_resolved_classes = Some(&csharp_resolved_classes);
+                context.csharp_roles = Some(&csharp_roles);
             }
         }
 
@@ -127,7 +138,7 @@ impl IRPass for MetaLayerPass {
                 &file_provenance,
             )) {
                 state.http_facts.endpoints = crate::dotnet_meta::semantic::aspnet_http::project(
-                    &csharp_resolved_classes,
+                    &csharp_roles,
                     &file_provenance,
                     invocation_view.source_hash(),
                     &state.source,
@@ -138,7 +149,7 @@ impl IRPass for MetaLayerPass {
             }
             state.instructions.extend(
                 crate::dotnet_meta::semantic::project_resolved_signalr_execution_contexts(
-                    &csharp_resolved_classes,
+                    &csharp_roles,
                     &file_provenance,
                 ),
             );
@@ -172,12 +183,12 @@ impl IRPass for MetaLayerPass {
         let () = http_requests;
         state.semantic_dependencies.extend(semantic_dependencies);
         #[cfg(feature = "angular")]
-        if let Some(roles) = state.installed_angular_roles.as_ref()
+        if let Some(roles) = state.installed_framework_roles.angular.as_ref()
             && roles.scope.admits(&file_provenance)
         {
             state
                 .semantic_dependencies
-                .extend(roles.dependencies.iter().cloned());
+                .extend(roles.dependencies.iter().chain(&roles.member_dependencies).cloned());
         }
         Ok(())
     }

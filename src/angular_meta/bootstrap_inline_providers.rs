@@ -30,14 +30,9 @@ pub(super) fn registration_root<'a>(
     call: &InvocationFacet,
     args: &'a [ExpressionFacet],
 ) -> Option<&'a ExpressionFacet> {
-    if args.len() < 2
-        || args[..2]
-            .iter()
-            .any(|arg| matches!(arg.value, ExpressionValue::Spread(_)))
-    {
-        return None;
-    }
-    let object = &args[1];
+    let object = crate::ir::invocation_evidence::exact_positional_argument(args, 1, |arg| {
+        matches!(arg.value, ExpressionValue::Spread(_))
+    })?;
     let ExpressionValue::Object(fields) = &object.value else {
         return None;
     };
@@ -46,12 +41,6 @@ pub(super) fn registration_root<'a>(
     {
         return None;
     }
-    let mut providers = fields.iter().filter(|(key, _)| key == "providers");
-    let (_, value) = providers.next()?;
-    if providers.next().is_some()
-        || !(object.start <= value.start && value.start < value.end && value.end <= object.end)
-    {
-        return None;
-    }
-    Some(value)
+    let value = crate::semantic_intelligence::typescript::select_field(fields, "providers").ok()?;
+    super::route_objects::contains(object, value).then_some(value)
 }

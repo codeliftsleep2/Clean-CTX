@@ -48,6 +48,7 @@ pub mod semantic;
 pub mod serialization;
 pub mod signalr;
 pub mod testing;
+mod written_operands;
 
 #[cfg(all(test, feature = "dotnet", feature = "angular"))]
 pub(crate) use class_analysis_metrics::{analysis_count, reset_analysis_count};
@@ -138,79 +139,36 @@ pub fn run_meta_layer_with_config(
         return None;
     }
 
-    run_meta_layer_for_applicable_source(class_captures, fidelity, config)
+    evaluate_applicable_source(
+        class_captures,
+        fidelity,
+        config,
+        &std::collections::HashSet::new(),
+        &mut Vec::new(),
+    )
 }
 
-fn run_meta_layer_for_applicable_source(
-    class_captures: &[String],
-    fidelity: Fidelity,
-    config: Option<&crate::config::MetaLayerConfig>,
-) -> Option<MetaBlock> {
-    // Tier 1 (extraction): walk each class capture and emit Φ lines.
-    let mut block = MetaBlock::default();
-    for raw_class in class_captures {
-        // ASP.NET Core extraction
-        if let Some(result) = aspnet::extract_aspnet(raw_class, fidelity) {
-            block.lines.extend(result.lines);
-        }
-
-        // EF Core extraction
-        if let Some(result) = efcore::extract_efcore(raw_class, fidelity) {
-            block.lines.extend(result.lines);
-        }
-
-        // SignalR extraction
-        if let Some(result) = signalr::extract_signalr(raw_class, fidelity) {
-            block.lines.extend(result.lines);
-        }
-
-        // AutoMapper extraction
-        if let Some(result) = automapper::extract_automapper(raw_class, fidelity) {
-            block.lines.extend(result.lines);
-        }
-
-        // Serialization extraction
-        if let Some(result) = serialization::extract_serialization(raw_class, fidelity) {
-            block.lines.extend(result.lines);
-        }
-
-        // General DI / validation / identity / caching / logging extraction
-        if let Some(result) = general::extract_general(raw_class, fidelity) {
-            block.lines.extend(result.lines);
-        }
-
-        // MSTest + Moq extraction (default-on, independently configurable)
-        if config.map(|value| value.testing.enabled).unwrap_or(true)
-            && let Some(result) = testing::extract_testing(raw_class, fidelity)
-        {
-            block.lines.extend(result.lines);
-        }
-    }
-
-    if block.is_empty() {
-        // .NET file but no framework patterns on any class. Be
-        // conservative — do not emit a Φ block header.
-        return None;
-    }
-
-    Some(block)
-}
-
-#[cfg(feature = "dotnet")]
 fn evaluate_applicable_source(
     class_captures: &[String],
     fidelity: Fidelity,
     config: Option<&crate::config::MetaLayerConfig>,
+    dbcontexts: &std::collections::HashSet<&str>,
+    ef_edges: &mut Vec<crate::layers::meta::semantic::SemanticEdge>,
 ) -> Option<MetaBlock> {
     let mut block = MetaBlock::default();
     let testing_enabled = config.map(|value| value.testing.enabled).unwrap_or(true);
 
     for raw_class in class_captures {
-        if let Some(analysis) = aspnet::analyze_aspnet(raw_class, fidelity) {
-            block.lines.extend(analysis.block.lines);
-        }
-        if let Some(result) = efcore::extract_efcore(raw_class, fidelity) {
+        if let Some(result) = aspnet::extract_aspnet(raw_class, fidelity) {
             block.lines.extend(result.lines);
+        }
+        let authorized = !dbcontexts.is_empty()
+            && semantic::extract_class_name_from_class(raw_class)
+                .is_some_and(|name| dbcontexts.contains(name.as_str()));
+        let written = efcore::has_written_dbcontext(raw_class);
+        if let Some(analysis) = efcore::analyze_efcore(raw_class, fidelity, written, authorized) {
+            block.lines.extend(analysis.block.lines);
+            ef_edges.extend(analysis.semantic_edges);
         }
         if let Some(result) = signalr::extract_signalr(raw_class, fidelity) {
             block.lines.extend(result.lines);
@@ -307,14 +265,18 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
         let meta_config = context
             .config
             .and_then(|value| value.meta_layers.get("dotnet"));
-        let block =
-            evaluate_applicable_source(context.class_captures, context.fidelity, meta_config);
-        let mut semantic_edges = Vec::new();
-        if let Some(classes) = context.csharp_resolved_classes {
-            semantic_edges.extend(semantic::resolved_dbcontext_role_registrations(classes));
+        let (roles, mut semantic_edges) = context
+            .csharp_roles
+            .map(semantic::resolved_dbcontext_roles)
+            .unwrap_or_default();
+        let mut ef_edges = Vec::new();
+        let block = evaluate_applicable_source(
+            context.class_captures, context.fidelity, meta_config, &roles, &mut ef_edges,
+        );
+        if let Some(classes) = context.csharp_roles {
             let file = classes
                 .iter()
-                .flat_map(|class| class.files.iter())
+                .flat_map(|class| class.native.files.iter())
                 .next()
                 .map(String::as_str);
             if let Some(file) = file {
@@ -337,19 +299,8 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
                     semantic_edges.extend(semantic::project_resolved_mstest_edges(classes, file));
                 }
             }
-            let roles = semantic::resolved_dbcontext_role_names(classes);
-            for raw_class in context.class_captures {
-                let Some(name) = semantic::extract_class_name_from_class(raw_class) else {
-                    continue;
-                };
-                if roles.contains(name.as_str())
-                    && let Some(analysis) =
-                        efcore::analyze_authorized_efcore(raw_class, context.fidelity)
-                {
-                    semantic_edges.extend(analysis.semantic_edges);
-                }
-            }
         }
+        semantic_edges.extend(ef_edges);
         let output = block.map(|block| crate::layers::meta::MetaLayerOutput {
             layer_name: self.name(),
             rendered: block.render(),
@@ -372,12 +323,14 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
             .and_then(|value| value.meta_layers.get("dotnet"))
             .map(|value| value.enabled)
             .unwrap_or(true);
+        if !enabled {
+            return None;
+        }
         let structured_role = context
-            .csharp_resolved_classes
+            .csharp_roles
             .is_some_and(semantic::has_resolved_dotnet_role);
-        (enabled
-            && (structured_role
-                || detect::is_dotnet_file_with_regions(context.source, context.lexical_regions)))
+        (structured_role
+            || detect::is_dotnet_file_with_regions(context.source, context.lexical_regions))
         .then(|| self.evaluate_context(context))
     }
 }

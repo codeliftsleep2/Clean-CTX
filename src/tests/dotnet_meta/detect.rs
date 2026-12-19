@@ -10,6 +10,8 @@ mod tests {
 
     #[test]
     fn compilation_scoped_detection_matches_standalone_detection_contract() {
+        let profile = super::super::attribute_detection();
+        assert_eq!(profile.written_patterns.len(), 2 * profile.names.len());
         let sources = [
             "public class Controller { [HttpGet] public IActionResult Get() => Ok(); }",
             "public class AppDbContext : DbContext {}",
@@ -25,6 +27,7 @@ mod tests {
                 is_dotnet_file(source),
                 "compilation detector differs for {source:?}"
             );
+            assert!(std::ptr::eq(profile, super::super::attribute_detection()));
         }
     }
 
@@ -45,6 +48,17 @@ mod tests {
             }
         "#;
         assert!(is_dotnet_file(source));
+    }
+
+    #[test]
+    fn aspnet_detection_preserves_verb_signal_scope() {
+        let get = r#"class Handler { [HttpGet("orders")] public void Read() {} }"#;
+        let head = r#"class Handler { [HttpHead("orders")] public void Read() {} }"#;
+        for (source, expected) in [(get, true), (head, false)] {
+            assert_eq!(is_dotnet_file(source), expected);
+            let regions = LexicalRegions::new(source);
+            assert_eq!(is_dotnet_file_with_regions(source, &regions), expected);
+        }
     }
 
     #[test]

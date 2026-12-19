@@ -229,7 +229,7 @@ fn attempt_once(
                     .and_then(|artifact| artifact.csharp_resolution_unit().cloned())
             })
             .collect();
-        let obligations = ancestry_obligations(&units, owner, &external);
+        let obligations = ancestry_obligations(&units, owner, external);
         let before = selected.len();
         selected.extend(
             entries

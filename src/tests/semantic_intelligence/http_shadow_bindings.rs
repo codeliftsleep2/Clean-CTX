@@ -9,7 +9,7 @@ fn issue_192_http_reference_receipt_checks_produced_occurrence_and_assembly_revi
     let units = std::slice::from_ref(artifact.csharp_resolution_unit().unwrap());
     let classes = crate::ir::csharp_resolution::resolve_compilation_units(
         units,
-        &crate::dotnet_meta::semantic::known_csharp_type_identities(),
+        crate::dotnet_meta::semantic::known_csharp_type_identities(),
     );
     let endpoints = artifact.csharp_http_endpoint_facts(&classes);
     let fact = endpoints

@@ -2,7 +2,6 @@
 use crate::ir::typescript_resolution::declaration_facets::{
     ExpressionFacet, ExpressionValue, InvocationFacet,
 };
-use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
 use crate::ir::typescript_resolution::{DeclarationId, Namespace, Resolution, TypeScriptAuthority};
 use crate::layers::meta::canonical_endpoint::{CanonicalEndpoint, InvocationOccurrence};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
@@ -71,40 +70,14 @@ fn call_for<'a>(
     {
         return None;
     }
-    let Some(DemandedValue::Structure { kind, children }) = authority.demanded_at(
-        &facet.source,
-        &facet.source_hash,
-        expression.start,
-        expression.end,
-    ) else {
-        return None;
-    };
-    let expected: Vec<_> = std::iter::once(("callee".into(), callee.start, callee.end))
-        .chain(
-            args.iter()
-                .enumerate()
-                .map(|(i, a)| (format!("argument:{i}"), a.start, a.end)),
-        )
-        .collect();
-    if kind != "call" || children != &expected {
+    if !authority.admits_demanded_structure(&facet.source, &facet.source_hash, expression) {
         return None;
     }
-    let mut previous = expression.start;
-    if !expected.iter().all(|(_, start, end)| {
-        let valid = previous <= *start && start < end && *end <= expression.end;
-        previous = *end;
-        valid
-    }) {
-        return None;
-    }
-    let span = crate::ir::invocation_evidence::SourceSpan::new(callee.start, callee.end).ok()?;
-    if authority.value_reference_at(span) != Some(api)
-        || authority.demanded_reference_at(
-            &facet.source,
-            &facet.source_hash,
-            callee.start,
-            callee.end,
-        ) != Some(api)
+    if crate::semantic_intelligence::select_exact(
+        crate::semantic_intelligence::typescript::demanded_value_reference(authority, callee),
+        api,
+    )
+    .is_err()
         || !super::class_role_authority::public_entry_api(
             authority,
             api,
@@ -127,18 +100,10 @@ pub(super) fn target<'a>(
         crate::ir::invocation_evidence::exact_positional_argument(args, position, |arg| {
             matches!(arg.value, ExpressionValue::Spread(_))
         })?;
-    let ExpressionValue::Reference(Resolution::Resolved(expected)) = &argument.value else {
-        return None;
-    };
-    let actual = authority.demanded_reference_at(
-        &authority.source,
-        &authority.source_hash,
-        argument.start,
-        argument.end,
-    )?;
-    let span =
-        crate::ir::invocation_evidence::SourceSpan::new(argument.start, argument.end).ok()?;
-    (actual == expected && authority.value_reference_at(span) == Some(actual)).then_some(actual)
+    crate::semantic_intelligence::established(
+        crate::semantic_intelligence::typescript::demanded_value_reference(authority, argument),
+    )
+    .ok()
 }
 pub(super) fn native_class(
     authority: &TypeScriptAuthority,

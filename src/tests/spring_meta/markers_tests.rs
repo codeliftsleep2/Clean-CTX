@@ -3,14 +3,13 @@
 
 use crate::spring_meta::markers::{
     PhiLineKind, RequestMappingMapping, build_autowired_line, build_bean_line,
-    build_configuration_line, build_configuration_properties_line, build_controller_line,
-    build_repository_line, build_rest_controller_line, build_service_line, build_value_line,
-    expand_phi_in_line,
+    build_configuration_line, build_configuration_properties_line, build_repository_line,
+    build_service_line, build_value_line, expand_phi_in_line, mapping_suffix, render_mapped_class,
 };
 
 #[test]
 fn test_rest_controller_line() {
-    let mappings = vec![
+    let mappings = [
         RequestMappingMapping {
             method: Some("GET".to_string()),
             path: "/api/users".to_string(),
@@ -20,7 +19,7 @@ fn test_rest_controller_line() {
             path: "/api/users".to_string(),
         },
     ];
-    let line = build_rest_controller_line("UserController", &mappings);
+    let line = render_mapped_class("Φrest", "UserController", &mapping_suffix(mappings.iter()));
     assert_eq!(
         line,
         "Φrest:UserController map=[GET /api/users,POST /api/users]"
@@ -29,7 +28,7 @@ fn test_rest_controller_line() {
 
 #[test]
 fn test_rest_controller_line_no_mappings() {
-    let line = build_rest_controller_line("UserController", &[]);
+    let line = render_mapped_class("Φrest", "UserController", &mapping_suffix(std::iter::empty()));
     assert_eq!(line, "Φrest:UserController");
 }
 
@@ -47,11 +46,11 @@ fn test_repository_line() {
 
 #[test]
 fn test_controller_line() {
-    let mappings = vec![RequestMappingMapping {
+    let mappings = [RequestMappingMapping {
         method: None,
         path: "/api".to_string(),
     }];
-    let line = build_controller_line("ApiController", &mappings);
+    let line = render_mapped_class("Φctrl", "ApiController", &mapping_suffix(mappings.iter()));
     assert_eq!(line, "Φctrl:ApiController map=[/api]");
 }
 

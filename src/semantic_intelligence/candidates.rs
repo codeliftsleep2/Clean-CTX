@@ -1,5 +1,10 @@
 //! Immutable dispatch over built-in and future admitted rule definitions.
-use std::{borrow::Borrow, collections::BTreeMap, num::NonZeroUsize};
+use std::{
+    borrow::Borrow,
+    collections::{BTreeMap, HashMap},
+    hash::Hash,
+    num::NonZeroUsize,
+};
 
 use super::{
     Refusal,
@@ -96,6 +101,20 @@ impl<Key: Ord, Value> BoundedBuckets<Key, Value> {
             None => Ok(None),
         }
     }
+
+    /// A qualified partition can establish uniqueness only when the
+    /// unresolved partition is empty. Overflow remains a refusal in either.
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn qualified_bucket(
+        &self,
+        qualified: &Key,
+        unresolved: &Key,
+    ) -> Result<&[Value], Refusal> {
+        match self.get_scoped(unresolved)? {
+            Some(_) => Err(Refusal::UndeterminedApplicability),
+            None => self.get_scoped(qualified)?.ok_or(Refusal::MissingProof),
+        }
+    }
 }
 
 pub(crate) struct EstablishedClaim<'a, Slot, Claim, Origin, Atom> {
@@ -103,30 +122,34 @@ pub(crate) struct EstablishedClaim<'a, Slot, Claim, Origin, Atom> {
     pub(crate) equivalent_origins: Vec<&'a Origin>,
 }
 
-impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Claim, Origin, Atom> {
+impl<Key: Ord, Slot: Ord, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Claim, Origin, Atom> {
     pub(crate) fn compile(
         rules: impl IntoIterator<Item = (Key, Rule<Slot, Claim, Origin, Atom>)>,
         candidates_per_key: NonZeroUsize,
     ) -> Result<Self, Refusal> {
-        Ok(Self {
-            rules: BoundedBuckets::compile(rules, candidates_per_key)?,
-        })
+        let mut rules = BoundedBuckets::compile(rules, candidates_per_key)?;
+        for candidates in rules.0.values_mut().flatten() {
+            // Preserve relative order so the same equivalent rule remains primary.
+            candidates.sort_by(|left, right| left.slot.cmp(&right.slot));
+        }
+        Ok(Self { rules })
     }
 
-    pub(crate) fn contains_slot<Q: Ord + ?Sized, S: Eq + ?Sized>(&self, key: &Q, slot: &S) -> bool
+    #[cfg(feature = "typescript")]
+    pub(crate) fn contains_slot<Q: Ord + ?Sized, S: Ord + ?Sized>(&self, key: &Q, slot: &S) -> bool
     where
         Key: Borrow<Q>,
         Slot: Borrow<S>,
     {
         self.rules.get(key).is_some_and(|candidates| {
             candidates
-                .iter()
-                .any(|candidate| candidate.slot.borrow() == slot)
+                .binary_search_by(|candidate| candidate.slot.borrow().cmp(slot))
+                .is_ok()
         })
     }
     /// This is a single-valued projection slot. Other slots reconcile
     /// independently. Unknown applicability cannot establish uniqueness.
-    pub(crate) fn resolve_unique<Q: Ord + ?Sized, S: Eq + ?Sized, F>(
+    pub(crate) fn resolve_unique<Q: Ord + ?Sized, S: Ord + ?Sized, F>(
         &self,
         key: &Q,
         slot: &S,
@@ -135,20 +158,34 @@ impl<Key: Ord, Slot: Eq, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Clai
     where
         Slot: Borrow<S>,
         Key: Borrow<Q>,
+        Atom: Eq + Hash,
         F: FnMut(&Atom) -> Evidence,
     {
         let candidates = self.rules.get(key).ok_or(Refusal::MissingProof)?;
-        let mut candidates = candidates
+        let start = candidates.partition_point(|candidate| candidate.slot.borrow() < slot);
+        let mut candidates = candidates[start..]
             .iter()
-            .filter(|rule| rule.slot.borrow() == slot)
+            .take_while(|rule| rule.slot.borrow() == slot)
             .peekable();
         candidates.peek().ok_or(Refusal::MissingProof)?;
         let mut evidence = authorize()?;
+        let mut first_observation = None;
+        let mut observed = HashMap::new();
         let mut primary: Option<&Rule<Slot, Claim, Origin, Atom>> = None;
         let mut equivalent_origins = Vec::new();
         let mut unresolved = false;
         for candidate in candidates {
-            match candidate.recognition.evaluate(&mut evidence) {
+            match candidate.recognition.evaluate(|atom| {
+                // Most rules share one dispatch predicate. Keep its evidence
+                // inline and allocate only when another distinct atom is demanded.
+                let (first, result) =
+                    first_observation.get_or_insert_with(|| (atom, evidence(atom)));
+                if *first == atom {
+                    *result
+                } else {
+                    *observed.entry(atom).or_insert_with(|| evidence(atom))
+                }
+            }) {
                 Evidence::Disproved => continue,
                 Evidence::Unknown => {
                     unresolved = true;

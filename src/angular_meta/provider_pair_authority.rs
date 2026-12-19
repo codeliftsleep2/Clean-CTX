@@ -93,12 +93,11 @@ pub(super) fn pair_entry(
             }) {
                 return None;
             }
-            let unique = |key: &str| -> Option<&ExpressionFacet> {
-                let mut found = fields.iter().filter(|(name, _)| name == key);
-                let (_, value) = found.next()?;
-                found.next().is_none().then_some(value)
-            };
-            (unique("provide")?, unique(strategy.field())?)
+            use crate::semantic_intelligence::typescript::select_field;
+            (
+                select_field(fields, "provide").ok()?,
+                select_field(fields, strategy.field()).ok()?,
+            )
         }
         _ => return None,
     };

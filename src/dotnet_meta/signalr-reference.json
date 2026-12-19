@@ -1,0 +1,9 @@
+{
+  "clients": "Clients.",
+  "groups": "Groups.",
+  "group_operations": ["Groups.AddToGroupAsync", "Groups.RemoveFromGroupAsync"],
+  "user": "Clients.User(",
+  "connection_events": ["OnConnectedAsync", "OnDisconnectedAsync"],
+  "stream_return_types": ["ChannelReader", "IAsyncEnumerable"],
+  "edge_excluded_method_prefixes": ["On", "Dispose"]
+}

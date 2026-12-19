@@ -58,109 +58,13 @@ pub fn extract_general(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
 /// Known .NET framework interfaces that should NOT be flagged as service interfaces.
 /// These are built-in .NET types that follow the "I" prefix convention but are
 /// not application-level services or repositories.
-const KNOWN_FRAMEWORK_INTERFACES: &[&str] = &[
-    // System interfaces
-    "IDisposable",
-    "IAsyncDisposable",
-    "IComparable",
-    "IEquatable",
-    "IFormattable",
-    "ICloneable",
-    "IConvertible",
-    "IEnumerable",
-    "IEnumerator",
-    "IQueryable",
-    "ICollection",
-    "IList",
-    "ISet",
-    "IDictionary",
-    "IComparer",
-    "IEqualityComparer",
-    "IHashCodeProvider",
-    // System.IO
-    "IAsyncResult",
-    "IAsyncOperation",
-    "IAsyncInfo",
-    "INotifyCompletion",
-    // System.ComponentModel
-    "INotifyPropertyChanged",
-    "INotifyPropertyChanging",
-    "IDataErrorInfo",
-    "INotifyDataErrorInfo",
-    "ICustomTypeDescriptor",
-    // System.Threading
-    "IAsyncStateMachine",
-    "IThreadPoolWorkItem",
-    "IValueTaskSource",
-    // System.Security
-    "IPrincipal",
-    "IIdentity",
-    // ASP.NET Core / Http
-    "IResult",
-    "IActionResult",
-    "IHeaderDictionary",
-    "IFormFile",
-    "IFormCollection",
-    "IRequestCookieCollection",
-    "IResponseCookies",
-    "ISession",
-    "IWebHostEnvironment",
-    "IHostEnvironment",
-    // Logging
-    "ILogger",
-    "ILoggerFactory",
-    "ILoggerProvider",
-    // DI
-    "IServiceProvider",
-    "IServiceCollection",
-    "IServiceScope",
-    "IServiceScopeFactory",
-    // Caching
-    "IMemoryCache",
-    "IDistributedCache",
-    "ICacheEntry",
-    // Hosting
-    "IHost",
-    "IHostBuilder",
-    "IApplicationBuilder",
-    // Configuration
-    "IConfiguration",
-    "IConfigurationSection",
-    "IConfigurationBuilder",
-    "IConfigurationProvider",
-    // HTTP client
-    "IHttpClientFactory",
-    "IHttpMessageHandlerFactory",
-    "IHttpContextAccessor",
-    // MVC / Routing
-    "IRouter",
-    "IUrlHelper",
-    "IActionConstraint",
-    "IFilterMetadata",
-    "IExceptionFilter",
-    "IActionFilter",
-    "IResultFilter",
-    "IAuthorizationFilter",
-    "IResourceFilter",
-    "IAsyncActionFilter",
-    "IAsyncResultFilter",
-    "IAsyncAuthorizationFilter",
-    "IAsyncExceptionFilter",
-    "IAsyncResourceFilter",
-    "IAlwaysRunResultFilter",
-    "IOrderedFilter",
-    // JSON
-    "IJsonTypeInfoResolver",
-    // SignalR
-    "IHubContext",
-    "IHubCallerClients",
-    "IClientProxy",
-    "IHubCallerClients",
-    // Entity Framework
-    "IQueryable",
-    "IAsyncEnumerable",
-    "IAsyncEnumerator",
-];
+fn known_framework_interfaces() -> &'static [&'static str] {
+    static INTERFACES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    INTERFACES.get_or_init(|| {
+        serde_json::from_str(include_str!("framework-interface-reference.json"))
+            .expect("valid .NET framework interface reference")
+    })
+}
 
 /// Extract service classes (interfaces and implementations).
 fn extract_services(class_source: &str) -> Vec<String> {
@@ -179,7 +83,7 @@ fn extract_services(class_source: &str) -> Vec<String> {
         // Interfaces starting with 'I' (convention) — but exclude known framework types
         if name.starts_with('I')
             && name.len() > 1
-            && !KNOWN_FRAMEWORK_INTERFACES.contains(&name.as_str())
+            && !known_framework_interfaces().contains(&name.as_str())
         {
             // Also require the name to appear in a DI registration context or
             // be referenced as a constructor parameter to avoid false positives
@@ -198,20 +102,9 @@ fn extract_services(class_source: &str) -> Vec<String> {
 /// Check if an interface name appears in a DI registration context
 /// (AddScoped, AddSingleton, AddTransient, AddDbContext).
 fn appears_in_di_context(source: &str, name: &str) -> bool {
-    let di_keywords = [
-        "AddScoped<",
-        "AddSingleton<",
-        "AddTransient<",
-        "AddDbContext<",
-    ];
-    for keyword in &di_keywords {
-        if source.contains(&format!("{}{}", keyword, name))
-            || source.contains(&format!("{}I{}", keyword, &name[1..]))
-        {
-            return true;
-        }
-    }
-    false
+    super::detect::written_registration_prefixes()
+        .iter()
+        .any(|prefix| source.contains(&format!("{prefix}{name}")))
 }
 
 /// Check if an interface name appears as a constructor parameter.
@@ -269,42 +162,13 @@ fn extract_all_class_names(source: &str) -> Vec<String> {
 fn extract_di_registrations(class_source: &str) -> Vec<String> {
     let mut registrations = Vec::new();
 
-    // Look for AddScoped, AddSingleton, AddTransient, AddDbContext
-    let di_patterns = [
-        ("AddScoped<", "AddScoped"),
-        ("AddSingleton<", "AddSingleton"),
-        ("AddTransient<", "AddTransient"),
-        ("AddDbContext<", "AddDbContext"),
-    ];
-
-    for (pattern, _) in &di_patterns {
-        let mut search_start = 0;
-        while let Some(pos) = class_source[search_start..].find(pattern) {
-            let actual_pos = search_start + pos;
-            let rest = &class_source[actual_pos + pattern.len()..];
-
-            // Extract interface and implementation
-            if let Some(generic_end) = rest.find('>') {
-                let types = rest[..generic_end].trim().to_string();
-
-                // Split by comma
-                if let Some(comma_pos) = types.find(',') {
-                    let service = types[..comma_pos].trim().to_string();
-                    let impl_type = types[comma_pos + 1..].trim().to_string();
-                    registrations.push(build_di_line(
-                        &service,
-                        &format!("{}<{}>", &pattern[..pattern.len() - 1], impl_type),
-                    ));
-                } else {
-                    // Single type (e.g., AddDbContext<AppDbContext>)
-                    registrations.push(build_di_line(
-                        &types,
-                        &format!("{}<{}>", &pattern[..pattern.len() - 1], types),
-                    ));
-                }
-            }
-
-            search_start = actual_pos + 1;
+    for &pattern in super::detect::written_registration_prefixes() {
+        for (types, _) in super::written_operands::type_lists(class_source, pattern) {
+            let (service, implementation) = types.split_once(',').unwrap_or((types, types));
+            registrations.push(build_di_line(
+                service.trim(),
+                &format!("{pattern}{}>", implementation.trim()),
+            ));
         }
     }
 
@@ -319,14 +183,11 @@ fn extract_validation(class_source: &str) -> Vec<String> {
     let mut validations = Vec::new();
 
     // Look for AbstractValidator<T> (FluentValidation)
-    if class_source.contains("AbstractValidator<") {
-        if let Some(pos) = class_source.find("AbstractValidator<") {
-            let rest = &class_source[pos + "AbstractValidator<".len()..];
-            if let Some(generic_end) = rest.find('>') {
-                let entity = rest[..generic_end].trim().to_string();
-                validations.push(build_validator_line(&entity));
-            }
-        }
+    let prefix = super::detect::generic_markers().validator;
+    if let Some((entity, _)) =
+        super::written_operands::type_lists(class_source, prefix).next()
+    {
+        validations.push(build_validator_line(entity));
     }
 
     // Look for RuleFor chains
@@ -442,32 +303,18 @@ fn extract_identity(class_source: &str) -> Vec<String> {
     let mut identity = Vec::new();
 
     // Look for UserManager<T>, SignInManager<T>
-    if class_source.contains("UserManager<") {
-        if let Some(pos) = class_source.find("UserManager<") {
-            let rest = &class_source[pos + "UserManager<".len()..];
-            if let Some(generic_end) = rest.find('>') {
-                let user_type = rest[..generic_end].trim().to_string();
-                identity.push(build_identity_line(&format!("UserManager<{}>", user_type)));
-            }
-        }
-    }
-
-    if class_source.contains("SignInManager<") {
-        if let Some(pos) = class_source.find("SignInManager<") {
-            let rest = &class_source[pos + "SignInManager<".len()..];
-            if let Some(generic_end) = rest.find('>') {
-                let user_type = rest[..generic_end].trim().to_string();
-                identity.push(build_identity_line(&format!(
-                    "SignInManager<{}>",
-                    user_type
-                )));
-            }
+    for &prefix in &super::detect::generic_markers().identity {
+        if let Some((user_type, _)) =
+            super::written_operands::type_lists(class_source, prefix).next()
+        {
+            identity.push(build_identity_line(&format!("{prefix}{user_type}>")));
         }
     }
 
     // Look for JWT configuration
-    if class_source.contains("AddJwtBearer") || class_source.contains("JwtBearer") {
-        identity.push(build_jwt_line("JwtBearer"));
+    let jwt = &super::detect::reference().jwt;
+    if jwt.matches_written(class_source) {
+        identity.push(build_jwt_line(jwt.marker));
     }
 
     identity
@@ -476,23 +323,27 @@ fn extract_identity(class_source: &str) -> Vec<String> {
 /// Extract caching patterns.
 fn extract_caching(class_source: &str) -> Vec<String> {
     let mut caching = Vec::new();
+    let profile = super::detect::reference();
+    let in_memory = class_source.contains(profile.in_memory_cache);
 
     // Look for IMemoryCache, IDistributedCache
-    if class_source.contains("IMemoryCache") {
-        caching.push(build_cache_line("IMemoryCache"));
+    if in_memory {
+        caching.push(build_cache_line(profile.in_memory_cache));
     }
 
-    if class_source.contains("IDistributedCache") {
-        caching.push(build_cache_line("IDistributedCache"));
+    if class_source.contains(profile.distributed_cache) {
+        caching.push(build_cache_line(profile.distributed_cache));
     }
 
     // Look for [ResponseCache]
-    if class_source.contains("[ResponseCache") {
-        caching.push(build_output_line("ResponseCache"));
+    if let Some(attribute) = profile.response_cache.strip_prefix('[')
+        && class_source.contains(profile.response_cache)
+    {
+        caching.push(build_output_line(attribute));
     }
 
     // Look for IMemoryCache injection
-    if class_source.contains("IMemoryCache") && class_source.contains("constructor") {
+    if in_memory && class_source.contains("constructor") {
         caching.push(build_cache_line("injected"));
     }
 
@@ -504,36 +355,25 @@ fn extract_logging(class_source: &str) -> Vec<String> {
     let mut logging = Vec::new();
 
     // Look for ILogger<T>
-    if class_source.contains("ILogger<") {
-        let mut search_start = 0;
-        while let Some(pos) = class_source[search_start..].find("ILogger<") {
-            let actual_pos = search_start + pos;
-            let rest = &class_source[actual_pos + "ILogger<".len()..];
-
-            if let Some(generic_end) = rest.find('>') {
-                let logger_type = rest[..generic_end].trim().to_string();
-                logging.push(build_log_line(&format!("ILogger<{}>", logger_type)));
-            }
-
-            search_start = actual_pos + 1;
-        }
+    let prefix = super::detect::generic_markers().logger;
+    for (logger_type, _) in super::written_operands::type_lists(class_source, prefix) {
+        logging.push(build_log_line(&format!("{prefix}{logger_type}>")));
     }
 
     // Look for ILoggerFactory
-    if class_source.contains("ILoggerFactory") {
-        logging.push(build_log_line("ILoggerFactory"));
+    let factory = super::detect::reference().logger_factory;
+    if class_source.contains(factory) {
+        logging.push(build_log_line(factory));
     }
 
     // Look for Application Insights / OpenTelemetry
-    if class_source.contains("AddApplicationInsights")
-        || class_source.contains("ApplicationInsights")
-    {
-        logging.push(build_metric_line("ApplicationInsights"));
-    }
-
-    if class_source.contains("AddOpenTelemetry") || class_source.contains("OpenTelemetry") {
-        logging.push(build_metric_line("OpenTelemetry"));
-    }
+    logging.extend(
+        super::detect::reference()
+            .telemetry
+            .iter()
+            .filter(|entry| entry.matches_written(class_source))
+            .map(|entry| build_metric_line(entry.marker)),
+    );
 
     logging.dedup();
     logging.truncate(5);
@@ -542,49 +382,13 @@ fn extract_logging(class_source: &str) -> Vec<String> {
 
 /// Extract background job patterns.
 fn extract_background_jobs(class_source: &str) -> Vec<String> {
-    let mut jobs = Vec::new();
-
-    // Look for BackgroundJob, RecurringJob
-    if class_source.contains("BackgroundJob") {
-        jobs.push(build_job_line("BackgroundJob"));
-    }
-
-    if class_source.contains("RecurringJob") {
-        jobs.push(build_job_line("RecurringJob"));
-    }
-
-    jobs
-}
-
-/// Extract the class name from a class declaration.
-#[allow(dead_code)]
-fn extract_class_name(source: &str) -> Option<String> {
-    let patterns = [
-        "public class ",
-        "internal class ",
-        "private class ",
-        "protected class ",
-        "class ",
-        "public interface ",
-        "internal interface ",
-        "interface ",
-    ];
-
-    for pattern in &patterns {
-        if let Some(pos) = source.find(pattern) {
-            let start = pos + pattern.len();
-            let rest = &source[start..];
-            let end = rest
-                .find(|c: char| c == ':' || c == '<' || c.is_whitespace() || c == '{')
-                .unwrap_or(rest.len());
-            let name = rest[..end].trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
-            }
-        }
-    }
-
-    None
+    super::detect::reference()
+        .jobs
+        .iter()
+        .copied()
+        .filter(|job| class_source.contains(*job))
+        .map(build_job_line)
+        .collect()
 }
 
 #[cfg(test)]

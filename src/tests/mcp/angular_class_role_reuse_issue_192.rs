@@ -44,6 +44,21 @@ fn issue_192_angular_role_is_shared_by_constructor_injection_and_members() {
     let work = crate::work_observations_af_perf_002::snapshot();
     assert_eq!(work.angular_role_native_checks, 1);
     assert_eq!(work.angular_role_evaluations, 2);
+    let model_edges: Vec<_> = artifact
+        .semantic_edges()
+        .iter()
+        .filter(|edge| edge.subject.name == "Panel" && edge.object.name == "selected")
+        .filter(|edge| matches!(edge.relation, SemanticRelation::HasInput | SemanticRelation::HasOutput))
+        .collect();
+    let [input, output] = model_edges.as_slice() else {
+        panic!("model must emit exactly one input and one output relationship");
+    };
+    assert_eq!(input.relation, SemanticRelation::HasInput);
+    assert_eq!(output.relation, SemanticRelation::HasOutput);
+    assert!(input.subject.canonical.is_some());
+    assert!(input.object.canonical.is_some());
+    assert_eq!(input.subject.canonical, output.subject.canonical);
+    assert_eq!(input.object.canonical, output.object.canonical);
     assert_eq!(work.angular_class_decorator_selections, 2);
     assert_eq!(work.angular_standalone_eligibility_evaluations, 2);
     assert!(artifact.semantic_edges().iter().any(|edge| {
@@ -54,6 +69,10 @@ fn issue_192_angular_role_is_shared_by_constructor_injection_and_members() {
     }));
     assert_eq!(work.angular_embedded_dispatches, 1);
     assert_eq!(work.angular_provider_field_indexes, 1);
+    assert_eq!(
+        work.angular_member_fallback_parses, 0,
+        "production member projection must reuse the retained TypeScript tree",
+    );
     assert_eq!(
         work.angular_provider_fallback_parses, 0,
         "production provider projection must reuse the retained TypeScript tree",

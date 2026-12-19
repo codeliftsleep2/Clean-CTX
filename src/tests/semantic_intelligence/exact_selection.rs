@@ -107,7 +107,7 @@ fn semantic_intelligence_optional_calls_do_not_supply_unqualified_native_call_pr
 
 #[test]
 fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
-    use crate::semantic_intelligence::recognition::Evidence;
+    use typescript::{WrittenField, WrittenLiteral};
 
     let root = tempfile::tempdir().unwrap();
     crate::tests::angular_authority_fixture::install(root.path());
@@ -115,12 +115,13 @@ fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
     let source = r#"
         import { Component } from '@angular/core';
         const options = {standalone: false};
-        @Component({standalone: true}) export class Enabled {}
+        @Component({standalone: true, selector: 'enabled'}) export class Enabled {}
         @Component({'standalone': true}) export class Quoted {}
         @Component({standalone: false}) export class Disabled {}
         @Component({}) export class Missing {}
         @Component({standalone: true, standalone: true}) export class Repeated {}
         @Component({standalone: true, ...options}) export class Dynamic {}
+        @Component({standal\u006fne: true}) export class Escaped {}
     "#;
     std::fs::write(&file, source).unwrap();
     let authority = TypeScriptAuthority::capture_with_demands(
@@ -128,43 +129,125 @@ fn semantic_intelligence_written_boolean_requires_unique_native_occurrence() {
         source,
         &[root.path().into()],
         None,
-        &["standalone"],
+        &["standalone", "selector"],
         &[("@angular/core", "Component")],
     );
     let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
     let operation = typescript::Operation::open(&authority, source, generation, None).unwrap();
     for (name, expected) in [
-        ("Enabled", Evidence::Proved),
-        ("Quoted", Evidence::Proved),
-        ("Disabled", Evidence::Disproved),
-        ("Missing", Evidence::Unknown),
-        ("Repeated", Evidence::Unknown),
-        ("Dynamic", Evidence::Unknown),
+        (
+            "Enabled",
+            Some(WrittenField::Present(Some(WrittenLiteral::Boolean(true)))),
+        ),
+        (
+            "Quoted",
+            Some(WrittenField::Present(Some(WrittenLiteral::Boolean(true)))),
+        ),
+        (
+            "Disabled",
+            Some(WrittenField::Present(Some(WrittenLiteral::Boolean(false)))),
+        ),
+        ("Missing", Some(WrittenField::Absent)),
+        ("Repeated", None),
+        ("Dynamic", None),
+        ("Escaped", None),
     ] {
-        let facet = authority
+        let (index, facet) = authority
             .declaration_facets
             .iter()
-            .find(|facet| facet.declaration.name == name)
+            .enumerate()
+            .find(|(_, facet)| facet.declaration.name == name)
             .unwrap();
+        let decorator = operation.bind_decorator(index, facet, 0).unwrap();
         assert_eq!(
-            operation.written_boolean(&facet.declaration, &facet.decorators[0], "standalone", true),
+            decorator.written_literal("standalone"),
             Ok(expected),
             "{name}"
         );
     }
-    let facet = authority
+    let (index, facet) = authority
         .declaration_facets
         .iter()
-        .find(|facet| facet.declaration.name == "Enabled")
+        .enumerate()
+        .find(|(_, facet)| facet.declaration.name == "Enabled")
+        .unwrap();
+    let decorator = operation.bind_decorator(index, facet, 0).unwrap();
+    let detached = (*facet).clone();
+    assert_eq!(
+        operation.bind_decorator(index, &detached, 0).err(),
+        Some(Refusal::MissingProof)
+    );
+    crate::work_observations_af_perf_002::reset();
+    let WrittenField::Present(Some((selected, occurrence))) = decorator
+        .written_property("selector")
+        .unwrap()
+        .expect("the literal selector is captured independently of standalone")
+    else {
+        panic!("selector must have an exact captured operand");
+    };
+    assert_eq!(
+        (selected.start, selected.end),
+        (occurrence.start, occurrence.end)
+    );
+    assert_eq!(&source[selected.start..selected.end], "'enabled'");
+    assert_eq!(&occurrence.source, &facet.declaration.source);
+    assert_eq!(&occurrence.source_hash, &facet.declaration.source_hash);
+    let work = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(work.typescript_demanded_selection_scans, 1);
+    assert_eq!(
+        work.typescript_demanded_selection_visits,
+        authority.demanded_occurrences.len()
+    );
+    crate::work_observations_af_perf_002::reset();
+    assert_eq!(
+        decorator.written_literal("unrequested"),
+        Err(Refusal::MissingProof),
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().typescript_demanded_selection_scans,
+        0
+    );
+
+    use crate::angular_meta::class_role_authority::{RolePackages, resolve_written_role};
+    use crate::semantic_intelligence::catalog::{Plan, builtin_roles};
+    use std::num::NonZeroUsize;
+    let mut package = builtin_roles(
+        "angular",
+        "@angular/core",
+        "angular:class-role",
+        &[("Component", "Component")],
+    );
+    package.rules[0].recognition = serde_json::from_value(serde_json::json!([
+        [
+            {"atom":{"kind":"written_presence","value":{"property":"selector"}},"negated":false},
+            {"atom":{"kind":"written_string","value":{"property":"selector","value":"enabled"}},"negated":false},
+            {"atom":{"kind":"written_string","value":{"property":"selector","value":"other"}},"negated":true}
+        ]
+    ])).unwrap();
+    let plan = Plan::compile(
+        [package],
+        NonZeroUsize::MIN,
+        NonZeroUsize::new(8).unwrap(),
+        |claim| Some(claim.to_owned()),
+    )
+    .unwrap();
+    let mut packages = RolePackages::new(&operation);
+    let mut observations = 0;
+    let claim = resolve_written_role(&plan, &mut packages, &facet.declaration, 0, |field, _| {
+        assert_eq!(field, "selector");
+        observations += 1;
+    })
+    .unwrap();
+    assert_eq!(claim.primary.claim, "Component");
+    assert_eq!(observations, 1);
+    let other = authority
+        .declaration_facets
+        .iter()
+        .find(|facet| facet.declaration.name == "Disabled")
         .unwrap();
     assert_eq!(
-        operation.written_boolean(
-            &facet.declaration,
-            &facet.decorators[0],
-            "unrequested",
-            true
-        ),
-        Err(Refusal::MissingProof),
+        resolve_written_role(&plan, &mut packages, &other.declaration, 0, |_, _| {}).err(),
+        Some(Refusal::NoApplicableRule)
     );
 }
 
@@ -235,6 +318,16 @@ fn semantic_intelligence_argument_and_property_qualification_are_independent() {
     assert_eq!(conflicting.qualify(), Some(Err(Refusal::CompetingProof)));
     assert_eq!(independent.qualify(), Some(Ok(false)));
     assert_eq!(WrittenProperty::<bool>::default().qualify(), None);
+    let mut unavailable = WrittenProperty::<bool>::default();
+    unavailable.record(None);
+    assert_eq!(unavailable.qualify(), Some(Err(Refusal::MissingProof)));
+    for values in [[None, Some(true)], [Some(true), None], [None, None]] {
+        let mut repeated = WrittenProperty::default();
+        for value in values {
+            repeated.record(value);
+        }
+        assert_eq!(repeated.qualify(), Some(Err(Refusal::CompetingProof)));
+    }
 }
 
 #[test]
@@ -284,12 +377,32 @@ fn semantic_intelligence_demand_coverage_is_exact_and_refuses_competing_occurren
         check_set(&authority, [span, (0, 0)]),
         Err(Refusal::MissingProof)
     );
+    let independent = authority
+        .demanded_occurrences
+        .iter()
+        .find(|site| {
+            site.source == occurrence.source
+                && site.source_hash == occurrence.source_hash
+                && (site.start, site.end) != span
+        })
+        .expect("an independently captured occurrence")
+        .clone();
     authority.demanded_occurrences.push(occurrence.clone());
     assert_eq!(lookup(&authority), Err(Refusal::CompetingProof));
     assert_eq!(
         check_set(&authority, [span, span]),
         Err(Refusal::CompetingProof)
     );
+    let results = authority
+        .select_demanded_slots(
+            &occurrence.source,
+            &occurrence.source_hash,
+            [span, (0, 0), (independent.start, independent.end)],
+        )
+        .unwrap();
+    assert_eq!(results[0], Err(Refusal::CompetingProof));
+    assert_eq!(results[1], Err(Refusal::MissingProof));
+    assert_eq!(results[2], Ok(&independent));
 }
 
 #[test]

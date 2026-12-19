@@ -32,7 +32,7 @@ fn resolved(compiler: &IRCompiler) -> Vec<CSharpResolvedClass> {
             .csharp_compilation_unit
             .clone()
             .expect("retained unit")],
-        &known_csharp_type_identities(),
+        known_csharp_type_identities(),
     )
 }
 

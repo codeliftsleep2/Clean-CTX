@@ -28,7 +28,6 @@ pub mod intelligence;
 pub mod mcp;
 pub mod protocol;
 pub mod queries;
-#[cfg(any(feature = "typescript", all(feature = "csharp", feature = "dotnet")))]
 mod semantic_intelligence;
 #[cfg(feature = "angular")]
 #[doc(hidden)]

@@ -85,6 +85,23 @@ impl TypeScriptAuthority {
         self.demand_scope.is_some()
     }
 
+    #[cfg(feature = "angular")]
+    pub(crate) fn preserves_acquisition_of(&self, original: &Self) -> bool {
+        original.demand_scope.as_ref().is_none_or(|original| {
+            self.demand_scope.as_ref().is_some_and(|current| {
+                current.generation == original.generation
+                    && original.fields.iter().all(|field| current.fields.binary_search(field).is_ok())
+                    && original.apis.iter().all(|api| current.apis.binary_search(api).is_ok())
+            })
+        })
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn covers_recapture_fields(&self, fields: &std::collections::BTreeSet<String>) -> bool {
+        let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+        fields.iter().all(|field| self.covers_acquisition(generation, &[field.as_str()], &[]))
+    }
+
     /// Coverage of acquisition policy, independent of the proof result for
     /// any occurrence or claim inside that scope.
     pub(crate) fn covers_acquisition(
@@ -245,7 +262,15 @@ impl TypeScriptAuthority {
         operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
     ) -> Option<Self> {
         let scope = self.demand_scope.as_ref()?;
-        let additional: Vec<_> = additional.into_iter().collect();
+        let additional: Vec<_> = additional
+            .into_iter()
+            .filter(|field| {
+                scope.fields.binary_search_by(|covered| covered.as_str().cmp(field.as_ref())).is_err()
+            })
+            .collect();
+        if additional.is_empty() {
+            return None;
+        }
         let fields: Vec<_> = scope
             .fields
             .iter()
@@ -257,14 +282,15 @@ impl TypeScriptAuthority {
             .iter()
             .map(|(package, export)| (package.as_str(), export.as_str()))
             .collect();
-        Some(Self::capture_in_operation(
+        let extended = Self::capture_in_operation(
             &self.source_route,
             source,
             roots,
             project,
             (&fields, &apis),
             operation,
-        ))
+        );
+        extended.covers_acquisition(scope.generation, &fields, &apis).then_some(extended)
     }
 
     pub(crate) fn capture_in_operation(

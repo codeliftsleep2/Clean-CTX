@@ -31,7 +31,7 @@ impl RecipeDefinition<'_> {
     }
 }
 
-#[cfg(feature = "typescript")]
+#[cfg(any(feature = "typescript", feature = "csharp"))]
 pub(crate) fn decode_request_recipe(claim: &str) -> Option<RequestRecipe> {
     serde_json::from_str::<RecipeDefinition<'_>>(claim)
         .ok()?
@@ -62,7 +62,7 @@ pub(crate) enum EndpointRecipeTarget {
 }
 
 impl EndpointRecipe {
-    #[cfg(all(feature = "csharp", any(feature = "angular", feature = "dotnet")))]
+    #[cfg(all(feature = "csharp", feature = "angular"))]
     pub(crate) fn method_only(&self) -> Option<Method> {
         (self.target == EndpointRecipeTarget::Method
             && self.path_members.is_empty()
@@ -81,37 +81,18 @@ impl EndpointRecipe {
                 allow_equal_path_aliases: false,
             });
         }
-        let recipe: Self = serde_json::from_str(claim).ok()?;
-        let members: std::collections::BTreeSet<_> = recipe.path_members.iter().collect();
-        if members.is_empty()
-            || members.len() != recipe.path_members.len()
-            || members.iter().any(|member| member.trim().is_empty())
+        let mut recipe: Self = serde_json::from_str(claim).ok()?;
+        // Aliases are an unordered set. Normalize the compiled operand
+        // selector while retaining the original catalog claim for provenance.
+        recipe.path_members.sort_unstable();
+        if recipe.path_members.is_empty()
+            || recipe.path_members.windows(2).any(|pair| pair[0] == pair[1])
+            || recipe.path_members.iter().any(|member| member.trim().is_empty())
         {
             return None;
         }
         Some(recipe)
     }
-}
-
-/// Compile embedded compatibility definitions in declaration order so existing
-/// native identity registration keeps its ordering.
-pub(crate) fn compile_reference<'a, Row: serde::Deserialize<'a>, Value>(
-    source: &'a str,
-    decode: impl FnMut(Row) -> Option<(&'a str, Value)>,
-) -> Option<Vec<(&'a str, Value)>> {
-    let rows: Vec<Row> = serde_json::from_str(source).ok()?;
-    if rows.is_empty() {
-        return None;
-    }
-    let mut identities = std::collections::BTreeSet::new();
-    rows.into_iter()
-        .map(decode)
-        .map(|entry| {
-            let (identity, value) = entry?;
-            (!identity.trim().is_empty() && identities.insert(identity))
-                .then_some((identity, value))
-        })
-        .collect()
 }
 
 #[derive(
@@ -287,11 +268,10 @@ impl<'a> RouteShape<'a> {
     }
 
     #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
-    pub(crate) fn prefixed(self, prefix: Self) -> Self {
+    pub(crate) fn prefixed(&self, prefix: &Self) -> Self {
         match (prefix, self) {
-            (Self::Fixed(mut prefix), Self::Fixed(suffix)) => {
-                prefix.extend(suffix);
-                Self::Fixed(prefix)
+            (Self::Fixed(prefix), Self::Fixed(suffix)) => {
+                Self::Fixed(prefix.iter().chain(suffix).copied().collect())
             }
             _ => Self::Unqualified,
         }

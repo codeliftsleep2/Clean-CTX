@@ -52,12 +52,16 @@ impl SqliteStore {
         domain: &str,
         subscriptions: impl IntoIterator<Item = Result<(String, &'a str), serde_json::Error>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let subscriptions = subscriptions.into_iter().collect::<Result<Vec<_>, _>>()?;
-        if subscriptions.iter().any(|(key, _)| {
-            crate::layers::meta::semantic_partition::subscription_domain(key).as_deref()
-                != Some(domain)
-        }) {
-            return Err("Partition subscription belongs to a different domain".into());
+        use crate::layers::meta::semantic_partition::{record_revision, subscription_domain};
+        let mut reconciled = PartitionRevisions::new();
+        for subscription in subscriptions {
+            let (key, revision) = subscription?;
+            if subscription_domain(&key).as_deref() != Some(domain) {
+                return Err("Partition subscription belongs to a different domain".into());
+            }
+            if !record_revision(&mut reconciled, key, revision) {
+                return Err("Competing revisions for one partition subscription".into());
+            }
         }
         self.conn.execute(
             "DELETE FROM semantic_partition_subscriptions
@@ -69,7 +73,7 @@ impl SqliteStore {
             "INSERT OR IGNORE INTO semantic_partition_subscriptions
                 (partition_key, revision, context_id, semantic_version) VALUES (?1, ?2, ?3, ?4)",
         )?;
-        for (key, revision) in subscriptions {
+        for (key, revision) in reconciled {
             insert.execute(params![key, revision, context, version])?;
         }
         Ok(())

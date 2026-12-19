@@ -178,6 +178,21 @@ public class ServiceBehavior
         .expect("constructed candidate");
     assert_eq!(candidate.test_class, "ServiceBehavior");
     assert_eq!(candidate.subject, "FooService");
+
+    let source = format!(
+        "{source}\nclass UnrelatedTests {{\n private BarService _sut;\n \
+         [TestInitialize] public void Setup() {{ _sut = new BarService(); }}\n}}"
+    );
+    crate::work_observations_af_perf_002::reset();
+    let candidates = crate::dotnet_meta::testing::test_subject_candidates_in_source(
+        &source,
+        |name| name == "ServiceBehavior",
+    );
+    assert_eq!(candidates, [candidate]);
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().csharp_test_subject_field_indexes,
+        1,
+    );
 }
 
 #[test]

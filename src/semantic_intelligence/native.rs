@@ -4,17 +4,17 @@
 pub(crate) enum Refusal {
     MissingProof,
     DifferentIdentity,
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     CandidateLimit,
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     RecognitionLimit,
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     UndeterminedApplicability,
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     NoApplicableRule,
     #[cfg(feature = "typescript")]
     Stale,
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     CompetingProof,
     #[cfg(feature = "typescript")]
     IncompatibleAuthority,
@@ -22,11 +22,13 @@ pub(crate) enum Refusal {
     OutsideScope,
 }
 
+#[cfg(feature = "typescript")]
 pub(crate) struct ExactEvidence<'a, Identity: ?Sized, Proof: ?Sized> {
     identity: &'a Identity,
     proof: &'a Proof,
 }
 
+#[cfg(feature = "typescript")]
 impl<'a, Identity: ?Sized, Proof: ?Sized> ExactEvidence<'a, Identity, Proof> {
     pub(super) fn identity(&self) -> &'a Identity {
         self.identity
@@ -40,9 +42,57 @@ impl<'a, Identity: ?Sized, Proof: ?Sized> ExactEvidence<'a, Identity, Proof> {
 #[cfg(feature = "typescript")]
 pub(crate) mod typescript {
     use super::{ExactEvidence, Refusal};
+    use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
+
+    /// Select a unique written field within a native object facet. The
+    /// caller qualifies the object and the selected occurrence.
+    pub(crate) fn select_field<'a>(
+        fields: &'a [(String, ExpressionFacet)],
+        name: &str,
+    ) -> Result<&'a ExpressionFacet, Refusal> {
+        crate::semantic_intelligence::select_unique(fields.iter().filter(|(key, _)| key == name))
+            .map(|(_, value)| value)
+    }
     use crate::ir::typescript_resolution::{
         DeclarationId, Resolution, TypeScriptAuthority, Witness,
     };
+    #[cfg(feature = "angular")]
+    use crate::ir::typescript_resolution::{
+        declaration_facets::{DeclarationFacet, DecoratorFacet},
+        demanded_occurrences::{DemandedOccurrence, DemandedValue},
+    };
+
+    #[cfg(feature = "angular")]
+    pub(crate) type PropertySelection<'a> = (&'a ExpressionFacet, &'a DemandedOccurrence);
+
+    #[cfg(feature = "angular")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum WrittenLiteral<'a> {
+        Boolean(bool),
+        String(&'a [u16]),
+    }
+
+    #[cfg(feature = "angular")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum WrittenField<T> {
+        Absent,
+        Present(T),
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) type LiteralField<'a> = WrittenField<Option<WrittenLiteral<'a>>>;
+
+    #[cfg(feature = "angular")]
+    pub(crate) type PropertyField<'a> = WrittenField<Option<PropertySelection<'a>>>;
+
+    /// A native decorator occurrence bound to its retained declaration and
+    /// operation. Operand qualification cannot substitute a different facet.
+    #[cfg(feature = "angular")]
+    pub(crate) struct BoundDecorator<'a> {
+        operation: Operation<'a>,
+        owner: &'a DeclarationId,
+        decorator: &'a DecoratorFacet,
+    }
 
     /// A current borrowed capture pinned to a source and native input generation.
     /// Individual lookups retain their own proof requirements.
@@ -100,72 +150,28 @@ pub(crate) mod typescript {
                 .ok_or(Refusal::MissingProof)
         }
 
-        /// Read one written boolean from a source-owned decorator argument.
-        /// Missing, duplicate or dynamic properties supply unknown evidence.
         #[cfg(feature = "angular")]
-        pub(crate) fn written_boolean(
+        pub(crate) fn bind_decorator(
             &self,
-            owner: &DeclarationId,
-            decorator: &crate::ir::typescript_resolution::declaration_facets::DecoratorFacet,
-            property: &str,
-            expected: bool,
-        ) -> Result<crate::semantic_intelligence::recognition::Evidence, Refusal> {
-            use crate::ir::typescript_resolution::{
-                declaration_facets::ExpressionValue, demanded_occurrences::DemandedValue,
-            };
-            use crate::semantic_intelligence::recognition::Evidence;
-
-            if owner.source != self.authority.source
-                || owner.source_hash != self.authority.source_hash
-            {
-                return Err(Refusal::DifferentIdentity);
-            }
-            self.require_acquisition(&[property], &[])?;
-            let [object] = decorator.arguments.as_slice() else {
-                return Ok(Evidence::Unknown);
-            };
-            let ExpressionValue::Object(fields) = &object.value else {
-                return Ok(Evidence::Unknown);
-            };
-            if decorator.start > object.start
-                || object.end > decorator.end
-                || !self.authority.admits_demanded_structure(
-                    &owner.source,
-                    &owner.source_hash,
-                    object,
-                )
-                || fields.iter().any(|(key, _)| key.is_empty())
-            {
-                return Ok(Evidence::Unknown);
-            }
-            let Ok((_, value)) = crate::semantic_intelligence::select_unique(
-                fields.iter().filter(|(key, _)| key == property),
-            ) else {
-                return Ok(Evidence::Unknown);
-            };
-            let ExpressionValue::Boolean(actual) = &value.value else {
-                return Ok(Evidence::Unknown);
-            };
-            let spelling = if *actual { "true" } else { "false" };
-            Ok(
-                match self.authority.demanded_at(
-                    &owner.source,
-                    &owner.source_hash,
-                    value.start,
-                    value.end,
-                ) {
-                    Some(DemandedValue::Literal { kind, text })
-                        if kind == spelling && text == spelling =>
-                    {
-                        if *actual == expected {
-                            Evidence::Proved
-                        } else {
-                            Evidence::Disproved
-                        }
-                    }
-                    _ => Evidence::Unknown,
-                },
-            )
+            facet_index: usize,
+            facet: &DeclarationFacet,
+            decorator_index: usize,
+        ) -> Result<BoundDecorator<'a>, Refusal> {
+            let retained = self
+                .authority
+                .declaration_facets
+                .get(facet_index)
+                .filter(|retained| std::ptr::eq(*retained, facet))
+                .ok_or(Refusal::MissingProof)?;
+            let decorator = retained
+                .decorators
+                .get(decorator_index)
+                .ok_or(Refusal::MissingProof)?;
+            Ok(BoundDecorator {
+                operation: *self,
+                owner: &retained.declaration,
+                decorator,
+            })
         }
 
         pub(crate) fn authority(&self) -> &'a TypeScriptAuthority {
@@ -173,9 +179,97 @@ pub(crate) mod typescript {
         }
     }
 
+    #[cfg(feature = "angular")]
+    impl<'a> BoundDecorator<'a> {
+        pub(crate) fn decorator(&self) -> &'a DecoratorFacet {
+            self.decorator
+        }
+
+        /// Select one source-owned written property and its exact demanded
+        /// occurrence. The value still requires operator-specific qualification.
+        /// Incomplete or competing written structures supply no selection.
+        pub(crate) fn written_property(
+            &self,
+            property: &str,
+        ) -> Result<Option<PropertyField<'a>>, Refusal> {
+            let owner = self.owner;
+            let decorator = self.decorator;
+            let authority = self.operation.authority;
+            if owner.source != authority.source || owner.source_hash != authority.source_hash {
+                return Err(Refusal::DifferentIdentity);
+            }
+            self.operation.require_acquisition(&[property], &[])?;
+            let [object] = decorator.arguments.as_slice() else {
+                return Ok(None);
+            };
+            let ExpressionValue::Object(fields) = &object.value else {
+                return Ok(None);
+            };
+            if decorator.start > object.start
+                || object.end > decorator.end
+                || fields.iter().any(|(key, _)| key.is_empty())
+            {
+                return Ok(None);
+            }
+            let value = match select_field(fields, property) {
+                Ok(value) => Some(value),
+                Err(Refusal::MissingProof) => None,
+                Err(_) => return Ok(None),
+            };
+            let Ok([Ok(structure), occurrence]) = authority.select_demanded_slots(
+                &owner.source,
+                &owner.source_hash,
+                [
+                    (object.start, object.end),
+                    value.map_or((0, 0), |value| (value.start, value.end)),
+                ],
+            ) else {
+                return Ok(None);
+            };
+            Ok(
+                TypeScriptAuthority::matches_demanded_structure(object, structure).then(|| {
+                    match value {
+                        Some(value) => {
+                            WrittenField::Present(occurrence.ok().map(|site| (value, site)))
+                        }
+                        None => WrittenField::Absent,
+                    }
+                }),
+            )
+        }
+
+        /// Qualify a literal once for all predicates over this written field.
+        pub(crate) fn written_literal(
+            &self,
+            property: &str,
+        ) -> Result<Option<LiteralField<'a>>, Refusal> {
+            let (value, occurrence) = match self.written_property(property)? {
+                Some(WrittenField::Present(Some(selection))) => selection,
+                Some(WrittenField::Present(None)) => return Ok(Some(WrittenField::Present(None))),
+                Some(WrittenField::Absent) => return Ok(Some(WrittenField::Absent)),
+                None => return Ok(None),
+            };
+            let DemandedValue::Literal { kind, text } = &occurrence.value else {
+                return Ok(Some(WrittenField::Present(None)));
+            };
+            Ok(Some(WrittenField::Present(match &value.value {
+                ExpressionValue::Boolean(actual) => {
+                    let spelling = if *actual { "true" } else { "false" };
+                    (kind == spelling && text == spelling)
+                        .then_some(WrittenLiteral::Boolean(*actual))
+                }
+                ExpressionValue::StringValue(units) if kind == "string" => {
+                    (crate::ir::typescript_resolution::string_literal::decode(text).as_deref()
+                        == Some(units.as_slice()))
+                    .then_some(WrittenLiteral::String(units))
+                }
+                _ => None,
+            })))
+        }
+    }
+
     /// The written span and resolved declaration are borrowed from the same
     /// native lookup. This lookup conveys no reference completeness.
-    #[cfg(feature = "angular")]
     pub(crate) fn value_reference(
         authority: &TypeScriptAuthority,
         span: crate::ir::invocation_evidence::SourceSpan,
@@ -186,6 +280,59 @@ pub(crate) mod typescript {
         Ok(ExactEvidence {
             identity: declaration,
             proof: declaration,
+        })
+    }
+
+    /// Select the unique written type-reference occurrence. Value references
+    /// and declared-return-member evidence cannot fill a type-evidence gap.
+    pub(crate) fn type_reference(
+        authority: &TypeScriptAuthority,
+        span: crate::ir::invocation_evidence::SourceSpan,
+    ) -> Result<ExactEvidence<'_, DeclarationId, DeclarationId>, Refusal> {
+        let (_, _, resolution) = crate::semantic_intelligence::select_unique(
+            authority
+                .type_reference_sites
+                .iter()
+                .filter(|(start, end, _)| *start == span.start_byte() && *end == span.end_byte()),
+        )?;
+        let declaration = match resolution {
+            Resolution::Resolved(declaration) => declaration,
+            Resolution::Ambiguous(_) => return Err(Refusal::CompetingProof),
+            _ => return Err(Refusal::MissingProof),
+        };
+        Ok(ExactEvidence {
+            identity: declaration,
+            proof: declaration,
+        })
+    }
+
+    /// Reconcile the demanded expression and the retained lexical reference
+    /// at the same written occurrence. This is a snapshot proof, not an
+    /// assertion about the current authority or package applicability.
+    pub(crate) fn demanded_value_reference<'a>(
+        authority: &'a TypeScriptAuthority,
+        expression: &ExpressionFacet,
+    ) -> Result<ExactEvidence<'a, DeclarationId, DeclarationId>, Refusal> {
+        let ExpressionValue::Reference(Resolution::Resolved(expected)) = &expression.value else {
+            return Err(Refusal::MissingProof);
+        };
+        let span =
+            crate::ir::invocation_evidence::SourceSpan::new(expression.start, expression.end)
+                .map_err(|_| Refusal::MissingProof)?;
+        let demanded = authority
+            .demanded_reference_at(
+                &authority.source,
+                &authority.source_hash,
+                expression.start,
+                expression.end,
+            )
+            .ok_or(Refusal::MissingProof)?;
+        if demanded != expected || value_reference(authority, span)?.identity() != demanded {
+            return Err(Refusal::DifferentIdentity);
+        }
+        Ok(ExactEvidence {
+            identity: demanded,
+            proof: demanded,
         })
     }
 
@@ -283,7 +430,6 @@ pub(crate) mod typescript {
 
     /// Delay admission until dispatch selects a relevant key. Share the
     /// resulting native observation across every version operand in the slot.
-    #[cfg(test)]
     pub(crate) fn package_applicability<'a>(
         authority: &'a TypeScriptAuthority,
         endpoint: &'a DeclarationId,
@@ -301,33 +447,75 @@ pub(crate) mod typescript {
     }
 }
 
-#[cfg(all(feature = "csharp", feature = "dotnet"))]
+#[cfg(feature = "csharp")]
 pub(crate) mod csharp {
-    use super::{ExactEvidence, Refusal};
     use crate::ir::csharp_resolution::{
-        CSharpResolution, CSharpResolvedAttribute, CSharpTypeIdentityOrigin,
+        CSharpResolution, CSharpResolvedAttribute, CSharpTypeIdentity, CSharpTypeIdentityOrigin,
     };
 
-    /// A compilation-owned attribute type resolution, distinct from constructor
-    /// identity or a currentness assertion about a persisted compilation.
-    pub(crate) fn external_attribute(
-        attribute: &CSharpResolvedAttribute,
-    ) -> Result<ExactEvidence<'_, str, CSharpResolvedAttribute>, Refusal> {
-        match &attribute.resolution {
+    /// Borrow the complete native identity, including generic arity, from a
+    /// compilation-owned resolution. Currentness belongs to the compilation
+    /// owner; a known external identity alone supplies no package version.
+    pub(crate) fn external_type_identity(
+        resolution: &CSharpResolution<CSharpTypeIdentity>,
+    ) -> Option<&CSharpTypeIdentity> {
+        match resolution {
             CSharpResolution::Resolved { identity, .. }
-                if identity.generic_arity == 0
-                    && identity.origin == CSharpTypeIdentityOrigin::KnownExternal =>
+                if identity.origin == CSharpTypeIdentityOrigin::KnownExternal =>
             {
-                Ok(ExactEvidence {
-                    identity: &identity.qualified_name,
-                    proof: attribute,
-                })
+                Some(identity)
             }
-            _ => Err(Refusal::MissingProof),
+            _ => None,
         }
     }
 
+    /// Interpret one exact native type receipt. This authority is deliberately
+    /// separate from package export and version claims.
+    pub(crate) fn native_type_role<'a>(
+        plan: &'a crate::semantic_intelligence::catalog::Plan<String>,
+        resolution: &CSharpResolution<CSharpTypeIdentity>,
+        slot: &str,
+    ) -> Option<&'a str> {
+        use crate::semantic_intelligence::{
+            catalog::{Atom, CLR_TYPE_AUTHORITY, Output},
+            recognition::Evidence,
+        };
+        let identity = external_type_identity(resolution)?;
+        let (claim, _) = plan.resolve(
+            CLR_TYPE_AUTHORITY, &identity.qualified_name, slot,
+            Output::NativeTypeClassification,
+            |atom| match atom {
+                Atom::NativeTypeIdentity => Evidence::Proved,
+                Atom::NativeArity(arity) if *arity == identity.generic_arity => Evidence::Proved,
+                Atom::NativeArity(_) => Evidence::Disproved,
+                _ => Evidence::Unknown,
+            },
+        ).ok()?.into_parts();
+        Some(claim)
+    }
+
+    /// A compilation-owned attribute type resolution, distinct from constructor
+    /// identity or a currentness assertion about a persisted compilation.
     pub(crate) fn external_attribute_identity(attribute: &CSharpResolvedAttribute) -> Option<&str> {
-        Some(external_attribute(attribute).ok()?.identity())
+        external_type_identity(&attribute.resolution)
+            .filter(|identity| identity.generic_arity == 0)
+            .map(|identity| identity.qualified_name.as_str())
+    }
+
+    /// Select the retained positional string from its exact written attribute.
+    /// The caller owns source revision and compilation currentness checks.
+    pub(crate) fn attribute_positional_string<'a>(
+        attribute: &CSharpResolvedAttribute,
+        file: &str,
+        source: &'a str,
+    ) -> Option<(&'a str, (usize, usize))> {
+        let (start, end) = attribute.positional_string?;
+        (!attribute.without_arguments
+            && attribute.file == file
+            && attribute.span.start_byte < start
+            && start <= end
+            && end < attribute.span.end_byte)
+            .then_some(())?;
+        Some((source.get(start..end)?, (start, end)))
     }
 }

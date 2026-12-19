@@ -8,9 +8,7 @@ use super::{
     source_identity,
 };
 use crate::compression::capture_pipeline::CapEntry;
-use crate::ir::csharp_symbols::{
-    CSharpDeclarationPart, CSharpSourceSymbol, CSharpSourceSymbolIndex, CSharpSymbolKey,
-};
+use crate::ir::csharp_symbols::{CSharpDeclarationPart, CSharpSourceSymbolIndex, CSharpSymbolKey};
 use crate::ir::pipeline::CSharpDeclarationInputs;
 
 #[path = "compilation/method_inputs.rs"]
@@ -144,6 +142,19 @@ fn resolve_indexed_units(
     known_external: &[CSharpTypeIdentity],
     index: &CSharpSourceSymbolIndex,
 ) -> Vec<CSharpResolvedClass> {
+    let mut inputs = std::collections::HashMap::new();
+    for input in units.iter().flat_map(|unit| &unit.classes) {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| work.csharp_part_index_entries += 1);
+        inputs
+            .entry((input.part.file.as_str(), input.part.span))
+            .or_insert(input);
+    }
+    let input_for = |part: &CSharpDeclarationPart| {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| work.csharp_part_index_probes += 1);
+        inputs.get(&(part.file.as_str(), part.span)).copied()
+    };
     let mut graph = CSharpInheritanceGraph::default();
 
     for symbol in index.resolved_symbols() {
@@ -157,11 +168,7 @@ fn resolve_indexed_units(
         }) else {
             continue;
         };
-        let Some(input) = units
-            .iter()
-            .flat_map(|unit| &unit.classes)
-            .find(|input| input.part.file == part.file && input.part.span == part.span)
-        else {
+        let Some(input) = input_for(part) else {
             continue;
         };
         let mut resolved = resolve_direct_base(written, &input.scope, known_external, index);
@@ -182,61 +189,32 @@ fn resolve_indexed_units(
 
     index
         .resolved_symbols()
-        .map(|symbol| CSharpResolvedClass {
-            owner: symbol.key.name.clone(),
-            files: symbol.parts.iter().map(|part| part.file.clone()).collect(),
-            raw_parts: symbol
-                .parts
-                .iter()
-                .filter_map(|part| {
-                    units
-                        .iter()
-                        .flat_map(|unit| &unit.classes)
-                        .find(|input| input.part.file == part.file && input.part.span == part.span)
-                        .map(|input| (part.file.clone(), input.raw_class.clone()))
-                })
-                .collect(),
-            method_ids: symbol
-                .parts
-                .iter()
-                .filter_map(|part| {
-                    units
-                        .iter()
-                        .flat_map(|unit| &unit.classes)
-                        .find(|input| input.part.file == part.file && input.part.span == part.span)
-                        .map(|input| (part.file.clone(), input.method_ids.clone()))
-                })
-                .collect(),
-            methods: resolved_methods(symbol, units, known_external, index),
-            attributes: resolved_attributes(symbol, units, known_external, index),
-            ancestry: resolve_type_ancestry(&source_identity(symbol), &graph),
+        .map(|symbol| {
+            let mut class = CSharpResolvedClass {
+                owner: symbol.key.name.clone(),
+                files: symbol.parts.iter().map(|part| part.file.clone()).collect(),
+                raw_parts: Vec::new(),
+                method_ids: Vec::new(),
+                methods: Vec::new(),
+                attributes: Vec::new(),
+                ancestry: resolve_type_ancestry(&source_identity(symbol), &graph),
+            };
+            for input in symbol.parts.iter().filter_map(&input_for) {
+                let part = &input.part;
+                class.raw_parts.push((part.file.clone(), input.raw_class.clone()));
+                class
+                    .method_ids
+                    .push((part.file.clone(), input.method_ids.clone()));
+                class
+                    .methods
+                    .extend(resolved_methods(input, known_external, index));
+                class.attributes.extend(input.attributes.iter().map(|attribute| {
+                    resolve_attribute(attribute, input, known_external, index)
+                }));
+            }
+            class
         })
         .collect()
-}
-
-fn resolved_attributes(
-    symbol: &CSharpSourceSymbol,
-    units: &[CSharpCompilationUnit],
-    known_external: &[CSharpTypeIdentity],
-    index: &CSharpSourceSymbolIndex,
-) -> Vec<CSharpResolvedAttribute> {
-    let mut resolved = Vec::new();
-    for part in &symbol.parts {
-        let Some(input) = units
-            .iter()
-            .flat_map(|unit| &unit.classes)
-            .find(|input| input.part.file == part.file && input.part.span == part.span)
-        else {
-            continue;
-        };
-        resolved.extend(
-            input
-                .attributes
-                .iter()
-                .map(|attribute| resolve_attribute(attribute, input, known_external, index)),
-        );
-    }
-    resolved
 }
 
 fn resolve_attribute(

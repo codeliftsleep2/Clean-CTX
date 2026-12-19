@@ -59,6 +59,18 @@ impl WorkspaceIndex {
             .unwrap_or_default()
     }
 
+    pub(crate) fn has_declaration_in_file(
+        &self,
+        domain: &str,
+        entity_type: &str,
+        name: &str,
+        file: &str,
+    ) -> bool {
+        self.declarations
+            .get(&identity_key(domain, entity_type, name))
+            .is_some_and(|items| items.iter().any(|item| item.file.as_deref() == Some(file)))
+    }
+
     /// Source-proven declarations matching a name, never relationship endpoints.
     pub fn declarations_by_name(&self, name: &str) -> Vec<&EntityRef> {
         self.declarations_by_name_in_scope(name, None)
@@ -100,6 +112,27 @@ impl WorkspaceIndex {
             ))
         });
         declarations
+    }
+
+    /// Source-proven declarations in one file, separate from relationship endpoints.
+    pub(crate) fn declaration_names_in_file<'a>(
+        &'a self,
+        file_path: &'a str,
+        domain: &'a str,
+        entity_type: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        self.file_declarations
+            .get(file_path)
+            .into_iter()
+            .flatten()
+            .filter(move |key| {
+                key.0 == domain
+                    && key.1 == entity_type
+                    && self.declarations.get(*key).is_some_and(|occurrences| {
+                        occurrences.iter().any(|item| item.file.as_deref() == Some(file_path))
+                    })
+            })
+            .map(|key| key.2.as_str())
     }
 
     /// Source-proven declarations in one file, separate from relationship endpoints.

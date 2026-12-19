@@ -59,10 +59,9 @@ pub struct MetaLayerContext<'a> {
     pub structured_declarations: Option<&'a [(String, String)]>,
     /// Parser-owned first class-base references when a language provides them.
     pub structured_class_bases: Option<&'a [StructuredClassBase]>,
-    /// Framework-neutral resolved class ancestry from the current C# parse.
-    #[cfg(feature = "csharp")]
-    pub(crate) csharp_resolved_classes:
-        Option<&'a [crate::ir::csharp_resolution::CSharpResolvedClass]>,
+    /// Class-role decisions borrow the current C# compilation and its plan.
+    #[cfg(feature = "dotnet")]
+    pub(crate) csharp_roles: Option<&'a crate::dotnet_meta::semantic::RoleDecisions<'a>>,
     pub fidelity: Fidelity,
     pub config: Option<&'a CleanCtxConfig>,
     pub lexical_regions: &'a LexicalRegions,
@@ -118,8 +117,8 @@ impl<'a> MetaLayerContext<'a> {
             typescript_authority: None,
             structured_declarations: None,
             structured_class_bases: None,
-            #[cfg(feature = "csharp")]
-            csharp_resolved_classes: None,
+            #[cfg(feature = "dotnet")]
+            csharp_roles: None,
             fidelity,
             config,
             lexical_regions,

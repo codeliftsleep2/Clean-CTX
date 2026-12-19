@@ -12,6 +12,253 @@ fn decode_claim(claim: &str) -> Option<String> {
     Some(claim.to_owned())
 }
 
+#[cfg(feature = "csharp")]
+#[test]
+fn semantic_catalog_clr_type_roles_reuse_exact_native_arity_across_activations() {
+    use crate::ir::csharp_resolution::{resolve_known_external_type, CSharpTypeIdentity};
+    use crate::semantic_intelligence::{
+        catalog::{CLR_BASE_SLOT, CLR_TYPE_AUTHORITY, Output},
+        csharp::native_type_role,
+    };
+
+    let embedded: Package = serde_json::from_str(include_str!(
+        "../../dotnet_meta/semantic/native-type-reference.json"
+    )).unwrap();
+    let mut successor = embedded.clone();
+    successor.revision = 2;
+    successor.descriptors[0].revision = 2;
+    for rule in &mut successor.rules {
+        if rule.descriptor == CLR_BASE_SLOT {
+            rule.descriptor_revision = 2;
+            if rule.export == "Microsoft.AspNetCore.SignalR.Hub" {
+                rule.recognition.retain(|clause| matches!(&clause[0].atom, Atom::NativeArity(0)));
+            }
+        }
+    }
+    let (old, new) = (Revision { namespace: embedded.namespace.clone(), revision: 1 },
+        Revision { namespace: successor.namespace.clone(), revision: 2 });
+    let old_bytes = serde_json::to_vec(&embedded).unwrap();
+    let new_bytes = serde_json::to_vec(&successor).unwrap();
+    let trust = Trust {
+        approved: BTreeMap::from([(old.clone(), Sha256::digest(&old_bytes).into()), (new.clone(), Sha256::digest(&new_bytes).into())]),
+        revoked: BTreeSet::new(),
+        delegated_packages: BTreeMap::new(),
+    };
+    let limits = Limits { packages: limit(1), package_bytes: limit(32_768), candidates: limit(2), expression: limit(4) };
+    let mut db = Connection::open_in_memory().unwrap();
+    initialize(&mut db).unwrap();
+    install(&mut db, &old_bytes, &trust, limits).unwrap();
+    let first = activate(&mut db, None, &[old], &trust, limits, decode_claim).unwrap();
+    install(&mut db, &new_bytes, &trust, limits).unwrap();
+    let second = activate(&mut db, Some(first.epoch), &[new], &trust, limits, decode_claim).unwrap();
+    let bootstrap = crate::dotnet_meta::semantic::known_csharp_type_identities();
+    let mut authority = bootstrap.to_vec();
+    authority.push(CSharpTypeIdentity::known_external_with_arity("Microsoft.AspNetCore.SignalR.Hub", 2));
+    assert!(std::ptr::eq(
+        bootstrap,
+        crate::dotnet_meta::semantic::known_csharp_type_identities()
+    ));
+    assert_eq!(authority.len(), bootstrap.len() + 1);
+    let resolve = |written: &str| resolve_known_external_type(written, &authority);
+    let generic = resolve("global::Microsoft.AspNetCore.SignalR.Hub<IClient>");
+    let ordinary = resolve("global::Microsoft.AspNetCore.SignalR.Hub");
+    let unsupported = resolve("global::Microsoft.AspNetCore.SignalR.Hub<IClient,IOther>");
+    let foreign = resolve("global::Foreign.Hub<IClient>");
+    assert_eq!(native_type_role(&first.plan, &generic, CLR_BASE_SLOT), Some("hub"));
+    assert_eq!(native_type_role(&second.plan, &generic, CLR_BASE_SLOT), None);
+    assert_eq!(native_type_role(&second.plan, &ordinary, CLR_BASE_SLOT), Some("hub"));
+    assert_eq!(native_type_role(&first.plan, &unsupported, CLR_BASE_SLOT), None);
+    assert_eq!(native_type_role(&first.plan, &foreign, CLR_BASE_SLOT), None);
+    assert_ne!(first.plan.native_type_revision(CLR_BASE_SLOT), second.plan.native_type_revision(CLR_BASE_SLOT));
+    assert_eq!(first.plan.native_type_revision(crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT).unwrap().digest,
+        second.plan.native_type_revision(crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT).unwrap().digest);
+    assert!(first.plan.resolve(CLR_TYPE_AUTHORITY, "Microsoft.AspNetCore.SignalR.Hub", CLR_BASE_SLOT,
+        Output::NativeTypeClassification, |atom| if atom == &Atom::PackageExport { Evidence::Proved } else { Evidence::Unknown }).is_err());
+    #[cfg(feature = "dotnet")]
+    {
+        use crate::compression::Fidelity;
+        use crate::dotnet_meta::semantic::RoleDecisions;
+        use crate::ir::opcodes::{CoreOp, ExecutionContextKind};
+        use crate::layers::meta::semantic::SemanticRelation;
+        use crate::mcp::semantic_compilation::compile::{CompilationRequest, compile_source_artifact};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Role.cs");
+        let owner = path.to_str().unwrap();
+        let source = "[global::Microsoft.VisualStudio.TestTools.UnitTesting.TestClassAttribute] public class Role : global::Microsoft.AspNetCore.SignalR.Hub<IClient> { public void Echo() {} }";
+        std::fs::write(&path, source).unwrap();
+        let artifact = compile_source_artifact(CompilationRequest {
+            file_path: owner,
+            source,
+            fidelity: Fidelity::High,
+            config: &crate::tests::test_config(),
+            authorized_roots: &[root.path().into()],
+            typescript_project: None,
+            focus: None,
+            skip_set: None,
+            path_alias: owner,
+            previous_version: 0,
+            canonical_owner: owner,
+            csharp_authority: None,
+        }).unwrap();
+        let classes = crate::ir::csharp_resolution::resolve_compilation_units(
+            &[artifact.csharp_resolution_unit().unwrap().clone()], &authority,
+        );
+        let old_roles = RoleDecisions::with_plan(&classes, &first.plan);
+        let new_roles = RoleDecisions::with_plan(&classes, &second.plan);
+        for (roles, recognizes_generic_hub) in [(&old_roles, true), (&new_roles, false), (&old_roles, true)] {
+            let edges = artifact.project_csharp_generation_with_roles(&[], roles, Fidelity::High, None).unwrap();
+            assert_eq!(edges.iter().any(|edge| {
+                edge.relation == SemanticRelation::HubMethodTargets && edge.object.name == "Echo"
+            }), recognizes_generic_hub);
+            assert!(edges.iter().any(|edge| edge.subject.entity_type == "TestClass" && edge.subject.name == "Role"));
+            let ir = artifact.project_csharp_generation_ir_with_roles(roles);
+            assert_eq!(ir.instructions.iter().any(|op| matches!(op, CoreOp::ExecutionContext(_, ExecutionContextKind::Realtime))), recognizes_generic_hub);
+        }
+        #[cfg(feature = "angular")]
+        {
+            use crate::dotnet_meta::semantic::InstalledClrRolePlan;
+            use crate::mcp::semantic_compilation::compile::compile_source_artifact_in_operation;
+            let witness_root = tempfile::tempdir().unwrap();
+            let witness = witness_root.path().join("activation");
+            std::fs::write(&witness, "current").unwrap();
+            let dependency = crate::layers::meta::semantic::SemanticDependency::current(witness.to_str().unwrap().into());
+            let scope = crate::workspace::scope::WorkspaceScope::new(root.path().to_str(), &[]).unwrap();
+            let compile = |plan: Option<Arc<Plan<String>>>| {
+                compile_source_artifact_in_operation(
+                    CompilationRequest {
+                        file_path: owner, source, fidelity: Fidelity::High,
+                        config: &crate::tests::test_config(), authorized_roots: &[root.path().into()],
+                        typescript_project: None, focus: None, skip_set: None,
+                        path_alias: owner, previous_version: 0, canonical_owner: owner,
+                        csharp_authority: None,
+                    }, None, |_| None, |_| Some(InstalledClrRolePlan {
+                        scope: scope.clone(), base_enrolled: true, attribute_enrolled: false,
+                        plan, dependencies: vec![dependency.clone()],
+                    }),
+                ).unwrap()
+            };
+            for (plan, expected) in [(Some(first.plan.clone()), true), (Some(second.plan.clone()), false), (None, false)] {
+                let mut artifact = compile(plan);
+                assert_eq!(artifact.semantic_edges().iter().any(|edge| edge.relation == SemanticRelation::HubMethodTargets), expected);
+                assert!(artifact.semantic_edges().iter().any(|edge| edge.subject.entity_type == "TestClass"));
+                assert!(artifact.semantic_dependencies().contains(&dependency));
+                assert!(!artifact.generation_dependencies_owned().contains(&dependency));
+                assert!(artifact.take_retained_authority().clr_role_digest.is_some());
+            }
+            std::fs::write(witness, "retired").unwrap();
+            let stale = compile(Some(first.plan.clone()));
+            assert!(!stale.semantic_edges().iter().any(|edge| edge.relation == SemanticRelation::HubMethodTargets));
+            assert!(stale.semantic_edges().iter().any(|edge| edge.subject.entity_type == "TestClass"));
+        }
+    }
+    let mut contradictory = embedded.clone();
+    contradictory.rules[0].recognition[0].push(Condition {
+        atom: Atom::NativeArity(1),
+        negated: false,
+    });
+    assert!(matches!(
+        Plan::compile([contradictory], limit(2), limit(8), decode_claim),
+        Err(CompileError::InvalidRule)
+    ));
+    let mut unsupported_version = embedded;
+    unsupported_version.rules[0].recognition[0].push(Condition {
+        atom: Atom::ExactVersion("8.0.0".into()), negated: false,
+    });
+    assert!(matches!(Plan::compile([unsupported_version], limit(2), limit(8), decode_claim), Err(CompileError::InvalidRule)));
+}
+
+#[test]
+fn semantic_catalog_member_projection_validates_ordered_relationship_claims() {
+    use crate::layers::meta::semantic::MemberRelationship::{Input, Output as OutputField};
+    use crate::semantic_intelligence::catalog::{Endpoint, Output};
+    let package: Package = serde_json::from_str(include_str!(
+        "../../angular_meta/member-signal-reference.json"
+    ))
+    .unwrap();
+    if !cfg!(feature = "typescript") {
+        assert!(matches!(
+            Plan::compile([package], limit(1), limit(1), decode_claim),
+            Err(CompileError::InvalidDescriptor)
+        ));
+        return;
+    }
+    let plan = Plan::compile([package.clone()], limit(1), limit(1), decode_claim).unwrap();
+    let mut oversized = package.clone();
+    oversized.rules[0].recognition.push(Vec::new());
+    assert!(matches!(
+        Plan::compile([oversized], limit(1), limit(1), decode_claim),
+        Err(CompileError::RuleBound(crate::semantic_intelligence::Refusal::RecognitionLimit))
+    ));
+    let resolve = |proof| {
+        plan.resolve("@angular/core", "model", "angular:member-signal",
+                     Output::MemberRelationships, |_| proof)
+    };
+    let resolved = resolve(Evidence::Proved).unwrap();
+    assert_eq!(
+        plan.member_recipe(&resolved.primary.claim).unwrap().relationships,
+        [Input, OutputField]
+    );
+    assert!(resolve(Evidence::Unknown).is_err());
+    #[cfg(feature = "typescript")]
+    {
+        assert_eq!(
+            plan.written_member_recipe("@angular/core", "model")
+                .unwrap()
+                .relationships,
+            [Input, OutputField]
+        );
+        let mut versioned = package.clone();
+        let model = versioned
+            .rules
+            .iter_mut()
+            .find(|rule| rule.export == "model")
+            .unwrap();
+        model.recognition[0].push(Condition {
+            atom: Atom::ExactVersion("21.0.0".into()),
+            negated: true,
+        });
+        let versioned = Plan::compile([versioned], limit(1), limit(1), decode_claim).unwrap();
+        assert!(versioned.written_member_recipe("@angular/core", "model").is_none());
+    }
+    let mut equivalent = package.clone();
+    let mut additional = equivalent.rules.iter().find(|rule| rule.export == "model").unwrap().clone();
+    additional.id = "model-equivalent".into();
+    additional.claim = r#"{ "written_required": false, "required": true, "relationships": ["HasInput", "HasOutput"] }"#.into();
+    equivalent.rules.push(additional);
+    let equivalent_plan = Plan::compile([equivalent.clone()], limit(2), limit(1), decode_claim).unwrap();
+    let resolve_member = |plan: &Plan<String>| {
+        plan.resolve("@angular/core", "model", "angular:member-signal",
+            Output::MemberRelationships, |_| Evidence::Proved)
+            .map(|resolved| resolved.into_parts().1.count())
+    };
+    assert_eq!(resolve_member(&equivalent_plan), Ok(2));
+    equivalent.rules.last_mut().unwrap().claim = r#"{"relationships":["HasOutput","HasInput"],"required":true,"written_required":false}"#.into();
+    let competing = Plan::compile([equivalent], limit(2), limit(1), decode_claim).unwrap();
+    assert_eq!(resolve_member(&competing), Err(crate::semantic_intelligence::Refusal::CompetingProof));
+    let mut invalid = package.clone();
+    invalid.descriptors[0].subject = Endpoint::Declaration;
+    assert!(matches!(
+        Plan::compile([invalid], limit(1), limit(1), decode_claim),
+        Err(CompileError::InvalidDescriptor)
+    ));
+    let mut invalid = package.clone();
+    invalid.descriptors[0].name = "angular:unwired-member".into();
+    assert!(matches!(
+        Plan::compile([invalid], limit(1), limit(1), decode_claim),
+        Err(CompileError::InvalidDescriptor)
+    ));
+    for relations in ["[]", "[\"HasInput\",\"HasInput\"]", "[\"Injects\"]"] {
+        let mut invalid = package.clone();
+        invalid.rules[0].claim = format!(
+            r#"{{"relationships":{relations},"required":false,"written_required":false}}"#
+        );
+        assert!(matches!(
+            Plan::compile([invalid], limit(1), limit(1), decode_claim),
+            Err(CompileError::InvalidRule)
+        ));
+    }
+}
+
 #[cfg(feature = "angular")]
 #[path = "catalog_http.rs"]
 mod http;
@@ -44,11 +291,10 @@ fn resolve(plan: &Plan<String>, version: Option<&str>) -> Option<String> {
             "Decorate",
             "example:role",
             |atom| match (atom, version) {
-                (_, None) => Evidence::Unknown,
                 (Atom::PackageExport, Some(_)) => Evidence::Proved,
                 (Atom::ExactVersion(needed), Some(actual)) if needed == actual => Evidence::Proved,
                 (Atom::ExactVersion(_), Some(_)) => Evidence::Disproved,
-                (Atom::WrittenBoolean { .. }, Some(_)) => Evidence::Unknown,
+                _ => Evidence::Unknown,
             },
         )
         .ok()?
@@ -242,6 +488,24 @@ fn semantic_catalog_rejects_invalid_descriptors_and_requires_native_proof() {
         ))
         .is_err()
     );
+
+    let mut unsupported = builtin_roles(
+        "example",
+        "@scope/runtime",
+        "example:role",
+        &[("Decorate", "role")],
+    );
+    unsupported.rules[0].recognition[0].push(Condition {
+        atom: Atom::WrittenString {
+            property: "selector".into(),
+            value: "example".into(),
+        },
+        negated: false,
+    });
+    assert!(matches!(
+        Plan::compile([unsupported], limit(2), limit(2), decode_claim),
+        Err(CompileError::InvalidRule)
+    ));
 }
 
 #[cfg(feature = "angular")]
@@ -310,7 +574,7 @@ fn semantic_catalog_native_versions_coexist_in_one_workspace() {
                 let version = match atom {
                     Atom::PackageExport => None,
                     Atom::ExactVersion(version) => Some(version.as_str()),
-                    Atom::WrittenBoolean { .. } => return Evidence::Unknown,
+                    _ => return Evidence::Unknown,
                 };
                 applicable(version)
             })
@@ -322,274 +586,5 @@ fn semantic_catalog_native_versions_coexist_in_one_workspace() {
 }
 
 #[cfg(feature = "angular")]
-#[test]
-fn semantic_catalog_knowledge_release_changes_rules_over_retained_native_versions() {
-    use crate::angular_meta::class_role_authority::{
-        RolePackages, resolve_facet_role, resolve_written_role,
-    };
-    use crate::ir::typescript_resolution::Resolution;
-    use crate::ir::typescript_resolution::TypeScriptAuthority;
-    use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
-    use crate::semantic_intelligence::Refusal;
-    use crate::semantic_intelligence::typescript::Operation;
-
-    let make_package = |revision, entries: &[(&str, &str, &str)]| {
-        let roles: Vec<_> = entries
-            .iter()
-            .map(|&(api, claim, _)| (api, claim))
-            .collect();
-        let mut package = builtin_roles("angular", "@angular/core", "angular:class-role", &roles);
-        package.revision = revision;
-        for (rule, &(_, _, version)) in package.rules.iter_mut().zip(entries) {
-            rule.id = format!("{}-{version}", rule.export);
-            rule.recognition[0].push(Condition {
-                atom: Atom::ExactVersion(version.into()),
-                negated: false,
-            });
-        }
-        let pin = Revision {
-            namespace: package.namespace.clone(),
-            revision,
-        };
-        (pin, serde_json::to_vec(&package).unwrap())
-    };
-    let (old, old_bytes) = make_package(
-        1,
-        &[
-            ("Component", "Component", "19.0.0"),
-            ("Component", "Component", "20.0.0"),
-        ],
-    );
-    let (new, new_bytes) = make_package(
-        2,
-        &[
-            ("Component", "Component", "19.0.0"),
-            ("Directive", "Directive", "20.0.0"),
-        ],
-    );
-    let trust = Trust {
-        approved: BTreeMap::from([
-            (old.clone(), Sha256::digest(&old_bytes).into()),
-            (new.clone(), Sha256::digest(&new_bytes).into()),
-        ]),
-        revoked: BTreeSet::new(),
-        delegated_packages: BTreeMap::new(),
-    };
-    let limits = Limits {
-        packages: limit(1),
-        package_bytes: limit(16_384),
-        candidates: limit(2),
-        expression: limit(2),
-    };
-    let workspace = tempfile::tempdir().unwrap();
-    let source = "import {Component, Directive} from '@angular/core'; @Component({}) export class Panel {} @Directive({}) export class Behavior {}";
-    let capture = |version: &str| {
-        let project = workspace.path().join(version);
-        crate::tests::angular_authority_fixture::install(&project);
-        let package = project.join("node_modules/@angular/core");
-        std::fs::write(
-            package.join("package.json"),
-            format!(r#"{{"name":"@angular/core","version":"{version}","types":"index.d.ts"}}"#),
-        )
-        .unwrap();
-        std::fs::write(
-            package.join("index.d.ts"),
-            "export declare function Component(metadata: unknown): any; export declare function Directive(metadata: unknown): any;",
-        ).unwrap();
-        let file = project.join("app.ts");
-        std::fs::write(&file, source).unwrap();
-        TypeScriptAuthority::capture(&file, source, &[workspace.path().into()])
-    };
-    let legacy = capture("19.0.0");
-    let current = capture("20.0.0");
-    let mut missing_packages = current.clone();
-    missing_packages.package_exports.clear();
-    assert!(current.same_decorator_bindings(&current));
-    assert!(!current.same_decorator_bindings(&missing_packages));
-    let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
-    let classify = |plan: &Plan<String>, authority: &TypeScriptAuthority, api: &str| {
-        let operation = Operation::open(authority, source, generation, None).unwrap();
-        let owner_name = match api {
-            "Component" => "Panel",
-            "Directive" => "Behavior",
-            _ => unreachable!("unsupported fixture role"),
-        };
-        let (facet_index, owner) = authority
-            .declaration_facets
-            .iter()
-            .enumerate()
-            .find(|(_, facet)| facet.declaration.name == owner_name)
-            .unwrap();
-        let [decorator] = owner.decorators.as_slice() else {
-            panic!("expected one written decorator on {owner_name}");
-        };
-        let ExpressionValue::Reference(Resolution::Resolved(endpoint)) = &decorator.callee.value
-        else {
-            panic!("expected resolved decorator on {owner_name}");
-        };
-        assert_eq!(endpoint.name, api);
-        resolve_facet_role(
-            plan,
-            &mut RolePackages::new(&operation),
-            (facet_index, owner),
-            0,
-            |_, _| panic!("version-only rules must not demand written properties"),
-        )
-        .map(|resolved| resolved.into_parts().0.clone())
-    };
-    let mut db = Connection::open_in_memory().unwrap();
-    initialize(&mut db).unwrap();
-    install(&mut db, &old_bytes, &trust, limits).unwrap();
-    let first = activate(&mut db, None, &[old], &trust, limits, decode_claim).unwrap();
-    let role_slot = crate::angular_meta::class_role_authority::SLOT;
-    let first_revision = first.plan.classification_revision(role_slot).unwrap();
-    assert_eq!(first_revision.package, 1);
-    let mut reordered: crate::semantic_intelligence::catalog::Package =
-        serde_json::from_slice(&old_bytes).unwrap();
-    reordered.rules.reverse();
-    let reordered_plan = crate::semantic_intelligence::catalog::Plan::compile(
-        [reordered],
-        limits.candidates,
-        limits.expression,
-        decode_claim,
-    )
-    .unwrap();
-    assert_eq!(
-        reordered_plan.classification_revision(role_slot),
-        Some(first_revision)
-    );
-    let operation = Operation::open(&current, source, generation, None).unwrap();
-    let owner = &current
-        .declaration_facets
-        .iter()
-        .find(|facet| facet.declaration.name == "Panel")
-        .unwrap()
-        .declaration;
-    let mut wrong_revision = owner.clone();
-    wrong_revision.source_hash.push_str("-stale");
-    let mut wrong_span = owner.clone();
-    wrong_span.start += 1;
-    let mut competing = current.clone();
-    let mut conflicting_export = current
-        .package_exports
-        .iter()
-        .find(|proof| proof.name == "@angular/core" && proof.declaration.name == "Component")
-        .unwrap()
-        .clone();
-    conflicting_export.version = Some("99.0.0".into());
-    competing.package_exports.push(conflicting_export);
-    let competing_operation = Operation::open(&competing, source, generation, None).unwrap();
-    assert_eq!(
-        resolve_written_role(
-            &first.plan,
-            &mut RolePackages::new(&competing_operation),
-            owner,
-            0,
-            |_, _| panic!("competing package proofs must stop property acquisition"),
-        )
-        .err(),
-        Some(Refusal::CompetingProof),
-    );
-    let mut packages = RolePackages::new(&operation);
-    for (owner, refusal) in [
-        (wrong_revision, Refusal::DifferentIdentity),
-        (wrong_span, Refusal::MissingProof),
-    ] {
-        assert_eq!(
-            resolve_written_role(&first.plan, &mut packages, &owner, 0, |_, _| panic!(
-                "an incompatible owner must not request property proof"
-            ),)
-            .err(),
-            Some(refusal),
-        );
-    }
-    assert_eq!(packages.observation_count(), 0);
-    let (facet_index, facet) = current
-        .declaration_facets
-        .iter()
-        .enumerate()
-        .find(|(_, facet)| &facet.declaration == owner)
-        .unwrap();
-    let detached_facet = facet.clone();
-    let other_facet_index = current
-        .declaration_facets
-        .iter()
-        .position(|candidate| candidate.declaration.name == "Behavior")
-        .unwrap();
-    assert_ne!(facet_index, other_facet_index);
-    for capture in [(facet_index, &detached_facet), (other_facet_index, facet)] {
-        assert_eq!(
-            resolve_facet_role(&first.plan, &mut packages, capture, 0, |_, _| {
-                panic!("a mismatched facet must not request property proof")
-            })
-            .err(),
-            Some(Refusal::MissingProof),
-        );
-    }
-    assert_eq!(
-        resolve_facet_role(
-            &first.plan,
-            &mut packages,
-            (facet_index, facet),
-            facet.decorators.len(),
-            |_, _| panic!("an absent decorator must not request property proof"),
-        )
-        .err(),
-        Some(Refusal::MissingProof),
-    );
-    assert_eq!(packages.observation_count(), 0);
-    assert_eq!(
-        classify(&first.plan, &legacy, "Component").as_deref(),
-        Ok("Component")
-    );
-    assert_eq!(
-        classify(&first.plan, &current, "Directive"),
-        Err(Refusal::NoApplicableRule)
-    );
-    assert_eq!(
-        classify(&first.plan, &current, "Component").as_deref(),
-        Ok("Component")
-    );
-    install(&mut db, &new_bytes, &trust, limits).unwrap();
-    let second = activate(
-        &mut db,
-        Some(first.epoch),
-        &[new],
-        &trust,
-        limits,
-        decode_claim,
-    )
-    .unwrap();
-    let second_revision = second.plan.classification_revision(role_slot).unwrap();
-    assert_eq!(second_revision.package, 2);
-    assert_eq!(second_revision.descriptor, first_revision.descriptor);
-    assert_ne!(second_revision.digest, first_revision.digest);
-    assert_eq!(
-        first.plan.classification_revision(role_slot),
-        Some(first_revision)
-    );
-    assert_eq!(
-        classify(&second.plan, &legacy, "Component").as_deref(),
-        Ok("Component")
-    );
-    assert_eq!(
-        classify(&second.plan, &legacy, "Directive"),
-        Err(Refusal::NoApplicableRule)
-    );
-    assert_eq!(
-        classify(&second.plan, &current, "Component"),
-        Err(Refusal::NoApplicableRule)
-    );
-    assert_eq!(
-        classify(&second.plan, &current, "Directive").as_deref(),
-        Ok("Directive")
-    );
-    assert_eq!(
-        classify(&first.plan, &current, "Directive"),
-        Err(Refusal::NoApplicableRule)
-    );
-    assert_eq!(
-        classify(&first.plan, &current, "Component").as_deref(),
-        Ok("Component")
-    );
-}
+#[path = "catalog_role_release.rs"]
+mod role_release;

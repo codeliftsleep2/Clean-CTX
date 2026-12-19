@@ -15,26 +15,30 @@ use crate::compression::Fidelity;
 #[cfg(feature = "csharp")]
 #[path = "semantic/aspnet_http.rs"]
 pub(crate) mod aspnet_http;
-#[cfg(feature = "csharp")]
 #[path = "semantic/aspnet_http_profile.rs"]
-mod aspnet_http_profile;
+pub(super) mod aspnet_http_profile;
 #[cfg(feature = "csharp")]
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
 #[cfg(feature = "csharp")]
 mod known_types;
 #[cfg(feature = "csharp")]
-pub(crate) use known_types::known_csharp_type_identities;
+pub(crate) use known_types::{known_csharp_type_identities, native_role_digest};
 #[cfg(feature = "csharp")]
-use known_types::{
-    ASPNET_API_CONTROLLER_ATTRIBUTE, ASPNET_CONTROLLER, ASPNET_CONTROLLER_ATTRIBUTE,
-    ASPNET_CONTROLLER_BASE, ASPNET_ROUTE_ATTRIBUTE, AUTOMAPPER_PROFILE, EF_CORE_DB_CONTEXT,
-    MSTEST_TEST_CLASS_ATTRIBUTE, SIGNALR_HUB,
-};
+use known_types::BaseRole;
+
+#[cfg(feature = "csharp")]
+mod role_decisions;
+#[cfg(feature = "csharp")]
+pub(crate) use role_decisions::RoleDecisions;
+#[cfg(all(feature = "csharp", feature = "angular"))]
+pub(crate) use role_decisions::{InstalledClrRolePlan, installed_clr_digest};
+#[cfg(all(test, feature = "csharp"))]
+use role_decisions::ClassRoleDecision;
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_mstest_edges(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
 ) -> Vec<SemanticEdge> {
     #[cfg(test)]
@@ -44,7 +48,7 @@ pub(crate) fn project_resolved_mstest_edges(
         .filter(|class| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_role_class_visits[4] += 1);
-            class.files.first().is_some_and(|owner| {
+            class.native.files.first().is_some_and(|owner| {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| {
                     s.csharp_class_file_visits[4] += 1
@@ -52,9 +56,9 @@ pub(crate) fn project_resolved_mstest_edges(
                 owner == file
             })
         })
-        .filter(|class| is_resolved_mstest_test_class(class))
+        .filter(|class| class.is_test_class())
         .map(|class| {
-            let mut entity = EntityRef::new("dotnet", "TestClass", &class.owner);
+            let mut entity = EntityRef::new("dotnet", "TestClass", &class.native.owner);
             entity.file = Some(file.to_string());
             SemanticEdge {
                 relation: SemanticRelation::Defines,
@@ -67,39 +71,16 @@ pub(crate) fn project_resolved_mstest_edges(
         .collect()
 }
 
-#[cfg(feature = "csharp")]
-fn is_resolved_mstest_test_class(
-    class: &crate::ir::csharp_resolution::CSharpResolvedClass,
-) -> bool {
-    class.attributes.iter().any(|attribute| {
-        matches!(
-            &attribute.resolution,
-            crate::ir::csharp_resolution::CSharpResolution::Resolved { identity, .. }
-                if identity.qualified_name == MSTEST_TEST_CLASS_ATTRIBUTE
-                    && identity.generic_arity == 0
-                    && identity.origin
-                        == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
-        )
-    })
-}
-
-#[cfg(feature = "csharp")]
+#[cfg(all(test, feature = "csharp"))]
 pub(crate) fn is_resolved_dbcontext(
     class: &crate::ir::csharp_resolution::CSharpResolvedClass,
 ) -> bool {
-    matches!(
-        &class.ancestry,
-        crate::ir::csharp_resolution::CSharpResolution::Resolved { identity, .. }
-            if identity.qualified_name == EF_CORE_DB_CONTEXT
-                && identity.generic_arity == 0
-                && identity.origin
-                    == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
-    )
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).base() == Some(BaseRole::DbContext)
 }
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_dbcontext_edges(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
     fidelity: Fidelity,
 ) -> Vec<SemanticEdge> {
@@ -109,8 +90,8 @@ pub(crate) fn project_resolved_dbcontext_edges(
     for class in classes.iter().filter(|class| {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|s| s.csharp_role_class_visits[0] += 1);
-        is_resolved_dbcontext(class)
-            && class.files.iter().any(|owner| {
+        class.base() == Some(BaseRole::DbContext)
+            && class.native.files.iter().any(|owner| {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| {
                     s.csharp_class_file_visits[0] += 1
@@ -118,7 +99,7 @@ pub(crate) fn project_resolved_dbcontext_edges(
                 owner == file
             })
     }) {
-        let mut role = EntityRef::new("dotnet", "DbContext", &class.owner);
+        let mut role = EntityRef::new("dotnet", "DbContext", &class.native.owner);
         role.file = Some(file.to_string());
         edges.push(SemanticEdge {
             relation: SemanticRelation::Defines,
@@ -127,7 +108,7 @@ pub(crate) fn project_resolved_dbcontext_edges(
             layer: crate::layers::meta::semantic::SEMANTIC_ROLE_REGISTRATION_LAYER,
             call_evidence: None,
         });
-        for (_, raw_class) in class.raw_parts.iter().filter(|(owner, _)| {
+        for (_, raw_class) in class.native.raw_parts.iter().filter(|(owner, _)| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[0] += 1);
             owner == file
@@ -146,66 +127,24 @@ pub(crate) fn project_resolved_dbcontext_edges(
     edges
 }
 
-#[cfg(feature = "csharp")]
-fn is_resolved_automapper_profile(
-    class: &crate::ir::csharp_resolution::CSharpResolvedClass,
-) -> bool {
-    matches!(
-        &class.ancestry,
-        crate::ir::csharp_resolution::CSharpResolution::Resolved { identity, .. }
-            if identity.qualified_name == AUTOMAPPER_PROFILE
-                && identity.generic_arity == 0
-                && identity.origin
-                    == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
-    )
+#[cfg(all(test, feature = "csharp"))]
+fn is_resolved_automapper_profile(class: &crate::ir::csharp_resolution::CSharpResolvedClass) -> bool {
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).base() == Some(BaseRole::MappingProfile)
 }
 
-#[cfg(feature = "csharp")]
+#[cfg(all(test, feature = "csharp"))]
 fn is_resolved_signalr_hub(class: &crate::ir::csharp_resolution::CSharpResolvedClass) -> bool {
-    matches!(
-        &class.ancestry,
-        crate::ir::csharp_resolution::CSharpResolution::Resolved { identity, .. }
-            if identity.qualified_name == SIGNALR_HUB
-                && matches!(identity.generic_arity, 0 | 1)
-                && identity.origin
-                    == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
-    )
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).base() == Some(BaseRole::Hub)
 }
 
-#[cfg(feature = "csharp")]
-pub(crate) fn is_resolved_aspnet_controller(
-    class: &crate::ir::csharp_resolution::CSharpResolvedClass,
-) -> bool {
-    matches!(
-        &class.ancestry,
-        crate::ir::csharp_resolution::CSharpResolution::Resolved { identity, .. }
-            if matches!(
-                identity.qualified_name.as_str(),
-                ASPNET_CONTROLLER | ASPNET_CONTROLLER_BASE
-            )
-                && identity.generic_arity == 0
-                && identity.origin
-                    == crate::ir::csharp_resolution::CSharpTypeIdentityOrigin::KnownExternal
-    ) || class.attributes.iter().any(|attribute| {
-        !attribute.explicit_target
-            && (resolved_attribute_is(attribute, ASPNET_API_CONTROLLER_ATTRIBUTE)
-                || resolved_attribute_is(attribute, ASPNET_CONTROLLER_ATTRIBUTE))
-    })
-}
-
-#[cfg(feature = "csharp")]
-fn resolved_attribute_is(
-    attribute: &crate::ir::csharp_resolution::CSharpResolvedAttribute,
-    expected: &str,
-) -> bool {
-    use crate::semantic_intelligence::{csharp, select_exact};
-
-    select_exact(csharp::external_attribute(attribute), expected).is_ok()
+#[cfg(all(test, feature = "csharp"))]
+pub(crate) fn is_resolved_aspnet_controller(class: &crate::ir::csharp_resolution::CSharpResolvedClass) -> bool {
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).is_controller()
 }
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_aspnet_edges(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
     source: &str,
     fidelity: Fidelity,
@@ -224,7 +163,7 @@ pub(crate) fn project_resolved_aspnet_edges(
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_aspnet_edges_with_actions(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
     source: &str,
     fidelity: Fidelity,
@@ -239,8 +178,8 @@ pub(crate) fn project_resolved_aspnet_edges_with_actions(
     for class in classes.iter().filter(|class| {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|s| s.csharp_role_class_visits[3] += 1);
-        is_resolved_aspnet_controller(class)
-            && class.files.iter().any(|owner| {
+        class.is_controller()
+            && class.native.files.iter().any(|owner| {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| {
                     s.csharp_class_file_visits[3] += 1
@@ -248,14 +187,14 @@ pub(crate) fn project_resolved_aspnet_edges_with_actions(
                 owner == file
             })
     }) {
-        let Some(symbol_owner) = class.files.first() else {
+        let Some(symbol_owner) = class.native.files.first() else {
             continue;
         };
         // A partial class is one resolved source symbol even though payload
         // facts remain attributed to their physical parts. Register its role
         // once under the deterministic first composed owner.
         if symbol_owner == file {
-            let mut role = EntityRef::new("dotnet", "Controller", &class.owner);
+            let mut role = EntityRef::new("dotnet", "Controller", &class.native.owner);
             role.file = Some(file.to_string());
             edges.push(SemanticEdge {
                 relation: SemanticRelation::Defines,
@@ -265,13 +204,9 @@ pub(crate) fn project_resolved_aspnet_edges_with_actions(
                 call_evidence: None,
             });
         }
-        let mut controller = EntityRef::new("dotnet", "Controller", &class.owner);
+        let mut controller = EntityRef::new("dotnet", "Controller", &class.native.owner);
         controller.file = Some(symbol_owner.clone());
-        for attribute in class.attributes.iter().filter(|attribute| {
-            attribute.file == file
-                && !attribute.explicit_target
-                && resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE)
-        }) {
+        for attribute in class.route_attributes(Some(file)) {
             let Some((route, _)) = aspnet_http::positional_literal(attribute, file, source) else {
                 continue;
             };
@@ -286,7 +221,7 @@ pub(crate) fn project_resolved_aspnet_edges_with_actions(
             });
         }
         if fidelity != Fidelity::Low {
-            for method in class.methods.iter().filter(|method| {
+            for method in class.native.methods.iter().filter(|method| {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| {
                     s.csharp_aspnet_method_visits += 1
@@ -313,7 +248,7 @@ pub(crate) fn project_resolved_aspnet_edges_with_actions(
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_automapper_edges(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
 ) -> Vec<SemanticEdge> {
     #[cfg(test)]
@@ -322,8 +257,8 @@ pub(crate) fn project_resolved_automapper_edges(
     for class in classes.iter().filter(|class| {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|s| s.csharp_role_class_visits[1] += 1);
-        is_resolved_automapper_profile(class)
-            && class.files.iter().any(|owner| {
+        class.base() == Some(BaseRole::MappingProfile)
+            && class.native.files.iter().any(|owner| {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| {
                     s.csharp_class_file_visits[1] += 1
@@ -331,14 +266,14 @@ pub(crate) fn project_resolved_automapper_edges(
                 owner == file
             })
     }) {
-        let mut profile = EntityRef::new("dotnet", "MapperProfile", &class.owner);
+        let mut profile = EntityRef::new("dotnet", "MapperProfile", &class.native.owner);
         profile.file = Some(file.to_string());
-        for (_, raw_class) in class.raw_parts.iter().filter(|(owner, _)| {
+        for (_, raw_class) in class.native.raw_parts.iter().filter(|(owner, _)| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[1] += 1);
             owner == file
         }) {
-            for (source, destination) in extract_create_map_mappings(raw_class) {
+            for (source, destination) in super::automapper::written_mappings(raw_class) {
                 let mut source_entity = EntityRef::new("dotnet", "Entity", source);
                 source_entity.file = Some(file.to_string());
                 edges.push(SemanticEdge {
@@ -365,7 +300,7 @@ pub(crate) fn project_resolved_automapper_edges(
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_signalr_edges(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
     fidelity: Fidelity,
 ) -> Vec<SemanticEdge> {
@@ -378,8 +313,8 @@ pub(crate) fn project_resolved_signalr_edges(
     for class in classes.iter().filter(|class| {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|s| s.csharp_role_class_visits[2] += 1);
-        is_resolved_signalr_hub(class)
-            && class.files.iter().any(|f| {
+        class.base() == Some(BaseRole::Hub)
+            && class.native.files.iter().any(|f| {
                 #[cfg(test)]
                 crate::work_observations_af_perf_002::update(|s| {
                     s.csharp_class_file_visits[2] += 1
@@ -387,16 +322,16 @@ pub(crate) fn project_resolved_signalr_edges(
                 f == file
             })
     }) {
-        let mut hub = EntityRef::new("dotnet", "Hub", &class.owner);
+        let mut hub = EntityRef::new("dotnet", "Hub", &class.native.owner);
         hub.file = Some(file.to_string());
         let mut projected_methods = std::collections::BTreeSet::new();
-        for (_, raw_class) in class.raw_parts.iter().filter(|(owner, _)| {
+        for (_, raw_class) in class.native.raw_parts.iter().filter(|(owner, _)| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[2] += 1);
             owner == file
         }) {
-            for method_name in extract_hub_methods(raw_class) {
-                if !projected_methods.insert(method_name.clone()) {
+            for method_name in super::signalr::written_edge_methods(raw_class) {
+                if !projected_methods.insert(method_name) {
                     continue;
                 }
                 let mut method = EntityRef::new("dotnet", "HubMethod", method_name);
@@ -416,7 +351,7 @@ pub(crate) fn project_resolved_signalr_edges(
 
 #[cfg(feature = "csharp")]
 pub(crate) fn project_resolved_signalr_execution_contexts(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
 ) -> Vec<crate::ir::opcodes::CoreOp> {
     #[cfg(test)]
@@ -426,9 +361,9 @@ pub(crate) fn project_resolved_signalr_execution_contexts(
         .filter(|class| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_role_class_visits[5] += 1);
-            is_resolved_signalr_hub(class)
+            class.base() == Some(BaseRole::Hub)
         })
-        .flat_map(|class| &class.method_ids)
+        .flat_map(|class| &class.native.method_ids)
         .filter(|(owner, _)| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_method_owner_visits += 1);
@@ -448,125 +383,38 @@ pub(crate) fn project_resolved_signalr_execution_contexts(
 
 #[cfg(feature = "dotnet")]
 pub(crate) fn has_resolved_dotnet_role(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
 ) -> bool {
-    classes.iter().any(|class| {
-        is_resolved_dbcontext(class)
-            || is_resolved_automapper_profile(class)
-            || is_resolved_signalr_hub(class)
-            || is_resolved_aspnet_controller(class)
-            || is_resolved_mstest_test_class(class)
-    })
+    classes.iter().any(|class| class.has_role())
 }
 
 /// Register EF Core DbContext roles from the shared resolved class authority.
 /// Relationship payload remains independently gated and may be empty.
 #[cfg(feature = "dotnet")]
-pub(crate) fn resolved_dbcontext_role_registrations(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
-) -> Vec<SemanticEdge> {
+pub(super) fn resolved_dbcontext_roles<'a>(
+    classes: &RoleDecisions<'a>,
+) -> (std::collections::HashSet<&'a str>, Vec<SemanticEdge>) {
     classes
         .iter()
-        .filter(|class| is_resolved_dbcontext(class))
+        .filter(|class| class.base() == Some(BaseRole::DbContext))
         .map(|class| {
-            let role = EntityRef::new("dotnet", "DbContext", &class.owner);
-            SemanticEdge {
+            let role = EntityRef::new("dotnet", "DbContext", &class.native.owner);
+            (class.native.owner.as_str(), SemanticEdge {
                 relation: SemanticRelation::Defines,
                 subject: role.clone(),
                 object: role,
                 layer: crate::layers::meta::semantic::SEMANTIC_ROLE_REGISTRATION_LAYER,
                 call_evidence: None,
-            }
+            })
         })
-        .collect()
-}
-
-#[cfg(feature = "dotnet")]
-pub(crate) fn resolved_dbcontext_role_names(
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
-) -> std::collections::HashSet<&str> {
-    classes
-        .iter()
-        .filter(|class| is_resolved_dbcontext(class))
-        .map(|class| class.owner.as_str())
-        .collect()
+        .unzip()
 }
 
 // ── Private Helpers (mirroring existing .NET extractor patterns) ──────────
 
-/// Extract source/destination type pairs from CreateMap<TSource, TDest>() calls.
-#[cfg(feature = "csharp")]
-fn extract_create_map_mappings(class_source: &str) -> Vec<(String, String)> {
-    let mut mappings = Vec::new();
-    let mut search_start = 0;
-    while let Some(pos) = class_source[search_start..].find("CreateMap<") {
-        let actual_pos = search_start + pos;
-        let rest = &class_source[actual_pos + "CreateMap<".len()..];
-        if let Some(generic_end) = rest.find('>') {
-            let types = rest[..generic_end].trim().to_string();
-            if let Some(comma_pos) = types.find(',') {
-                let source = types[..comma_pos].trim().to_string();
-                let dest = types[comma_pos + 1..].trim().to_string();
-                mappings.push((source, dest));
-            }
-        }
-        search_start = actual_pos + 1;
-    }
-    mappings
-}
-
-/// Extract class name from a .NET class declaration.
-/// Follows the same pattern as the existing private extract_class_name()
-/// functions in aspnet.rs, efcore.rs, etc.
+/// Extract a class name using the written compatibility grammar.
 pub fn extract_class_name_from_class(source: &str) -> Option<String> {
-    let patterns = [
-        "public class ",
-        "internal class ",
-        "private class ",
-        "protected class ",
-        "class ",
-    ];
-    for pattern in &patterns {
-        if let Some(pos) = source.find(pattern) {
-            let start = pos + pattern.len();
-            let rest = &source[start..];
-            let end = rest
-                .find(|c: char| c == ':' || c == '<' || c.is_whitespace() || c == '{')
-                .unwrap_or(rest.len());
-            let name = rest[..end].trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Extract hub method names from a SignalR Hub class.
-#[cfg(feature = "csharp")]
-fn extract_hub_methods(class_source: &str) -> Vec<String> {
-    let mut methods = Vec::new();
-    let mut search_start = 0;
-    while let Some(pos) = class_source[search_start..].find("public ") {
-        let actual_pos = search_start + pos;
-        let rest = &class_source[actual_pos + "public ".len()..];
-        if let Some(paren_pos) = rest.find('(') {
-            let signature = &rest[..paren_pos];
-            let method_name = signature
-                .split_whitespace()
-                .last()
-                .unwrap_or("")
-                .to_string();
-            if !method_name.starts_with("On")
-                && !method_name.starts_with("Dispose")
-                && !method_name.is_empty()
-            {
-                methods.push(method_name);
-            }
-        }
-        search_start = actual_pos + 1;
-    }
-    methods
+    super::written_operands::class_name(source).map(str::to_owned)
 }
 
 #[cfg(all(test, feature = "dotnet"))]

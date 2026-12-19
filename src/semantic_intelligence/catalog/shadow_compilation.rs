@@ -9,9 +9,20 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Default)]
+pub(crate) struct InstalledFrameworkRoles {
+    pub(crate) angular: Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    #[cfg(feature = "csharp")]
+    pub(crate) clr: Option<crate::dotnet_meta::semantic::InstalledClrRolePlan>,
+    #[cfg(feature = "csharp")]
+    pub(crate) clr_digest: Option<[u8; 32]>,
+    #[cfg(feature = "csharp")]
+    pub(crate) clr_dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
+}
+
 pub(crate) fn is_role_enrolled(owner: &str) -> bool {
     http::reader()
-        .and_then(|reader| reader.role_scope(owner))
+        .and_then(|reader| reader.projection_scope(owner))
         .is_some()
 }
 
@@ -20,53 +31,92 @@ pub(crate) fn installed_role_plan(
     documents: Option<&crate::pcg::documents::Session>,
 ) -> Option<crate::angular_meta::class_role_authority::InstalledRolePlan> {
     use crate::angular_meta::class_role_authority::InstalledRolePlan;
-    const AUTHORITY: &str = "AUTH.ANGULAR_CLASS_ROLE_CATALOG";
-    const CONTRACT: &str = "docs/architecture/contracts/angular-class-role-catalog.md";
     let reader = http::reader()?;
-    let scope = reader.role_scope(owner)?.clone();
-    let authorized = (|| {
-        let shadow = reader.pin_qualified(owner).ok()?;
-        shadow.active.plan.classification_revision(super::SLOT)?;
+    let scope = reader.projection_scope(owner)?.clone();
+    let class_enrolled = reader.role_scope(owner).is_some();
+    let shadow = reader.pin_qualified(owner).ok();
+    let activation = std::cell::OnceCell::new();
+    let admit = |authority: &str, contract: &str, available: bool| {
+        let shadow = shadow.as_ref()?;
+        if !available {
+            return None;
+        }
         let documents = documents?;
         let started =
             tracing::enabled!(target: "clean_ctx::semantic_angular", tracing::Level::TRACE)
                 .then(std::time::Instant::now);
-        let result = documents.protected_authority(&shadow.workspace, AUTHORITY, CONTRACT);
+        let result = documents.protected_authority(&shadow.workspace, authority, contract);
         if let Some(started) = started {
             tracing::trace!(
                 target: "clean_ctx::semantic_angular",
-                owner,
-                catalog_epoch = shadow.active.epoch,
+                owner, catalog_epoch = shadow.active.epoch,
                 duration_ns = started.elapsed().as_nanos() as u64,
                 admitted = result.as_ref().is_ok_and(Option::is_some),
+                authority,
                 "Angular role authority lookup"
             );
         }
-        let authority = result.ok()??;
-        let mut dependencies = reader.activation_dependencies(&shadow)?;
-        dependencies.extend(authority.source_dependencies(&shadow.workspace, CONTRACT)?);
-        Some((Arc::clone(&shadow.active.plan), dependencies))
-    })();
-    let (plan, dependencies) = authorized.map_or_else(
+        let proof = result.ok()??;
+        let mut witnesses = activation
+            .get_or_init(|| reader.activation_dependencies(shadow))
+            .as_ref()?
+            .clone();
+        witnesses.extend(proof.source_dependencies(&shadow.workspace, contract)?);
+        Some((Arc::clone(&shadow.active.plan), witnesses))
+    };
+    let plan = if class_enrolled {
+        admit(
+            "AUTH.ANGULAR_CLASS_ROLE_CATALOG",
+            "docs/architecture/contracts/angular-class-role-catalog.md",
+            shadow.as_ref().is_some_and(|shadow| shadow.active.plan.declares_classification(super::SLOT)),
+        )
+    } else {
+        None
+    };
+    let member = reader.members_enrolled().then(|| {
+        admit(
+            "AUTH.DECLARATIVE_FRAMEWORK_PROJECTION",
+            "docs/architecture/contracts/declarative-framework-projection.md",
+            shadow.as_ref().is_some_and(|shadow| shadow.active.plan.member_revision().is_some()),
+        )
+    });
+    let (plan, dependencies) = plan.map_or_else(
         || (None, Vec::new()),
         |(plan, dependencies)| (Some(plan), dependencies),
     );
+    let mut member_dependencies = Vec::new();
+    let member_plan = member.map(|admission| {
+        admission.map(|(plan, witnesses)| {
+            member_dependencies = witnesses;
+            plan
+        })
+    });
     Some(InstalledRolePlan {
         plan,
+        class_enrolled,
+        member_plan,
         scope,
         dependencies,
+        member_dependencies,
     })
 }
 
 pub(crate) fn role_compatibility_digest(owner: &str) -> Option<Option<[u8; 32]>> {
+    use crate::angular_meta::class_role_authority::{embedded_class_role_digest, projection_digest};
     let reader = http::reader()?;
-    reader.role_scope(owner)?;
+    reader.projection_scope(owner)?;
     Some(reader.pin_qualified(owner).ok().and_then(|shadow| {
-        shadow
-            .active
-            .plan
-            .classification_revision(super::SLOT)
-            .map(|revision| revision.digest)
+        let class = if reader.role_scope(owner).is_some() {
+            shadow.active.plan.classification_revision(super::SLOT)?.digest
+        } else {
+            embedded_class_role_digest()
+        };
+        let member = if reader.members_enrolled() {
+            shadow.active.plan.member_revision()?.digest
+        } else {
+            crate::angular_meta::member_authority::embedded_member_digest()
+        };
+        Some(projection_digest(class, member))
     }))
 }
 
@@ -199,8 +249,8 @@ impl<'a> CompilationShadow<'a> {
                 graph_stale = result.graph_stale,
                 competing = result.competing,
                 package_observations = result.package_observations,
-                boolean_observations = result.boolean_observations,
-                uncovered_boolean_demands = result.uncovered_boolean_demands,
+                literal_observations = result.literal_observations,
+                uncovered_literal_demands = result.uncovered_literal_demands,
                 recapture_attempted = result.recapture_attempted,
                 recapture_admitted = result.recapture_admitted,
                 role_occurrence_proofs = result.role_occurrence_proofs,

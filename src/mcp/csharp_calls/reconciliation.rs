@@ -28,6 +28,8 @@ struct Projection {
     fidelity: SemanticFidelity,
     #[cfg(feature = "angular")]
     mvc_actions: Option<crate::semantic_intelligence::catalog::shadow::http::MvcActionSnapshot>,
+    #[cfg(feature = "angular")]
+    clr_role_digest: Option<[u8; 32]>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_endpoints: Option<Vec<crate::dotnet_meta::semantic::aspnet_http::RetainedEndpoint>>,
 }
@@ -103,6 +105,15 @@ impl McpState {
         let authority = merge_declarations(&artifacts);
         let (resolved_classes, mut dependency_footprints) =
             crate::mcp::semantic_compilation::dependencies::resolve_generation(self, &artifacts);
+        let embedded_roles = crate::dotnet_meta::semantic::RoleDecisions::new(&resolved_classes);
+        #[cfg(feature = "angular")]
+        let installed = artifacts.iter().find_map(|artifact| {
+            crate::semantic_intelligence::catalog::shadow::installed_clr_role_plan(
+                artifact.canonical_owner(), self.pcg.documents.as_ref(),
+            )
+        });
+        #[cfg(feature = "angular")]
+        let installed_decisions = installed.as_ref().map(|plan| plan.decisions(&resolved_classes));
         let mut projections = Vec::with_capacity(files.len());
         for artifact in &artifacts {
             let file = artifact.canonical_owner().to_string();
@@ -112,13 +123,23 @@ impl McpState {
                 .workspace_index_read()
                 .semantic_projection_fidelity(&file)
                 .unwrap_or_else(|| semantic_fidelity(artifact.fidelity()));
-            let mut dependencies = artifact.semantic_dependencies_owned();
+            let mut dependencies = artifact.generation_dependencies_owned();
             dependencies.extend(dependency_footprints.remove(&file).unwrap_or_default());
+            let roles = &embedded_roles;
+            #[cfg(feature = "angular")]
+            let (roles, clr_role_digest) = match (&installed, &installed_decisions) {
+                (Some(plan), Some((decisions, digest))) if plan.scope.admits(&file) => {
+                    dependencies.extend(plan.dependencies.iter().cloned());
+                    (decisions, Some(*digest))
+                }
+                _ => (roles, None),
+            };
             #[cfg(not(feature = "angular"))]
-            let edges = artifact.project_csharp_generation_semantics_for_fidelity(
+            let edges = artifact.project_csharp_generation_with_roles(
                 &authority,
-                &resolved_classes,
+                roles,
                 compilation_fidelity(fidelity),
+                None,
             )?;
             #[cfg(feature = "angular")]
             let (edges, mvc_actions) =
@@ -126,19 +147,21 @@ impl McpState {
                     self,
                     artifact,
                     &authority,
-                    &resolved_classes,
+                    roles,
                     &mut dependencies,
                     compilation_fidelity(fidelity),
                 )?;
             projections.push(Projection {
                 dependencies,
                 file,
-                ir: artifact.project_csharp_generation_ir(&resolved_classes),
+                ir: artifact.project_csharp_generation_ir_with_roles(roles),
                 edges,
                 source_hash: artifact.source_hash().to_string(),
                 fidelity,
                 #[cfg(feature = "angular")]
                 mvc_actions,
+                #[cfg(feature = "angular")]
+                clr_role_digest,
                 #[cfg(all(feature = "angular", feature = "csharp"))]
                 http_endpoints:
                     crate::semantic_intelligence::catalog::shadow::http::capture_requested(
@@ -146,7 +169,7 @@ impl McpState {
                     )
                     .then(|| {
                         crate::dotnet_meta::semantic::aspnet_http::retain_occurrences(
-                            &resolved_classes,
+                            roles,
                             artifact.canonical_owner(),
                             artifact.source_hash(),
                             artifact.source_snapshot(),
@@ -212,13 +235,14 @@ impl McpState {
                     );
                     if let Some(alias) = self.alias_for_path(&projection.file) {
                         #[cfg(feature = "angular")]
-                        if let Some(actions) = projection.mvc_actions {
+                        if projection.mvc_actions.is_some() || projection.clr_role_digest.is_some() {
                             self.remember_retained_semantic_projection(
                                 &alias,
                                 crate::mcp::state::durable_semantics::SemanticSnapshot {
                                     authority: crate::mcp::semantic_compilation::retained::RetainedAuthority {
-                                        mvc_actions: Some(actions),
-                                        mvc_actions_reproved: true,
+                                        mvc_actions_reproved: projection.mvc_actions.is_some(),
+                                        mvc_actions: projection.mvc_actions,
+                                        clr_role_digest: projection.clr_role_digest,
                                         ..Default::default()
                                     },
                                     source_hash: projection.source_hash,

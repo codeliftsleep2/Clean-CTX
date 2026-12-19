@@ -23,30 +23,46 @@ pub(crate) struct EfCoreAnalysis {
 ///
 /// Returns `None` when the class is not an EF Core construct.
 pub fn extract_efcore(class_source: &str, fidelity: Fidelity) -> Option<MetaBlock> {
+    analyze_efcore(class_source, fidelity, has_written_dbcontext(class_source), false)
+        .map(|analysis| analysis.block)
+}
+
+pub(super) fn analyze_efcore(
+    class_source: &str,
+    fidelity: Fidelity,
+    markers: bool,
+    relationships: bool,
+) -> Option<EfCoreAnalysis> {
     #[cfg(test)]
     super::efcore_analysis_metrics::record_analysis();
 
-    if !class_source.contains(": DbContext") {
+    if !markers && !relationships {
         return None;
     }
-    analyze_authorized_efcore(class_source, fidelity).map(|analysis| analysis.block)
+    project_efcore(class_source, fidelity, markers, relationships)
+}
+
+pub(super) fn has_written_dbcontext(class_source: &str) -> bool {
+    class_source.contains(super::detect::written_ef().context)
 }
 
 /// Extract relationships after a structured caller has independently proven
 /// that this exact class is an EF Core DbContext.
+#[cfg(any(feature = "csharp", test))]
 pub(crate) fn analyze_authorized_efcore(
     class_source: &str,
     fidelity: Fidelity,
 ) -> Option<EfCoreAnalysis> {
-    let mut lines = Vec::new();
+    project_efcore(class_source, fidelity, false, true)
+}
 
-    // Extract class name after the caller's structured authorization.
-    let class_name = extract_class_name(class_source)?;
-
-    // Emit DbContext marker
-    lines.push(build_ef_line(&class_name));
-
-    let dbsets = extract_dbsets(class_source);
+fn render_efcore(
+    class_source: &str,
+    class_name: &str,
+    fidelity: Fidelity,
+    dbsets: &[(&str, &str)],
+) -> MetaBlock {
+    let mut lines = vec![build_ef_line(class_name)];
     lines.extend(
         dbsets
             .iter()
@@ -55,14 +71,12 @@ pub(crate) fn analyze_authorized_efcore(
 
     // Extract entity configurations
     if fidelity != Fidelity::Low {
-        lines.extend(dbsets.iter().map(|(entity, _)| {
-            let fields = if fidelity == Fidelity::High {
-                extract_entity_fields(class_source, entity)
-            } else {
-                Vec::new()
-            };
-            build_entity_line(entity, &fields)
-        }));
+        let fields = if fidelity == Fidelity::High && !dbsets.is_empty() {
+            written_key_fields(class_source)
+        } else {
+            Vec::new()
+        };
+        lines.extend(dbsets.iter().map(|(entity, _)| build_entity_line(entity, &fields)));
     }
 
     // Extract Fluent API configuration
@@ -70,105 +84,64 @@ pub(crate) fn analyze_authorized_efcore(
         lines.extend(extract_fluent_config(class_source));
     }
 
-    if lines.is_empty() {
-        None
-    } else {
-        let dbcontext = EntityRef::new("dotnet", "DbContext", &class_name);
-        let mut entities = Vec::new();
-        let semantic_edges = dbsets
-            .into_iter()
-            .filter_map(|(entity, _)| {
-                if entities.contains(&entity) {
-                    None
-                } else {
-                    entities.push(entity.clone());
-                    Some(SemanticEdge {
-                        relation: SemanticRelation::HasEntity,
-                        subject: dbcontext.clone(),
-                        object: EntityRef::new("dotnet", "Entity", &entity),
-                        layer: "dotnet",
-                        call_evidence: None,
-                    })
-                }
-            })
-            .collect();
-        Some(EfCoreAnalysis {
-            block: MetaBlock { lines },
-            semantic_edges,
-        })
-    }
+    MetaBlock { lines }
 }
 
-/// Extract the class name from a class declaration.
-fn extract_class_name(source: &str) -> Option<String> {
-    let patterns = [
-        "public class ",
-        "internal class ",
-        "private class ",
-        "protected class ",
-        "class ",
-    ];
-
-    for pattern in &patterns {
-        if let Some(pos) = source.find(pattern) {
-            let start = pos + pattern.len();
-            let rest = &source[start..];
-            let end = rest
-                .find(|c: char| c == ':' || c == '<' || c.is_whitespace() || c == '{')
-                .unwrap_or(rest.len());
-            let name = rest[..end].trim();
-            if !name.is_empty() {
-                return Some(name.to_string());
-            }
-        }
-    }
-
-    None
+fn project_efcore(
+    class_source: &str,
+    fidelity: Fidelity,
+    markers: bool,
+    relationships: bool,
+) -> Option<EfCoreAnalysis> {
+    let class_name = super::written_operands::class_name(class_source)?;
+    let dbsets = extract_dbsets(class_source);
+    let block = if markers {
+        render_efcore(class_source, class_name, fidelity, &dbsets)
+    } else {
+        MetaBlock::default()
+    };
+    let semantic_edges = if relationships {
+        let dbcontext = EntityRef::new("dotnet", "DbContext", class_name);
+        let mut entities = std::collections::HashSet::new();
+        dbsets
+            .into_iter()
+            .filter(|(entity, _)| entities.insert(*entity))
+            .map(|(entity, _)| SemanticEdge {
+                relation: SemanticRelation::HasEntity,
+                subject: dbcontext.clone(),
+                object: EntityRef::new("dotnet", "Entity", entity),
+                layer: "dotnet",
+                call_evidence: None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(EfCoreAnalysis { block, semantic_edges })
 }
 
 /// Extract DbSet<T> properties.
-fn extract_dbsets(class_source: &str) -> Vec<(String, String)> {
-    let mut dbsets = Vec::new();
-
-    // Look for "public DbSet<...>"
-    let mut search_start = 0;
-    while let Some(pos) = class_source[search_start..].find("DbSet<") {
-        let actual_pos = search_start + pos;
-        let rest = &class_source[actual_pos + "DbSet<".len()..];
-
-        // Extract type name until '>'
-        if let Some(generic_end) = rest.find('>') {
-            let entity_name = rest[..generic_end].trim();
-            // After the closing '>', look for the property name
-            let after_generic = &rest[generic_end + 1..];
-            // Property name is the first word after '>', e.g. "Users { get; set; }"
-            let prop_name = after_generic
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_end_matches('{')
-                .trim();
-            if !prop_name.is_empty() {
-                dbsets.push((entity_name.to_string(), prop_name.to_string()));
-            }
-        }
-
-        search_start = actual_pos + 1;
-    }
-
-    dbsets
+fn extract_dbsets(class_source: &str) -> Vec<(&str, &str)> {
+    super::written_operands::type_lists(class_source, super::detect::written_ef().set)
+        .filter_map(|(entity, trailing)| {
+            let property = trailing.split_whitespace().next()?.trim_end_matches('{').trim();
+            (!property.is_empty()).then_some((entity, property))
+        })
+        .collect()
 }
 
-/// Extract key fields for an entity (simplified).
-#[allow(unused_variables)]
-fn extract_entity_fields(class_source: &str, entity_name: &str) -> Vec<String> {
+/// Written compatibility markers use the same class-wide key fields for every set.
+fn written_key_fields(class_source: &str) -> Vec<String> {
     let mut fields = Vec::new();
 
     // Look for [Key] attribute on properties
     let mut search_start = 0;
-    while let Some(pos) = class_source[search_start..].find("[Key]") {
+    let key = super::detect::written_ef().key;
+    while fields.len() < 3
+        && let Some(pos) = class_source[search_start..].find(key)
+    {
         let actual_pos = search_start + pos;
-        let after = &class_source[actual_pos + "[Key]".len()..];
+        let after = &class_source[actual_pos + key.len()..];
 
         // Look for property declaration after [Key]
         if let Some(prop_pos) = after.find("public ") {
@@ -185,35 +158,15 @@ fn extract_entity_fields(class_source: &str, entity_name: &str) -> Vec<String> {
         search_start = actual_pos + 1;
     }
 
-    // Limit to top 3 fields to keep markers concise
-    fields.truncate(3);
     fields
 }
 
 /// Extract Fluent API configuration from OnModelCreating.
 fn extract_fluent_config(class_source: &str) -> Vec<String> {
-    let mut configs = Vec::new();
-
-    // Look for OnModelCreating method
-    if let Some(pos) = class_source.find("OnModelCreating") {
-        let rest = &class_source[pos..];
-
-        // Look for modelBuilder.Entity<...>() calls
-        let mut search_start = 0;
-        while let Some(pos) = rest[search_start..].find("modelBuilder.Entity<") {
-            let actual_pos = search_start + pos;
-            let entity_rest = &rest[actual_pos + "modelBuilder.Entity<".len()..];
-
-            if let Some(generic_end) = entity_rest.find('>') {
-                let entity_name = entity_rest[..generic_end].trim().to_string();
-                configs.push(build_config_line(&entity_name));
-            }
-
-            search_start = actual_pos + 1;
-        }
-    }
-
-    configs
+    let recipe = super::detect::written_ef();
+    class_source.find(recipe.model).into_iter().flat_map(|start| {
+        super::written_operands::type_lists(&class_source[start..], recipe.entity)
+    }).map(|(entity, _)| build_config_line(entity)).collect()
 }
 
 #[cfg(test)]

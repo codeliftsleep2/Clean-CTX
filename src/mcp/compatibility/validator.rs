@@ -138,6 +138,10 @@ pub(crate) fn reprove_current_context(
     required_fidelity: Fidelity,
 ) -> Result<CompatibleDurableContext, CompatibilityFailure> {
     #[cfg(all(feature = "angular", feature = "csharp"))]
+    crate::semantic_intelligence::catalog::shadow::reprove_clr_role_snapshot(
+        &loaded, path, state.pcg.documents.as_ref(),
+    )?;
+    #[cfg(all(feature = "angular", feature = "csharp"))]
     let loaded = crate::mcp::semantic_compilation::dependencies::reprove_mvc_snapshot(
         loaded, source, path, state,
     )?;
@@ -261,6 +265,26 @@ pub(crate) fn validate_canonical(
     )?;
     if persisted_producers != &current.canonical_producers {
         return Err(CompatibilityFailure::CanonicalProducerIncompatible);
+    }
+    // CLR role knowledge also produces realtime execution-context IR facts.
+    // A canonical-only replay cannot adopt a different role projection.
+    #[cfg(feature = "csharp")]
+    {
+        let current_role = current.semantic_config.dotnet.as_ref().and_then(|dotnet| dotnet.native_role_digest);
+        let persisted_role = loaded.compatibility.semantic_config.as_ref()
+            .and_then(|config| config.dotnet.as_ref())
+            .and_then(|dotnet| dotnet.native_role_digest);
+        let embedded = crate::dotnet_meta::semantic::native_role_digest();
+        let enrolled = [current_role, persisted_role].into_iter().flatten().any(|digest| digest != embedded);
+        if current_role != persisted_role && (enrolled || current_role.is_some() && persisted_role.is_some()) {
+            return Err(CompatibilityFailure::CanonicalConfigurationIncompatible);
+        }
+        #[cfg(feature = "angular")]
+        if enrolled
+            && !crate::layers::meta::semantic::SemanticDependency::all_current(&loaded.semantic_dependencies)
+        {
+            return Err(CompatibilityFailure::SemanticDependencyStale);
+        }
     }
     Ok(CompatibleCanonicalState {
         ir: loaded.ir.clone(),

@@ -61,6 +61,12 @@ pub(crate) fn handle_replay_history(id: &Value, params: &Value, state: &McpState
         }
     };
     let required_fidelity = restored.fidelity;
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    if let Err(error) = crate::semantic_intelligence::catalog::shadow::reprove_clr_role_snapshot(
+        &restored, std::path::Path::new(file_path), state.pcg.documents.as_ref(),
+    ) {
+        return send_replay_compatibility_error(id, &error);
+    }
     let compatible = match validate_historical_context(
         restored,
         &source,

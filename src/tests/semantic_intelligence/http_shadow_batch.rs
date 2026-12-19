@@ -155,7 +155,7 @@ export class Orders {
     drop(partitions);
     let declaration = &binding.destination;
     let compare_declarations =
-        |candidates: Vec<_>, written_path: &str, expected_counts: &[Option<usize>]| {
+        |candidates: Vec<_>, written_path: &str, expected_counts: &[Option<usize>], coalesce| {
             let index = BoundedBuckets::compile_scoped(
                 candidates
                     .into_iter()
@@ -171,7 +171,7 @@ export class Orders {
                 &binding,
                 candidate_scope,
                 (Some(Method::Get), Some(&path)),
-                |_, _| false,
+                |left, right| coalesce && left == right,
                 |partition, bucket| counts.push((partition.key, bucket.map(<[_]>::len))),
                 |(_, endpoint), _| {
                     assert_eq!(*endpoint, declaration);
@@ -189,23 +189,33 @@ export class Orders {
         };
     let fixed = (RouteShape::from_written("/orders/{id}"), declaration);
     assert_eq!(
-        compare_declarations(vec![fixed.clone()], "/orders/42", &[Some(1), Some(0)]),
+        compare_declarations(vec![fixed.clone()], "/orders/42", &[Some(1), Some(0)], true),
         Outcome::Potential
     );
     assert_eq!(
         compare_declarations(
             vec![fixed.clone(), fixed.clone()],
             "/orders/42",
-            &[Some(2), Some(0)]
+            &[Some(2), Some(0)],
+            false,
         ),
         Outcome::Ambiguous
     );
     assert_eq!(
-        compare_declarations(Vec::new(), "/orders/42", &[Some(0), Some(0)]),
+        compare_declarations(
+            vec![fixed.clone(), fixed.clone()],
+            "/orders/42",
+            &[Some(2), Some(0)],
+            true,
+        ),
+        Outcome::Potential
+    );
+    assert_eq!(
+        compare_declarations(Vec::new(), "/orders/42", &[Some(0), Some(0)], true),
         Outcome::Incomplete
     );
     assert_eq!(
-        compare_declarations(vec![fixed], "/orders/%34%32", &[]),
+        compare_declarations(vec![fixed], "/orders/%34%32", &[], true),
         Outcome::UnqualifiedPath
     );
     let post = index.get_scoped(&(Method::Post, Some(1))).unwrap().unwrap();

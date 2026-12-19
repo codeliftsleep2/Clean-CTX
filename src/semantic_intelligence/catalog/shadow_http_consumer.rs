@@ -1,5 +1,5 @@
 use super::{
-    AdmittedBinding, Atom, CatalogClaimReceipt, Evidence, Method, Output, Shadow, SourceSpan,
+    AdmittedBinding, CatalogClaimReceipt, Evidence, Method, Output, Shadow, SourceSpan,
     reader,
 };
 use crate::{
@@ -130,7 +130,7 @@ impl<'a> Observer<'a> {
         };
         let plan = &self.shadow.active.plan;
         let dispatch = dispatch_key(fact);
-        let mut literals = HashMap::<usize, Option<(Cow<'_, str>, SourceSpan)>>::new();
+        let mut literals = HashMap::<usize, Option<SelectedLiteral<'_>>>::new();
         let mut positions = PositionalArguments::new(invocation.arguments(), |argument| {
             argument.qualifier() == &ArgumentQualifier::Spread
         });
@@ -153,14 +153,7 @@ impl<'a> Observer<'a> {
                     &dispatch,
                     slot,
                     output,
-                    |atom| match atom {
-                        Atom::PackageExport => Evidence::Proved,
-                        Atom::ExactVersion(version) if version == &fact.framework_version => {
-                            Evidence::Proved
-                        }
-                        Atom::ExactVersion(_) => Evidence::Disproved,
-                        Atom::WrittenBoolean { .. } => Evidence::Unknown,
-                    },
+                    |atom| atom.reference_applicability(Evidence::Proved, &fact.framework_version),
                 ) {
                     Ok(resolved) => resolved,
                     Err(reason) => {
@@ -201,21 +194,27 @@ impl<'a> Observer<'a> {
                         decodes += 1;
                         Cow::Owned(written_string(source, span)?)
                     };
-                    Some((literal, span))
+                    Some(SelectedLiteral {
+                        literal,
+                        span,
+                        method: None,
+                    })
                 });
             };
             let mut method_span = None;
             let method = recipe.project_method(|index| {
                 qualify(&mut literals, index);
-                let (literal, span) = literals[&index].as_ref()?;
-                let method = Method::from_token(literal)?;
-                method_span = Some(*span);
+                let selection = literals.get_mut(&index)?.as_mut()?;
+                let method = (*selection.method.get_or_insert_with(|| {
+                    Method::from_token(selection.literal.as_ref())
+                }))?;
+                method_span = Some(selection.span);
                 Some(method)
             });
             qualify(&mut literals, recipe.path_argument);
             let path = literals[&recipe.path_argument]
                 .as_ref()
-                .map(|(path, span)| (path.as_ref(), *span));
+                .map(|selection| (selection.literal.as_ref(), selection.span));
             let projected = ProjectedRequest {
                 method,
                 path,
@@ -255,4 +254,10 @@ impl<'a> Observer<'a> {
             decodes,
         }
     }
+}
+
+struct SelectedLiteral<'a> {
+    literal: Cow<'a, str>,
+    span: SourceSpan,
+    method: Option<Option<Method>>,
 }

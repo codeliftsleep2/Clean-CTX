@@ -7,6 +7,16 @@ impl Demand<'_> {
         file: &Path,
         source: &str,
     ) -> Vec<(String, ExpressionFacet)> {
+        if node.has_error() {
+            return vec![(
+                String::new(),
+                ExpressionFacet {
+                    start: node.start_byte(),
+                    end: node.end_byte(),
+                    value: ExpressionValue::Unsupported("object".into()),
+                },
+            )];
+        }
         let mut cursor = node.walk();
         let mut fields = Vec::new();
         for property in node
@@ -18,17 +28,19 @@ impl Demand<'_> {
                     property.child_by_field_name("key"),
                     property.child_by_field_name("value"),
                 ) {
-                    if key.kind() == "computed_property_name" {
+                    let raw = key.utf8_text(source.as_bytes()).unwrap_or_default();
+                    if !matches!(key.kind(), "property_identifier" | "string")
+                        || (key.kind() == "property_identifier" && raw.contains('\\'))
+                    {
                         fields.push((String::new(), self.expression(value, file, source)));
                         continue;
                     }
-                    let raw = key.utf8_text(source.as_bytes()).unwrap_or_default();
                     let key = if key.kind() == "string" {
                         super::super::string_value::decode(raw).unwrap_or_default()
                     } else {
                         raw.into()
                     };
-                    if self.fields.contains(&key) {
+                    if key.is_empty() || self.fields.contains(&key) {
                         let expression = if key == "resolve" && value.kind() == "object" {
                             self.resolve_object(node, property, value, file, source)
                         } else {
@@ -51,10 +63,14 @@ impl Demand<'_> {
                         }
                         fields.push((key, expression));
                     }
+                } else {
+                    fields.push((String::new(), self.expression(property, file, source)));
                 }
             } else if property.kind() == "shorthand_property_identifier" {
                 let key = property.utf8_text(source.as_bytes()).unwrap_or_default();
-                if self.fields.contains(key) {
+                if key.is_empty() || key.contains('\\') {
+                    fields.push((String::new(), self.expression(property, file, source)));
+                } else if self.fields.contains(key) {
                     fields.push((key.into(), self.expression(property, file, source)));
                 }
             } else {

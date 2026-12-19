@@ -70,6 +70,8 @@ def main():
         '@Mapping class Fixture {\n'
         '  \\u0040Mapping("/orders") void route() {}\n'
         '  @api.Mapping(value = "/other", aliases = {"/alt", "/extra"}, gated = true) void route(Peer[][] id) {}\n'
+        '  @Mapping("/field") Peer service;\n'
+        '  void shadow() { @Mapping("/local") Peer service = null; }\n'
         '  @interface Other { }\n'
         '  @Other void decoy() {}\n'
         '}\n'.replace("\n", "\r\n").encode("utf-8")
@@ -105,6 +107,7 @@ def main():
     if spans != [
         "@Mapping", r'\u0040Mapping("/orders")',
         '@api.Mapping(value = "/other", aliases = {"/alt", "/extra"}, gated = true)',
+        '@Mapping("/field")', '@Mapping("/local")',
     ]:
         raise RuntimeError(f"Unexpected attributed occurrences: {spans!r}")
     members = [
@@ -115,12 +118,20 @@ def main():
     ]
     expected_members = [
         (starts[0], "aliases", "default", "array", []),
+        (starts[0], "gated", "default", "boolean", ["false"]),
         (starts[0], "value", "default", "scalar", ["/"]),
         (starts[1], "aliases", "default", "array", []),
+        (starts[1], "gated", "default", "boolean", ["false"]),
         (starts[1], "value", "explicit", "scalar", ["/orders"]),
         (starts[2], "aliases", "explicit", "array", ["/alt", "/extra"]),
-        (starts[2], "gated", "explicit", "unprojected", []),
+        (starts[2], "gated", "explicit", "boolean", ["true"]),
         (starts[2], "value", "explicit", "scalar", ["/other"]),
+        (starts[3], "aliases", "default", "array", []),
+        (starts[3], "gated", "default", "boolean", ["false"]),
+        (starts[3], "value", "explicit", "scalar", ["/field"]),
+        (starts[4], "aliases", "default", "array", []),
+        (starts[4], "gated", "default", "boolean", ["false"]),
+        (starts[4], "value", "explicit", "scalar", ["/local"]),
     ]
     if members != expected_members:
         raise RuntimeError(f"Unexpected compiler annotation values: {members!r}")
@@ -148,6 +159,14 @@ def main():
     if (type_annotation != starts[0] or decode(binary_type) != "Fixture"
             or not source_bytes[int(type_start):int(type_end)].startswith(b"@Mapping class Fixture")):
         raise RuntimeError("Type ownership did not cover the exact written annotation")
+    fields = [
+        (annotation_start, decode(owner), decode(name), source_bytes[int(start):int(end)])
+        for _, annotation_start, start, end, owner, name in (
+            row for row in evidence if row[0] == "field"
+        )
+    ]
+    if fields != [(starts[3], "Fixture", "service", b'@Mapping("/field") Peer service;')]:
+        raise RuntimeError(f"Unexpected compiler field ownership: {fields!r}")
     inherited = output / "Inherited.java"
     inherited.write_text(
         'import api.Mapping; interface Contract { void route(); }\n'
@@ -189,6 +208,7 @@ def main():
         "compiler": decode(header[2]), "release": header[3], "collector_sha256": collector_revision,
         "archive_sha256": sha(archive), "source_sha256": sha(source), "occurrences": spans,
         "method_owners": methods,
+        "field_owners": [(start, owner, name) for start, owner, name, _ in fields],
         "method_descriptors": operations,
         "inherited_method_owner": inherited_methods[0],
         "string_members": members,

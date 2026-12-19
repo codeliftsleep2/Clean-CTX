@@ -11,7 +11,7 @@ mod tests {
     #[test]
     fn test_extracts_profile() {
         let source = r#"
-            public class UserProfile : Profile {
+            public class UserProfile<T> : Profile {
                 public UserProfile() {
                     CreateMap<User, UserDto>();
                     CreateMap<Order, OrderDto>();
@@ -28,6 +28,22 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("Φmapfrom:User → UserDto"))
         );
+    }
+
+    #[test]
+    fn written_projections_preserve_adjacent_deduplication_and_limit() {
+        let source = "public class UserProfile : Profile {
+            public void Configure() {
+                ProjectTo<User>(); ProjectTo<User>(); ProjectTo<Order>();
+                ProjectTo<User>(); ProjectTo<Unrendered>();
+            }
+        }";
+        let block = extract_automapper(source, Fidelity::High).unwrap();
+        let projections: Vec<_> = block.lines.iter()
+            .filter(|line| line.starts_with("Φproj:"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(projections, ["Φproj:User", "Φproj:Order", "Φproj:User"]);
     }
 
     #[test]

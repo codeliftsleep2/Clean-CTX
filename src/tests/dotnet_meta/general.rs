@@ -33,7 +33,7 @@ mod tests {
         let source = r#"
             public class Startup {
                 public void ConfigureServices(IServiceCollection services) {
-                    services.AddScoped<IUserService, UserService>();
+                    services.AddScoped< IUserService , UserService >();
                     services.AddSingleton<ICacheService, MemoryCacheService>();
                 }
             }
@@ -66,7 +66,7 @@ mod tests {
     fn test_extracts_logging() {
         let source = r#"
             public class MyService {
-                private readonly ILogger<MyService> _logger;
+                private readonly ILogger< MyService > _logger;
             }
         "#;
         let result = extract_general(source, Fidelity::Medium);

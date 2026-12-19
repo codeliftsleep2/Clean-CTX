@@ -256,14 +256,11 @@ fn prepare_artifacts(
                 contradictory = true;
                 return;
             };
-            contradictory |= refresh
-                .revisions
-                .get(&key)
-                .is_some_and(|prior| prior != revision);
-            refresh
-                .revisions
-                .entry(key)
-                .or_insert_with(|| revision.to_owned());
+            contradictory |= !crate::layers::meta::semantic_partition::record_revision(
+                &mut refresh.revisions,
+                key,
+                revision,
+            );
             if let Some(guard) = guard {
                 if membership_guards
                     .iter()

@@ -14,11 +14,18 @@ mod tests {
             public class AppDbContext : DbContext {
                 public DbSet<User> Users { get; set; }
                 public DbSet<Order> Orders { get; set; }
+                public DbSet<User> ArchivedUsers { get; set; }
+                [Key] public int Id;
+                protected void OnModelCreating(ModelBuilder modelBuilder) {
+                    modelBuilder.Entity< Order >();
+                    modelBuilder.Entity<User>();
+                }
             }
         "#;
         let analysis =
             crate::dotnet_meta::efcore::analyze_authorized_efcore(source, Fidelity::Medium)
                 .unwrap();
+        assert!(analysis.block.is_empty());
         let targets: Vec<_> = analysis
             .semantic_edges
             .iter()
@@ -38,6 +45,18 @@ mod tests {
         assert!(block.lines.iter().any(|l| l.contains("Φef:AppDbContext")));
         assert!(block.lines.iter().any(|l| l.contains("Φdbset:Users")));
         assert!(block.lines.iter().any(|l| l.contains("Φdbset:Orders")));
+        assert!(block.lines.iter().any(|l| l == "Φdbset:ArchivedUsers"));
+        assert!(!block.lines.iter().any(|l| l.starts_with("Φcfg:")));
+        let high = extract_efcore(source, Fidelity::High).unwrap();
+        assert_eq!(
+            high.lines
+                .iter()
+                .filter(|line| line.starts_with("Φentity:"))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["Φentity:User { Id }", "Φentity:Order { Id }", "Φentity:User { Id }"]
+        );
+        assert_eq!(high.lines.iter().filter(|line| line.starts_with("Φcfg:")).map(String::as_str).collect::<Vec<_>>(), ["Φcfg:Order", "Φcfg:User"]);
     }
 
     #[test]

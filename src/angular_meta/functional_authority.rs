@@ -1,29 +1,58 @@
 //! Functional DI role interpretation over retained native type/value evidence.
 use super::class_role_authority::public_api;
 use crate::ir::invocation_evidence::{InvocationOccurrence, SourceSpan, WrittenCallee};
-use crate::ir::typescript_resolution::{Resolution, TypeScriptAuthority};
+#[cfg(feature = "angular")]
+use crate::ir::typescript_resolution::Resolution;
+use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority};
+use std::collections::BTreeMap;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FunctionalRole<'a> {
+    pub(super) entry: &'a str,
+    pub(super) kind: &'a str,
+    package: Option<&'a str>,
+}
+
+pub(super) fn functional_role(name: &str) -> Option<&'static FunctionalRole<'static>> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Row<'a> {
+        export: &'a str,
+        #[serde(borrow)]
+        role: FunctionalRole<'a>,
+    }
+    static ROLES: std::sync::OnceLock<Vec<(&'static str, FunctionalRole<'static>)>> =
+        std::sync::OnceLock::new();
+    ROLES.get_or_init(|| {
+        crate::semantic_intelligence::compile_reference(
+            include_str!("functional-role-reference.json"),
+            |row: Row<'static>| Some((row.export, row.role)),
+        )
+        .expect("valid Angular functional role reference")
+    })
+    .iter()
+    .find_map(|(export, role)| (*export == name).then_some(role))
+}
 
 fn role_kind(
     authority: &TypeScriptAuthority,
     role: &crate::ir::typescript_resolution::DeclarationId,
 ) -> Option<&'static str> {
-    let (package, kind) = match role.name.as_str() {
-        "CanActivateFn" | "CanMatchFn" => ("@angular/router", "Guard"),
-        "ResolveFn" => ("@angular/router", "Resolver"),
-        "HttpInterceptorFn" => {
-            return super::class_role_authority::public_entry_api(
-                authority,
-                role,
-                "@angular/common",
-                "@angular/common/http",
-                "HttpInterceptorFn",
-                crate::ir::typescript_resolution::Namespace::Type,
-            )
-            .then_some("Interceptor");
-        }
-        _ => return None,
+    let definition = functional_role(&role.name)?;
+    let admitted = if let Some(package) = definition.package {
+        super::class_role_authority::public_entry_api(
+            authority,
+            role,
+            package,
+            definition.entry,
+            &role.name,
+            crate::ir::typescript_resolution::Namespace::Type,
+        )
+    } else {
+        public_api(authority, role, definition.entry, &role.name)
     };
-    public_api(authority, role, package, &role.name).then_some(kind)
+    admitted.then_some(definition.kind)
 }
 
 /// Producer applicability only; exact owner/call admission remains in project.
@@ -33,10 +62,11 @@ pub(crate) fn has_role(authority: &TypeScriptAuthority) -> bool {
         matches!(resolution, Resolution::Resolved(role) if role_kind(authority, role).is_some()))
 }
 
-pub(super) fn project(
-    authority: &TypeScriptAuthority,
+pub(super) fn project<'a>(
+    authority: &'a TypeScriptAuthority,
     root: tree_sitter::Node<'_>,
     call: &InvocationOccurrence,
+    roles: &mut BTreeMap<&'a DeclarationId, Option<&'static str>>,
 ) -> Option<crate::layers::meta::semantic::SemanticEdge> {
     let callee = match call.callee() {
         WrittenCallee::Free { terminal } => *terminal,
@@ -72,17 +102,14 @@ pub(super) fn project(
     } else {
         role_type
     };
-    let mut sites = authority
-        .type_reference_sites
-        .iter()
-        .filter(|(start, end, _)| *start == role_type.start_byte() && *end == role_type.end_byte());
-    let (_, _, Resolution::Resolved(role)) = sites.next()? else {
-        return None;
-    };
-    if sites.next().is_some() {
-        return None;
-    }
-    let kind = role_kind(authority, role)?;
+    let span = SourceSpan::new(role_type.start_byte(), role_type.end_byte()).ok()?;
+    let role = crate::semantic_intelligence::established(
+        crate::semantic_intelligence::typescript::type_reference(authority, span),
+    )
+    .ok()?;
+    let kind = (*roles
+        .entry(role)
+        .or_insert_with(|| role_kind(authority, role)))?;
     let mut owners = authority.declarations.iter().filter(|id| {
         id.source == authority.source
             && id.start == node.start_byte()
@@ -94,12 +121,14 @@ pub(super) fn project(
     if owners.next().is_some() {
         return None;
     }
-    let mut facets = authority
-        .declaration_facets
-        .iter()
-        .filter(|facet| facet.declaration == *owner);
-    facets.next()?;
-    if facets.next().is_some() {
+    let index = authority.declaration_facet_index(owner)?;
+    let same_owner = |index| {
+        authority
+            .declaration_facets
+            .get(index)
+            .is_some_and(|facet| facet.declaration == *owner)
+    };
+    if index.checked_sub(1).is_some_and(same_owner) || same_owner(index + 1) {
         return None;
     }
     let token = authority.value_reference_at(call.arguments().first()?.span())?;

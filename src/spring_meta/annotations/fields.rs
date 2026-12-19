@@ -1,17 +1,25 @@
 //! Field-level Spring annotation parsing.
 
 use super::{AnnotationKind, next_written_annotation};
-use crate::meta_util::consume_call_expression;
+use crate::meta_util::borrow_call_expression;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AnnotatedField<'a> {
+pub(crate) struct AutowiredField<'a> {
     pub(crate) name: &'a str,
     pub(crate) type_name: &'a str,
-    pub(crate) kind: AnnotationKind,
 }
 
-pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField<'_>> {
-    let mut fields = Vec::new();
+#[derive(Default)]
+pub(crate) struct FieldAnnotations<'a> {
+    pub(crate) autowired: Vec<AutowiredField<'a>>,
+    pub(crate) values: Vec<&'a str>,
+}
+
+pub(super) fn collect_field_annotations(body: &str) -> FieldAnnotations<'_> {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.spring_field_annotation_scans += 1;
+    });
+    let mut fields = FieldAnnotations::default();
     let bytes = body.as_bytes();
     let mut cursor = 0;
 
@@ -22,7 +30,7 @@ pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField<'_>> {
 
         cursor = skip_whitespace(bytes, cursor);
         if cursor < bytes.len() && bytes[cursor] == b'(' {
-            if let Some((consumed, _)) = consume_call_expression(body, cursor) {
+            if let Some((consumed, _)) = borrow_call_expression(body, cursor) {
                 cursor += consumed;
             } else {
                 continue;
@@ -40,11 +48,13 @@ pub(crate) fn collect_field_annotations(body: &str) -> Vec<AnnotatedField<'_>> {
         };
         let name = name.trim_end_matches("[]");
         if !name.is_empty() {
-            fields.push(AnnotatedField {
-                name,
-                type_name,
-                kind,
-            });
+            match kind {
+                AnnotationKind::Autowired => {
+                    fields.autowired.push(AutowiredField { name, type_name });
+                }
+                AnnotationKind::Value => fields.values.push(name),
+                _ => unreachable!("field annotation was selected above"),
+            }
         }
     }
 

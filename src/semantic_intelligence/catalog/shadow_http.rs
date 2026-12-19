@@ -215,12 +215,12 @@ impl CapturedReference<'_> {
                 ..
             } => (framework, pack_version),
         };
-        match atom {
-            Atom::PackageExport if identity.eq_ignore_ascii_case(package) => Evidence::Proved,
-            Atom::ExactVersion(expected) if version == expected => Evidence::Proved,
-            Atom::PackageExport | Atom::ExactVersion(_) => Evidence::Disproved,
-            Atom::WrittenBoolean { .. } => Evidence::Unknown,
-        }
+        let identity = if identity.eq_ignore_ascii_case(package) {
+            Evidence::Proved
+        } else {
+            Evidence::Disproved
+        };
+        atom.reference_applicability(identity, version)
     }
 }
 

@@ -310,8 +310,8 @@ struct Comparison {
     graph_stale: usize,
     competing: usize,
     package_observations: usize,
-    boolean_observations: usize,
-    uncovered_boolean_demands: usize,
+    literal_observations: usize,
+    uncovered_literal_demands: usize,
     uncovered_fields: BTreeSet<String>,
     recapture_attempted: bool,
     recapture_admitted: bool,
@@ -350,6 +350,7 @@ impl Shadow {
         }
         initial.outcome.recapture_attempted = true;
         if let Some(extended) = recapture(&initial.outcome.uncovered_fields)
+            && extended.covers_recapture_fields(&initial.outcome.uncovered_fields)
             && compatible_extension(authority, &extended)
             && let Ok(mut result) = self.compare_roles(&extended, source)
         {
@@ -423,10 +424,12 @@ impl Shadow {
                     expected.is_some() && embedded_roles.get(endpoint).is_some_and(Result::is_ok)
                 },
                 |property, proof| {
-                    outcome.boolean_observations += 1;
+                    outcome.literal_observations += 1;
                     if proof == Err(Refusal::MissingProof) {
-                        outcome.uncovered_boolean_demands += 1;
-                        outcome.uncovered_fields.insert(property.to_owned());
+                        outcome.uncovered_literal_demands += 1;
+                        if operation.require_acquisition(&[property], &[]).is_err() {
+                            outcome.uncovered_fields.insert(property.to_owned());
+                        }
                     }
                 },
             );
@@ -481,7 +484,10 @@ impl Shadow {
     }
 }
 
-fn compatible_extension(original: &TypeScriptAuthority, extended: &TypeScriptAuthority) -> bool {
+pub(crate) fn compatible_extension(
+    original: &TypeScriptAuthority,
+    extended: &TypeScriptAuthority,
+) -> bool {
     if extended.source != original.source
         || extended.source_route != original.source_route
         || extended.source_hash != original.source_hash
@@ -490,6 +496,7 @@ fn compatible_extension(original: &TypeScriptAuthority, extended: &TypeScriptAut
         || extended.compiler_version != original.compiler_version
         || extended.compiler_options != original.compiler_options
         || extended.source_only != original.source_only
+        || !extended.preserves_acquisition_of(original)
         || !original.same_decorator_bindings(extended)
     {
         return false;
@@ -507,8 +514,13 @@ mod reload;
 #[path = "shadow_compilation.rs"]
 mod compilation;
 pub(crate) use compilation::{
-    CompilationShadow, installed_role_plan, is_role_enrolled, role_compatibility_digest,
+    CompilationShadow, InstalledFrameworkRoles, installed_role_plan, is_role_enrolled, role_compatibility_digest,
 };
+#[cfg(feature = "csharp")]
+#[path = "shadow_clr_roles.rs"]
+mod clr_roles;
+#[cfg(feature = "csharp")]
+pub(crate) use clr_roles::{clr_role_compatibility_digest, installed_clr_role_plan, is_clr_role_enrolled, reprove_clr_role_snapshot};
 
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/shadow_catalog.rs"]

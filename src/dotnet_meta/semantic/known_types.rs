@@ -1,41 +1,79 @@
-//! Unchanged known-external vocabulary; split for the active-file ceiling.
+//! Shared immutable role plan for existing native CLR type evidence.
+use crate::ir::csharp_resolution::{CSharpResolution, CSharpResolvedAttribute, CSharpTypeIdentity};
+use crate::semantic_intelligence::catalog::{
+    Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, Package, Plan,
+};
+use std::{num::NonZeroUsize, sync::OnceLock};
 
-pub(crate) fn known_csharp_type_identities() -> Vec<crate::ir::csharp_resolution::CSharpTypeIdentity>
-{
-    vec![
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(EF_CORE_DB_CONTEXT),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(AUTOMAPPER_PROFILE),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(SIGNALR_HUB),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external_with_arity(SIGNALR_HUB, 1),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(ASPNET_CONTROLLER),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(ASPNET_CONTROLLER_BASE),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(
-            ASPNET_API_CONTROLLER_ATTRIBUTE,
-        ),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(
-            ASPNET_CONTROLLER_ATTRIBUTE,
-        ),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(ASPNET_ROUTE_ATTRIBUTE),
-        crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(
-            MSTEST_TEST_CLASS_ATTRIBUTE,
-        ),
-    ]
-    .into_iter()
-    .chain(
-        super::aspnet_http_profile::identities()
-            .map(crate::ir::csharp_resolution::CSharpTypeIdentity::known_external),
-    )
-    .collect()
+pub(super) use crate::semantic_intelligence::catalog::{AttributeRole, BaseRole};
+
+fn profile() -> &'static Package {
+    static PROFILE: OnceLock<Package> = OnceLock::new();
+    PROFILE.get_or_init(|| {
+        serde_json::from_str(include_str!("native-type-reference.json"))
+            .expect("valid embedded CLR type role package")
+    })
 }
 
-pub(super) const EF_CORE_DB_CONTEXT: &str = "Microsoft.EntityFrameworkCore.DbContext";
-pub(super) const AUTOMAPPER_PROFILE: &str = "AutoMapper.Profile";
-pub(super) const SIGNALR_HUB: &str = "Microsoft.AspNetCore.SignalR.Hub";
-pub(super) const ASPNET_CONTROLLER: &str = "Microsoft.AspNetCore.Mvc.Controller";
-pub(super) const ASPNET_CONTROLLER_BASE: &str = "Microsoft.AspNetCore.Mvc.ControllerBase";
-pub(super) const ASPNET_API_CONTROLLER_ATTRIBUTE: &str =
-    "Microsoft.AspNetCore.Mvc.ApiControllerAttribute";
-pub(super) const ASPNET_CONTROLLER_ATTRIBUTE: &str = "Microsoft.AspNetCore.Mvc.ControllerAttribute";
-pub(super) const ASPNET_ROUTE_ATTRIBUTE: &str = "Microsoft.AspNetCore.Mvc.RouteAttribute";
-pub(super) const MSTEST_TEST_CLASS_ATTRIBUTE: &str =
-    "Microsoft.VisualStudio.TestTools.UnitTesting.TestClassAttribute";
+pub(super) fn plan() -> &'static Plan<String> {
+    static PLAN: OnceLock<Plan<String>> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        Plan::compile(
+            [profile().clone()],
+            NonZeroUsize::MIN,
+            NonZeroUsize::new(4).unwrap(),
+            |claim| Some(claim.to_owned()),
+        )
+        .expect("valid embedded CLR type role plan")
+    })
+}
+
+pub(super) fn attribute_role(plan: &Plan<String>, attribute: &CSharpResolvedAttribute) -> Option<AttributeRole> {
+    AttributeRole::from_claim(crate::semantic_intelligence::csharp::native_type_role(
+        plan, &attribute.resolution, CLR_ATTRIBUTE_SLOT,
+    )?)
+}
+
+pub(super) fn base_role(plan: &Plan<String>, ancestry: &CSharpResolution<CSharpTypeIdentity>) -> Option<BaseRole> {
+    BaseRole::from_claim(crate::semantic_intelligence::csharp::native_type_role(
+        plan, ancestry, CLR_BASE_SLOT,
+    )?)
+}
+
+/// The existing native bootstrap allowlist remains a separate authority from
+/// externally activated semantic rules. Its embedded definitions are validated
+/// by the same compiler before becoming available to native resolution.
+pub(crate) fn known_csharp_type_identities() -> &'static [CSharpTypeIdentity] {
+    static IDENTITIES: OnceLock<Vec<CSharpTypeIdentity>> = OnceLock::new();
+    IDENTITIES.get_or_init(|| {
+        let _ = plan();
+        profile()
+            .rules
+            .iter()
+            .flat_map(|rule| {
+                rule.recognition.iter().flatten().filter_map(|term| match &term.atom {
+                    Atom::NativeArity(arity) if !term.negated => Some(
+                        CSharpTypeIdentity::known_external_with_arity(&rule.export, *arity),
+                    ),
+                    _ => None,
+                })
+            })
+            .chain(super::aspnet_http_profile::identities().map(CSharpTypeIdentity::known_external))
+            .collect()
+    })
+}
+
+/// Semantic knowledge identity remains independent of the native compilation.
+pub(crate) fn native_role_digest() -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    static DIGEST: OnceLock<[u8; 32]> = OnceLock::new();
+    *DIGEST.get_or_init(|| {
+        let plan = plan();
+        let mut digest = Sha256::new();
+        digest.update(b"clr-native-type-roles-v1");
+        for slot in [CLR_BASE_SLOT, CLR_ATTRIBUTE_SLOT] {
+            digest.update(plan.native_type_revision(slot).expect("embedded CLR type role slot").digest);
+        }
+        digest.finalize().into()
+    })
+}

@@ -1,11 +1,9 @@
 //! Source-owned HTTP attribute projection. Deployment and overload evidence
 //! are separate from the written action identity.
-use super::{
-    ASPNET_ROUTE_ATTRIBUTE, aspnet_http_profile, is_resolved_aspnet_controller,
-    resolved_attribute_is,
-};
+use super::{aspnet_http_profile, RoleDecisions, role_decisions::ClassRoleDecision};
+use super::known_types::{AttributeRole, attribute_role};
 use crate::{
-    ir::csharp_resolution::{CSharpResolvedAttribute, CSharpResolvedClass, CSharpSourceSpan},
+    ir::csharp_resolution::{CSharpResolvedAttribute, CSharpSourceSpan},
     layers::meta::canonical_endpoint::CanonicalDeclaration,
     layers::meta::http::{Method, RouteShape},
 };
@@ -97,7 +95,7 @@ impl RetainedEndpoint {
 
 #[cfg(feature = "angular")]
 pub(crate) fn retain_occurrences(
-    classes: &[CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
     revision: &str,
     source: &str,
@@ -124,26 +122,17 @@ pub(super) fn positional_literal<'a>(
     file: &str,
     source: &'a str,
 ) -> Option<(&'a str, (usize, usize))> {
-    let (start, end) = attribute.positional_string?;
-    (!attribute.without_arguments
-        && attribute.file == file
-        && attribute.span.start_byte < start
-        && start <= end
-        && end < attribute.span.end_byte)
-        .then_some(())?;
-    Some((source.get(start..end)?, (start, end)))
+    crate::semantic_intelligence::csharp::attribute_positional_string(attribute, file, source)
 }
 
 fn class_prefix<'a>(
-    class: &CSharpResolvedClass,
+    class: &ClassRoleDecision<'_>,
     file: &str,
     source: &'a str,
 ) -> Option<(&'a str, (usize, usize))> {
     // Multiple declarations, including ones with unavailable arguments,
     // cannot establish a single class route prefix.
-    let mut attributes = class.attributes.iter().filter(|attribute| {
-        !attribute.explicit_target && resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE)
-    });
+    let mut attributes = class.route_attributes(None);
     let attribute = attributes.next()?;
     if attributes.next().is_some() {
         return None;
@@ -166,7 +155,7 @@ fn normalized_prefix(template: &str) -> Option<&str> {
 /// One exact class prefix can compose with a source-owned relative template.
 /// These facts make no assertion about deployed action registration.
 pub(crate) fn project<'a>(
-    classes: &[CSharpResolvedClass],
+    classes: &RoleDecisions<'_>,
     file: &str,
     revision: &str,
     source: &'a str,
@@ -239,13 +228,14 @@ fn trace_endpoint(fact: &EndpointFact<'_>) {
 
 #[cfg(test)]
 pub(crate) fn project_with_verbs<'a>(
-    classes: &[CSharpResolvedClass],
+    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
     file: &str,
     revision: &str,
     source: &'a str,
     mut resolve_verb: impl FnMut(CSharpSourceSpan, &str, &CSharpResolvedAttribute) -> Option<Method>,
 ) -> Vec<EndpointFact<'a>> {
-    project_occurrences(classes, file, revision, source, |action, attribute| {
+    let roles = RoleDecisions::new(classes);
+    project_occurrences(&roles, file, revision, source, |action, attribute| {
         let identity =
             crate::semantic_intelligence::csharp::external_attribute_identity(attribute)?;
         let method = resolve_verb(action, identity, attribute)?;
@@ -260,7 +250,7 @@ pub(crate) fn project_with_verbs<'a>(
 }
 
 fn project_occurrences<'a, 'input, Evidence>(
-    classes: &'input [CSharpResolvedClass],
+    classes: &'input RoleDecisions<'input>,
     file: &'input str,
     revision: &'input str,
     source: &'a str,
@@ -269,11 +259,11 @@ fn project_occurrences<'a, 'input, Evidence>(
     classes
         .iter()
         .filter(move |class| {
-            class.files.iter().any(|owner| owner == file) && is_resolved_aspnet_controller(class)
+            class.native.files.iter().any(|owner| owner == file) && class.is_controller()
         })
         .flat_map(move |class| {
             let prefix = class_prefix(class, file, source);
-            class
+            class.native
                 .methods
                 .iter()
                 .filter(move |method| method.file == file)
@@ -284,7 +274,7 @@ fn project_occurrences<'a, 'input, Evidence>(
             action_attributes(method.span, file, &method.attributes).map(move |attribute| {
                 let (exact, sibling_route) = if attribute.without_arguments {
                     *fallback.get_or_insert_with(|| {
-                        action_route_fallback(action_attributes(
+                        action_route_fallback(classes.attribute_plan, action_attributes(
                             method.span,
                             file,
                             &method.attributes,
@@ -343,6 +333,7 @@ fn project_occurrences<'a, 'input, Evidence>(
 }
 
 fn action_route_fallback<'a>(
+    plan: Option<&crate::semantic_intelligence::catalog::Plan<String>>,
     attributes: impl Iterator<Item = &'a CSharpResolvedAttribute>,
 ) -> (bool, Option<&'a CSharpResolvedAttribute>) {
     #[cfg(test)]
@@ -351,7 +342,7 @@ fn action_route_fallback<'a>(
     });
     let mut sibling_route = None;
     for attribute in attributes {
-        if resolved_attribute_is(attribute, ASPNET_ROUTE_ATTRIBUTE) {
+        if plan.and_then(|plan| attribute_role(plan, attribute)) == Some(AttributeRole::Route) {
             if sibling_route.replace(attribute).is_none() {
                 continue;
             }

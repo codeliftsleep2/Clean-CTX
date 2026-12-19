@@ -155,7 +155,7 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
     let artifact = compile_orders_source(workspace.path(), source);
     let classes = resolve_compilation_units(
         std::slice::from_ref(artifact.csharp_resolution_unit().unwrap()),
-        &crate::dotnet_meta::semantic::known_csharp_type_identities(),
+        crate::dotnet_meta::semantic::known_csharp_type_identities(),
     );
     crate::work_observations_af_perf_002::reset();
     let facts = artifact.csharp_http_endpoint_facts(&classes);
@@ -305,7 +305,7 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
     // Exercise the native identity input boundary with an identity the
     // embedded verb table does not supply.
     let extended = "Microsoft.AspNetCore.Mvc.HttpExtendedAttribute";
-    let mut external = crate::dotnet_meta::semantic::known_csharp_type_identities();
+    let mut external = crate::dotnet_meta::semantic::known_csharp_type_identities().to_vec();
     external.push(crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(extended));
     let extended_classes = resolve_compilation_units(
         std::slice::from_ref(artifact.csharp_resolution_unit().unwrap()),
@@ -455,7 +455,7 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
     #[cfg(feature = "angular")]
     {
         let retained = super::retain_occurrences(
-            &classes,
+            &crate::dotnet_meta::semantic::RoleDecisions::new(&classes),
             artifact.canonical_owner(),
             artifact.source_hash(),
             source,

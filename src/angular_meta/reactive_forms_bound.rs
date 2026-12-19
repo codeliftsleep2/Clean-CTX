@@ -1,7 +1,7 @@
 //! Source-scoped Reactive Forms constructors and builder calls.
 use super::{Candidate, ConstructionKind};
 use crate::ir::invocation_evidence::SourceSpan;
-use crate::ir::typescript_this_property_binding::parameter_properties;
+use crate::ir::typescript_this_property_binding::{ReceiverDeclaration, receiver_declaration};
 use crate::ir::typescript_type_import_binding::bind_type_reference_in_tree;
 use crate::ir::typescript_value_import_binding::bind_value_callee_in_tree;
 use tree_sitter::Node;
@@ -108,25 +108,14 @@ fn builder_kind(source: &str, root: Node<'_>, callee: Node<'_>) -> Option<Constr
         }
         owner = owner.parent()?;
     }
-    let body = owner.child_by_field_name("body")?;
-    let parameters = parameter_properties(owner, name, bytes);
-    let mut matching = body
-        .named_children(&mut body.walk())
-        .filter(|node| {
-            node.child_by_field_name("name")
-                .and_then(|child| child.utf8_text(bytes).ok())
-                == Some(name)
-        })
-        .collect::<Vec<_>>();
-    let proved = match (parameters.as_slice(), matching.pop(), matching.is_empty()) {
-        ([(_, Some(ty))], None, true) => {
-            bind_type_reference_in_tree(SOURCE_ID, source, *ty, root, true).is_some_and(|binding| {
+    let proved = match receiver_declaration(owner, name, bytes)? {
+        ReceiverDeclaration::Parameter(ty) => {
+            bind_type_reference_in_tree(SOURCE_ID, source, ty, root, true).is_some_and(|binding| {
                 binding.module_specifier() == "@angular/forms"
                     && builder_name(binding.imported_symbol_name())
             })
         }
-        ([], Some(field), true) => injected_builder(source, root, field).is_some(),
-        _ => false,
+        ReceiverDeclaration::Field(field) => injected_builder(source, root, field).is_some(),
     };
     proved.then_some(kind)
 }

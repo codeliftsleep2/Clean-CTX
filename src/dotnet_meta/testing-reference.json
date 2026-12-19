@@ -1,0 +1,22 @@
+{
+  "test_class": ["[TestClass]", "[TestClass("],
+  "test_methods": [
+    {"attribute": "[TestMethod]", "data_driven": false},
+    {"attribute": "[DataTestMethod]", "data_driven": true}
+  ],
+  "data_row": "[DataRow",
+  "mock": "Mock<",
+  "setup": ".Setup(",
+  "returns": [".ReturnsAsync(", ".Returns("],
+  "verify": ".Verify(",
+  "fixtures": [
+    {"attribute": "[TestInitialize]", "subject_setup": true},
+    {"attribute": "[ClassInitialize]", "subject_setup": false},
+    {"attribute": "[TestCleanup]", "subject_setup": false}
+  ],
+  "fixed_times": [
+    {"pattern": "Times.Once()", "count": 1},
+    {"pattern": "Times.Never()", "count": 0}
+  ],
+  "exact_times": "Times.Exactly("
+}

@@ -22,7 +22,7 @@ pub(super) fn check_new_endpoint_identity(
 
     let owner = artifact.canonical_owner();
     let retained = retain_occurrences(
-        classes,
+        &crate::dotnet_meta::semantic::RoleDecisions::new(classes),
         owner,
         artifact.source_hash(),
         artifact.source_snapshot(),

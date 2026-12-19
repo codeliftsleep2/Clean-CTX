@@ -1,7 +1,7 @@
 //! Written HttpClient calls attached to observable initializer markers.
 use super::http_profile::request_recipe;
 use crate::ir::invocation_evidence::SourceSpan;
-use crate::ir::typescript_this_property_binding::parameter_properties;
+use crate::ir::typescript_this_property_binding::{ReceiverDeclaration, receiver_declaration};
 use crate::ir::typescript_type_import_binding::bind_type_reference_in_tree;
 use crate::ir::typescript_value_import_binding::bind_value_callee_in_tree;
 use crate::layers::meta::http::{MethodSource, RequestRecipe};
@@ -128,6 +128,7 @@ pub(super) fn origin(
         return None;
     }
     let written = written_http_call(source, call)?;
+    let recipe = written.recipe?;
     if written.conditional
         || written
             .arguments
@@ -137,32 +138,20 @@ pub(super) fn origin(
         return None;
     }
     let bytes = source.as_bytes();
-    let client = written.client;
     let body = field.parent().filter(|node| node.kind() == "class_body")?;
     let class = body.parent()?;
-    let parameters = parameter_properties(class, client, bytes);
-    let mut fields = body
-        .named_children(&mut body.walk())
-        .filter(|candidate| {
-            candidate
-                .child_by_field_name("name")
-                .and_then(|name| name.utf8_text(bytes).ok())
-                == Some(client)
-        })
-        .collect::<Vec<_>>();
-    let proved = match (parameters.as_slice(), fields.pop(), fields.is_empty()) {
-        ([(_, Some(ty))], None, true) => bind_type_reference_in_tree(file, source, *ty, root, true)
-            .is_some_and(|binding| {
+    let proved = match receiver_declaration(class, written.client, bytes)? {
+        ReceiverDeclaration::Parameter(ty) => {
+            bind_type_reference_in_tree(file, source, ty, root, true).is_some_and(|binding| {
                 binding.module_specifier() == "@angular/common/http"
                     && binding.imported_symbol_name() == "HttpClient"
-            }),
-        ([], Some(field), true) => injected_client(file, source, root, field),
-        _ => false,
+            })
+        }
+        ReceiverDeclaration::Field(field) => injected_client(file, source, root, field),
     };
     if !proved {
         return None;
     }
-    let recipe = written.recipe?;
     let path = written
         .arguments
         .get(recipe.path_argument)?
@@ -235,29 +224,17 @@ fn prove_client(
     use crate::angular_meta::class_role_authority::{public_api, public_entry_receipts};
     use crate::ir::typescript_resolution::Namespace;
 
-    let parameters_written = parameter_properties(class, property, source.as_bytes());
-    let body = class.child_by_field_name("body")?;
-    let mut cursor = body.walk();
-    let mut members = body.named_children(&mut cursor).filter(|node| {
-        node.child_by_field_name("name")
-            .and_then(|name| name.utf8_text(source.as_bytes()).ok())
-            == Some(property)
-    });
-    let first = members.next();
-    if members.next().is_some() {
-        return None;
-    }
     let (client, namespace, receiver_span, injector_span) =
-        match (parameters_written.as_slice(), first) {
-            ([(_, Some(annotation))], None) => {
+        match receiver_declaration(class, property, source.as_bytes())? {
+            ReceiverDeclaration::Parameter(annotation) => {
                 let span = (annotation.start_byte(), annotation.end_byte());
                 let parameter = parameters.get(&span)?.as_ref()?;
                 let Some(Resolution::Resolved(client)) = &parameter.type_resolution else {
                     return None;
                 };
-                (client, Namespace::Type, *annotation, None)
+                (client, Namespace::Type, annotation, None)
             }
-            ([], Some(field)) => {
+            ReceiverDeclaration::Field(field) => {
                 // Without a separate assignment proof, a writable field cannot
                 // carry its initializer's identity into another occurrence.
                 if !field
@@ -280,7 +257,6 @@ fn prove_client(
                     Some(callee),
                 )
             }
-            _ => return None,
         };
     let (version, manifest, manifest_hash) = reconcile_equivalent(public_entry_receipts(
         authority,

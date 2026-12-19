@@ -58,6 +58,8 @@ pub(crate) struct DotNetSemanticConfigIdentity {
     pub enabled: bool,
     pub testing_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_role_digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mvc_action_plan: Option<MvcActionPlanIdentity>,
 }
 

@@ -12,6 +12,10 @@ pub(crate) struct Counts {
     pub overload: OverloadWork,
     #[cfg(feature = "typescript")]
     pub witnesses: usize,
+    #[cfg(feature = "typescript")]
+    pub typescript_demanded_selection_scans: usize,
+    #[cfg(feature = "typescript")]
+    pub typescript_demanded_selection_visits: usize,
     pub stats_initial_text_renders: usize,
     pub stats_initial_text_input_files: usize,
     pub stats_initial_text_bytes: usize,
@@ -38,6 +42,8 @@ pub(crate) struct Counts {
     pub spring_method_route_decodes: usize,
     pub spring_detection_import_scans: usize,
     pub spring_class_route_decodes: usize,
+    pub spring_class_annotation_scans: usize,
+    pub spring_field_annotation_scans: usize,
     pub spring_method_scan_bytes: usize,
     pub traversal_node_builds: usize,
     pub traversal_source_keys: usize,
@@ -96,6 +102,10 @@ pub(crate) struct Counts {
     #[cfg(feature = "csharp")]
     pub csharp_role_class_visits: [usize; 6],
     #[cfg(feature = "csharp")]
+    pub csharp_base_role_evaluations: usize,
+    #[cfg(feature = "csharp")]
+    pub csharp_attribute_role_evaluations: usize,
+    #[cfg(feature = "csharp")]
     pub csharp_class_file_visits: [usize; 6],
     #[cfg(feature = "csharp")]
     pub csharp_method_owner_visits: usize,
@@ -118,6 +128,11 @@ pub(crate) struct Counts {
     pub csharp_lookup_builds: usize,
     #[cfg(feature = "csharp")]
     pub csharp_lookup_build_visits: usize,
+    pub csharp_part_index_entries: usize,
+    pub csharp_part_index_probes: usize,
+    pub jvm_annotation_member_reads: usize,
+    pub jvm_explicit_member_scans: usize,
+    pub jvm_route_recipe_selections: usize,
     #[cfg(feature = "csharp")]
     pub csharp_lookup_build_probes: usize,
     #[cfg(feature = "csharp")]
@@ -143,6 +158,9 @@ pub(crate) struct Counts {
     pub angular_role_native_checks: usize,
     pub angular_provider_field_indexes: usize,
     pub angular_provider_fallback_parses: usize,
+    pub angular_member_fallback_parses: usize,
+    pub angular_member_recipe_evaluations: usize,
+    pub csharp_test_subject_field_indexes: usize,
     pub angular_embedded_dispatches: usize,
     pub snapshot_validations: usize,
     pub lock_depth: usize,

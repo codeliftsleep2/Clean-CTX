@@ -221,27 +221,22 @@ impl Deployment {
         method: Method,
         path: &[&str],
     ) -> bool {
-        if !self.covers_registrations()
-            || self.unbounded_methods
-            || !matches!(self.route_candidates.get_scoped(&(method, None)), Ok(None))
-        {
+        if !self.covers_registrations() || self.unbounded_methods {
             return false;
         }
-        let Ok(Some(candidates)) = self
+        let Ok(candidates) = self
             .route_candidates
-            .get_scoped(&(method, Some(path.len())))
+            .qualified_bucket(&(method, Some(path.len())), &(method, None))
         else {
             return false;
         };
-        let mut matches = candidates
+        let matches = candidates
             .iter()
             .map(|&index| &self.registrations[index])
             .filter(|registration| {
                 route_shape(registration.route_template.as_deref()).may_match_runtime_path(path)
             });
-        matches
-            .next()
-            .is_some_and(|registration| registration.operation == operation)
-            && matches.next().is_none()
+        crate::semantic_intelligence::select_unique(matches)
+            .is_ok_and(|registration| registration.operation == operation)
     }
 }

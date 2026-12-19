@@ -105,6 +105,12 @@ pub struct IRCompiler {
         Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
     #[cfg(feature = "angular")]
     pub(crate) angular_role_digest: Option<Option<[u8; 32]>>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) installed_clr_roles: Option<crate::dotnet_meta::semantic::InstalledClrRolePlan>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) clr_role_digest: Option<[u8; 32]>,
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) clr_role_dependency_count: usize,
 
     #[cfg(feature = "csharp")]
     csharp_declaration_authority: Option<Vec<crate::ir::csharp_exact_calls::Declaration>>,
@@ -135,6 +141,12 @@ impl IRCompiler {
             installed_angular_roles: None,
             #[cfg(feature = "angular")]
             angular_role_digest: None,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            installed_clr_roles: None,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            clr_role_digest: None,
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            clr_role_dependency_count: 0,
             #[cfg(feature = "csharp")]
             csharp_declaration_authority: None,
             #[cfg(feature = "csharp")]
@@ -292,18 +304,16 @@ impl IRCompiler {
         }
         #[cfg(feature = "angular")]
         {
-            ctx.installed_angular_roles = self.installed_angular_roles.take();
-            self.angular_role_digest = ctx.installed_angular_roles.as_ref().map(|roles| {
-                roles
-                    .plan
-                    .as_ref()
-                    .and_then(|plan| {
-                        plan.classification_revision(
-                            crate::angular_meta::class_role_authority::SLOT,
-                        )
-                    })
-                    .map(|revision| revision.digest)
+            ctx.installed_framework_roles.angular = self.installed_angular_roles.take();
+            self.angular_role_digest = ctx.installed_framework_roles.angular.as_ref().map(|roles| {
+                roles.compatibility_digest()
             });
+            #[cfg(feature = "csharp")]
+            {
+                ctx.installed_framework_roles.clr = self.installed_clr_roles.take();
+                self.clr_role_digest = None;
+                self.clr_role_dependency_count = 0;
+            }
         }
         ctx.config = self.config.clone();
         ctx.canonical_path = canonical_path.map(|p| p.to_string());
@@ -341,6 +351,13 @@ impl IRCompiler {
         self.resolver_registrations = ctx.resolver_registrations.take();
         self.resolver_registration_scope = ctx.resolver_registration_scope.take();
         self.semantic_dependencies = std::mem::take(&mut ctx.semantic_dependencies);
+        #[cfg(all(feature = "angular", feature = "csharp"))]
+        {
+            self.clr_role_digest = ctx.installed_framework_roles.clr_digest;
+            let dependencies = std::mem::take(&mut ctx.installed_framework_roles.clr_dependencies);
+            self.clr_role_dependency_count = dependencies.len();
+            self.semantic_dependencies.extend(dependencies);
+        }
         #[cfg(all(feature = "angular", feature = "csharp"))]
         {
             self.http_facts = std::mem::take(&mut ctx.http_facts);

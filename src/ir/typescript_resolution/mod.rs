@@ -72,7 +72,7 @@ mod references;
 mod relative;
 mod resolver;
 mod source_classification;
-mod string_literal;
+pub(crate) mod string_literal;
 pub(crate) mod string_value;
 
 #[cfg(feature = "written_source_observations")]

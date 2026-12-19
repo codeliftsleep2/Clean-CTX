@@ -20,18 +20,20 @@ impl Catalog {
             file.to_ascii_lowercase().ends_with(".cs")
                 && scope.is_none_or(|scope| scope.admits(file))
         }) {
+            let tests: std::collections::HashSet<_> = index
+                .declaration_names_in_file(file, "dotnet", "TestClass")
+                .collect();
+            if tests.is_empty() {
+                continue;
+            }
             let Some(source) = state.cached_source_snapshot(file) else {
                 continue;
             };
-            for candidate in crate::dotnet_meta::testing::test_subject_candidates_in_source(&source)
-            {
-                let test_declared_here = index
-                    .declarations_by_identity("dotnet", "TestClass", &candidate.test_class)
-                    .into_iter()
-                    .any(|declaration| declaration.file.as_deref() == Some(file.as_str()));
-                if !test_declared_here {
-                    continue;
-                }
+            let mut emitted = std::collections::HashSet::new();
+            for candidate in crate::dotnet_meta::testing::test_subject_candidates_in_source(
+                &source,
+                |name| tests.contains(name),
+            ) {
                 let Some(target_file) =
                     declarations.unique_class_declaration_file(&candidate.subject)
                 else {
@@ -42,33 +44,22 @@ impl Catalog {
                 else {
                     continue;
                 };
-                let target_declared = index
-                    .declarations_by_identity("builtin", "Class", &target_name)
-                    .into_iter()
-                    .any(|declaration| declaration.file.as_deref() == Some(target_file));
-                if !target_declared {
+                if !index.has_declaration_in_file("builtin", "Class", &target_name, target_file)
+                    || !emitted.insert((candidate.test_class.clone(), target_name.clone(), target_file))
+                {
                     continue;
                 }
                 let mut subject = EntityRef::new("dotnet", "TestClass", candidate.test_class);
                 subject.file = Some(file.clone());
                 let mut object = EntityRef::new("builtin", "Class", target_name);
                 object.file = Some(target_file.to_string());
-                let edge = SemanticEdge {
+                edges.push(SemanticEdge {
                     relation: SemanticRelation::Tests,
                     subject,
                     object,
                     layer: "dotnet",
                     call_evidence: None,
-                };
-                if !edges.iter().any(|existing: &SemanticEdge| {
-                    existing.relation == edge.relation
-                        && existing.subject == edge.subject
-                        && existing.subject.file == edge.subject.file
-                        && existing.object == edge.object
-                        && existing.object.file == edge.object.file
-                }) {
-                    edges.push(edge);
-                }
+                });
             }
         }
         Self { edges }
@@ -106,20 +97,20 @@ pub(super) fn candidate_targets_for_test(
     test_name: &str,
 ) -> Vec<String> {
     let mut targets = Vec::new();
+    let mut seen_files = std::collections::HashSet::new();
     for declaration in index.declarations_by_identity("dotnet", "TestClass", test_name) {
         let Some(file) = declaration.file.as_deref() else {
             continue;
         };
-        if scope.is_some_and(|scope| !scope.admits(file)) {
+        if scope.is_some_and(|scope| !scope.admits(file)) || !seen_files.insert(file) {
             continue;
         }
         let Some(source) = state.cached_source_snapshot(file) else {
             continue;
         };
         targets.extend(
-            crate::dotnet_meta::testing::test_subject_candidates_in_source(&source)
+            crate::dotnet_meta::testing::test_subject_candidates_in_source(&source, |name| name == test_name)
                 .into_iter()
-                .filter(|candidate| candidate.test_class == test_name)
                 .map(|candidate| candidate.subject),
         );
     }

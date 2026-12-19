@@ -1,14 +1,55 @@
 //! Admission for existing signal-member projections using retained authority.
-//! This does not claim canonical member identity, aliases or inherited closure.
+//! The invocation recipe is independently qualified from the member and owner identities.
 use super::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::invocation_evidence::{InvocationOccurrence, SourceSpan, WrittenCallee};
 use crate::ir::typescript_resolution::TypeScriptAuthority;
+use crate::semantic_intelligence::{
+    catalog::{Atom, MemberRecipe, Output, Package, Plan},
+    recognition::Evidence,
+};
+use std::{collections::BTreeMap, num::NonZeroUsize, sync::OnceLock};
+
+use crate::semantic_intelligence::catalog::MEMBER_RELATIONSHIP_SLOT as SLOT;
+const CORE: &str = "@angular/core";
+
+pub(super) type MemberRecipes<'a> = BTreeMap<
+    &'a crate::ir::typescript_resolution::DeclarationId,
+    Option<&'a MemberRecipe>,
+>;
+
+pub(crate) fn native_plan() -> &'static Plan<String> {
+    static PLAN: OnceLock<Plan<String>> = OnceLock::new();
+    PLAN.get_or_init(|| {
+        let package: Package =
+            serde_json::from_str(include_str!("member-signal-reference.json"))
+                .expect("valid embedded member package");
+        Plan::compile(
+            [package],
+            NonZeroUsize::MIN,
+            NonZeroUsize::MIN,
+            |claim| Some(claim.to_owned()),
+        )
+        .expect("valid embedded member plan")
+    })
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn embedded_member_digest() -> [u8; 32] {
+    native_plan().member_revision().expect("embedded member descriptor").digest
+}
+
+pub(super) fn signal_api(name: &str, written_required: bool) -> Option<&'static MemberRecipe> {
+    let api = native_plan().written_member_recipe(CORE, name)?;
+    (!written_required || api.written_required).then_some(api)
+}
 
 pub(super) fn api<'a>(
     authority: &'a TypeScriptAuthority,
     source: &str,
     call: &InvocationOccurrence,
-) -> Option<&'a str> {
+    plan: &'a Plan<String>,
+    recipes: &mut MemberRecipes<'a>,
+) -> Option<&'a MemberRecipe> {
     let (span, required) = match call.callee() {
         WrittenCallee::Free { terminal } => (*terminal, false),
         WrittenCallee::Member { receiver, terminal } => {
@@ -24,13 +65,33 @@ pub(super) fn api<'a>(
         _ => return None,
     };
     let id = authority.value_reference_at(span)?;
-    if !matches!(id.name.as_str(), "input" | "output" | "model")
-        || (required && !matches!(id.name.as_str(), "input" | "model"))
-        || !roles::public_api(authority, id, "@angular/core", &id.name)
-    {
-        return None;
-    }
-    Some(&id.name)
+    let api = (*recipes.entry(id).or_insert_with(|| {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| {
+            work.angular_member_recipe_evaluations += 1;
+        });
+        resolve_member_recipe(plan, authority, id)
+    }))?;
+    (!required || api.required).then_some(api)
+}
+
+pub(crate) fn resolve_member_recipe<'a>(
+    plan: &'a Plan<String>,
+    authority: &TypeScriptAuthority,
+    id: &crate::ir::typescript_resolution::DeclarationId,
+) -> Option<&'a MemberRecipe> {
+    let mut applicability =
+        crate::semantic_intelligence::typescript::package_applicability(authority, id, CORE);
+    let resolved = plan
+        .resolve(CORE, &id.name, SLOT, Output::MemberRelationships, |atom| {
+            match atom {
+                Atom::PackageExport => applicability(None),
+                Atom::ExactVersion(version) => applicability(Some(version)),
+                _ => Evidence::Unknown,
+            }
+        })
+        .ok()?;
+    plan.member_recipe(&resolved.primary.claim)
 }
 
 pub(super) fn owner(

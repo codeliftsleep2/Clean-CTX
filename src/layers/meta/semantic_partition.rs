@@ -1,7 +1,7 @@
 //! Domain-qualified partition subscriptions at the durable lifecycle boundary.
 use super::semantic::SemanticDependency;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 pub(crate) fn subscription_key(
     domain: &str,
@@ -13,6 +13,22 @@ pub(crate) fn subscription_key(
 pub(crate) fn subscription_domain(key: &str) -> Option<String> {
     let (domain, _): (String, serde::de::IgnoredAny) = serde_json::from_str(key).ok()?;
     Some(domain)
+}
+
+/// Repeated observations of one revision agree. A competing observation
+/// leaves the first revision intact so callers can refuse the whole batch.
+pub(crate) fn record_revision<'a, Revision: AsRef<str> + From<&'a str>>(
+    revisions: &mut BTreeMap<String, Revision>,
+    key: String,
+    revision: &'a str,
+) -> bool {
+    match revisions.entry(key) {
+        Entry::Vacant(entry) => {
+            entry.insert(Revision::from(revision));
+            true
+        }
+        Entry::Occupied(entry) => entry.get().as_ref() == revision,
+    }
 }
 
 /// A complete observed revision of a domain's typed candidate bucket.

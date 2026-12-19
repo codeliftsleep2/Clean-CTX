@@ -80,7 +80,7 @@ fn issue_192_java_endpoint_projection_preserves_competing_catalog_rules() {
         name: "api.Mapping".into(),
         archive: "api.jar".into(),
         class_digest: "a".repeat(64),
-        type_owner: None,
+        owner: None,
         members: HashMap::new(),
     };
     let dependency = ResolvedDependency {
@@ -89,19 +89,36 @@ fn issue_192_java_endpoint_projection_preserves_competing_catalog_rules() {
         artifact: "example:api".into(),
         version: "1.0.0".into(),
     };
+    let observation = AnnotationObservation {
+        occurrence: &occurrence,
+        dependency: &dependency,
+    };
     let mut results = Vec::new();
+    project_endpoint(&plan, observation, Some(4), false, |_, _, _| {
+        panic!("an annotation without compiler ownership must not project an endpoint")
+    });
+    let occurrence = Occurrence {
+        owner: Some(AnnotationOwner::Method(MethodOwner {
+            start: 0,
+            end: 24,
+            binary_type: "Orders".into(),
+            name: "read".into(),
+            direct_type: true,
+            parameters: Vec::new(),
+            descriptor: None,
+        })),
+        ..occurrence
+    };
+    let observation = AnnotationObservation {
+        occurrence: &occurrence,
+        dependency: &dependency,
+    };
+    project_endpoint(&plan, observation, Some(5), false, |_, _, _| {
+        panic!("unrelated domain must not project an endpoint")
+    });
     project_endpoint(
         &plan,
-        &occurrence,
-        &dependency,
-        Some(5),
-        false,
-        |_, _, _| panic!("unrelated domain must not project an endpoint"),
-    );
-    project_endpoint(
-        &plan,
-        &occurrence,
-        &dependency,
+        observation,
         Some(4),
         true,
         |projection, origins, claim| {
@@ -117,14 +134,29 @@ fn issue_192_java_endpoint_projection_preserves_competing_catalog_rules() {
     competing.claim = competing.claim.replace("GET", "POST");
     type_package.rules.push(competing);
     let type_plan = compile(type_package).unwrap();
+    project_endpoint(&type_plan, observation, Some(4), false, |_, _, _| {
+        panic!("a method occurrence must skip competing type-prefix rules")
+    });
+    let occurrence = Occurrence {
+        owner: Some(AnnotationOwner::Type(TypeOwner {
+            start: 0,
+            end: 24,
+            binary_type: "Orders".into(),
+        })),
+        ..occurrence
+    };
+    let mut type_results = Vec::new();
     project_endpoint(
         &type_plan,
-        &occurrence,
-        &dependency,
+        AnnotationObservation {
+            occurrence: &occurrence,
+            dependency: &dependency,
+        },
         Some(4),
         false,
-        |_, _, _| panic!("a method occurrence must skip competing type-prefix rules"),
+        |result, _, _| type_results.push(result),
     );
+    assert_eq!(type_results, [Err(Refusal::CompetingProof)]);
 }
 
 #[test]
@@ -161,7 +193,7 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
             name: "api.Mapping".into(),
             archive: decode_text(&archive).unwrap(),
             class_digest: hash.clone(),
-            type_owner: None,
+            owner: None,
             members: HashMap::new(),
         }]
     );
@@ -193,14 +225,14 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
     assert!(captured.covers_source_spans(&"a".repeat(24)));
     assert!(!captured.covers_source_spans(&"a".repeat(23)));
     assert!(!captured.covers_source_spans(&format!("{}é{}", "a".repeat(7), "a".repeat(15))));
-    assert_eq!(captured.methods[&0].binary_type, "Orders");
-    assert_eq!(captured.methods[&0].parameters, ["java.lang.String"]);
-    assert!(captured.methods[&0].direct_type);
+    assert_eq!(captured.occurrences[0].method_owner().unwrap().binary_type, "Orders");
+    assert_eq!(captured.occurrences[0].method_owner().unwrap().parameters, ["java.lang.String"]);
+    assert!(captured.occurrences[0].method_owner().unwrap().direct_type);
     let descriptor = STANDARD.encode("(Ljava/lang/String;)V");
     let operation_row = format!("operation\t0\t{descriptor}\n");
     let with_operation = format!("{valid}{method_row}{operation_row}");
     assert_eq!(
-        Capture::decode(&with_operation).unwrap().methods[&0]
+        Capture::decode(&with_operation).unwrap().occurrences[0].method_owner().unwrap()
             .descriptor
             .as_deref(),
         Some("(Ljava/lang/String;)V")
@@ -208,6 +240,35 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
     assert!(Capture::decode(&format!("{with_operation}{operation_row}")).is_none());
     assert!(Capture::decode(&format!("{valid}{operation_row}")).is_none());
     let version_six = valid.replacen("schema\t5", "schema\t6", 1);
+    let gate = STANDARD.encode("gated");
+    let scalar = STANDARD.encode("scalarValue");
+    let array = STANDARD.encode("arrayValue");
+    let encoded = STANDARD.encode("/orders");
+    let member_shapes = Capture::decode(&format!(
+        "{version_six}member\t0\t{scalar}\texplicit\tscalar\t{encoded}\nmember\t0\t{array}\texplicit\tarray\t{encoded}\n"
+    )).unwrap();
+    let members = &member_shapes.occurrences[0].members;
+    assert_eq!(members["scalarValue"].value, MemberValue::String("/orders".into()));
+    assert_eq!(members["arrayValue"].value, MemberValue::Strings(vec!["/orders".into()]));
+    let boolean_row = |origin: &str, value: &str| {
+        format!("member\t0\t{gate}\t{origin}\tboolean\t{}\n", STANDARD.encode(value))
+    };
+    for (origin, value, explicit, expected) in [
+        ("default", "false", false, false),
+        ("explicit", "true", true, true),
+    ] {
+        let receipt = format!("{version_six}{}", boolean_row(origin, value));
+        let capture = Capture::decode(&receipt).unwrap();
+        assert_eq!(
+            capture.occurrences[0].members.get("gated"),
+            Some(&Member {
+                explicit,
+                value: MemberValue::Boolean(expected),
+            })
+        );
+    }
+    assert!(Capture::decode(&format!("{version_six}{}", boolean_row("explicit", "TRUE"))).is_none());
+    assert!(Capture::decode(&format!("{valid}{}", boolean_row("explicit", "true"))).is_none());
     assert!(Capture::decode(&format!("{version_six}{method_row}")).is_none());
     assert!(Capture::decode(&format!("{version_six}{method_row}{operation_row}")).is_some());
     #[cfg(feature = "csharp")]
@@ -325,14 +386,27 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
     assert!(
         !Capture::decode(&format!("{valid}{inherited}"))
             .unwrap()
-            .methods[&0]
+            .occurrences[0].method_owner().unwrap()
             .direct_type
     );
     let type_row = format!("type\t0\t0\t24\t{owner}\n");
+    let field_row = format!("field\t0\t0\t24\t{owner}\t{}\n", STANDARD.encode("service"));
+    let field_capture = Capture::decode(&format!("{version_six}{field_row}")).unwrap();
+    assert_eq!(
+        field_capture.occurrences[0].owner,
+        Some(AnnotationOwner::Field(FieldOwner {
+            start: 0,
+            end: 24,
+            binary_type: "Orders".into(),
+            name: "service".into(),
+        }))
+    );
+    assert!(Capture::decode(&format!("{version_six}{field_row}{type_row}")).is_none());
+    assert!(Capture::decode(&format!("{version_six}{field_row}{field_row}")).is_none());
     let captured = Capture::decode(&format!("{valid}{type_row}")).unwrap();
     assert_eq!(
-        captured.occurrences[0].type_owner,
-        Some(TypeOwner {
+        captured.occurrences[0].type_owner(),
+        Some(&TypeOwner {
             start: 0,
             end: 24,
             binary_type: "Orders".into()
@@ -340,7 +414,7 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
     );
     #[cfg(feature = "csharp")]
     {
-        let owner = captured.occurrences[0].type_owner.as_ref().unwrap();
+        let owner = captured.occurrences[0].type_owner().unwrap();
         let mut method = MethodOwner {
             start: 9,
             end: 24,
@@ -412,6 +486,7 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
     load(&mut capture, &hash, &"c".repeat(64));
     assert!(capture.artifacts.is_empty());
     assert!(capture.dependency_witnesses.is_empty());
+    assert!(capture.annotation_observation(0).is_none());
     load(&mut capture, &"c".repeat(64), &demand_hash);
     assert!(capture.artifacts.is_empty());
     let added_demand = STANDARD.encode("api.UnrequestedMapping");
@@ -431,6 +506,20 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
     assert!(outside_peer.dependency_witnesses.is_empty());
     load(&mut capture, &hash, &demand_hash);
     assert_eq!(capture.artifacts[&archive].version, "1.0.0");
+    let observation = capture.annotation_observation(0).unwrap();
+    assert!(std::ptr::eq(
+        observation.occurrence,
+        &capture.occurrences[0]
+    ));
+    assert!(std::ptr::eq(
+        observation.dependency,
+        &capture.artifacts[&archive]
+    ));
+    assert!(
+        capture
+            .annotation_observation(capture.occurrences.len())
+            .is_none()
+    );
     assert_eq!(
         capture
             .evaluated_target

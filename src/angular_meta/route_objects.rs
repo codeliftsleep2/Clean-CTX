@@ -18,9 +18,7 @@ pub(super) fn unique<'a>(
     fields: &'a [(String, ExpressionFacet)],
     name: &str,
 ) -> Option<&'a ExpressionFacet> {
-    let mut found = fields.iter().filter(|(key, _)| key.as_str() == name);
-    let (_, value) = found.next()?;
-    found.next().is_none().then_some(value)
+    crate::semantic_intelligence::typescript::select_field(fields, name).ok()
 }
 
 fn root(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {

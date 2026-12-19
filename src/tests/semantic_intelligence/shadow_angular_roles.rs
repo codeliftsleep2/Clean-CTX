@@ -177,6 +177,9 @@ import {Component as Foreign} from './foreign';
     compiler.set_config(config.clone());
     let installed = crate::angular_meta::class_role_authority::InstalledRolePlan {
         plan: Some(Arc::new(compile(successor))),
+        class_enrolled: true,
+        member_plan: None,
+        member_dependencies: Vec::new(),
         scope: shadow.scope.clone(),
         dependencies: vec![dependency.clone()],
     };
@@ -430,7 +433,7 @@ import {Component as Foreign} from './foreign';
     assert_eq!(removed.different, results.different + 1);
     assert_eq!(removed.proved_dispatch_absences, 1);
     assert_eq!(removed.package_observations, results.package_observations);
-    assert_eq!(removed.boolean_observations, results.boolean_observations);
+    assert_eq!(removed.literal_observations, results.literal_observations);
     assert_eq!(removed.relationships.agreed, results.relationships.agreed);
     assert_eq!(removed.relationships.missing, 0);
     assert!(removed.uncovered_fields.is_empty());
@@ -539,9 +542,9 @@ import {Component as Foreign} from './foreign';
         qualified_result.package_observations,
         results.package_observations
     );
-    assert_eq!(results.boolean_observations, 0);
-    assert_eq!(qualified_result.boolean_observations, 3);
-    assert_eq!(qualified_result.uncovered_boolean_demands, 0);
+    assert_eq!(results.literal_observations, 0);
+    assert_eq!(qualified_result.literal_observations, 3);
+    assert_eq!(qualified_result.uncovered_literal_demands, 0);
     assert_eq!(
         (
             qualified_result.relationships.agreed,
@@ -588,8 +591,8 @@ import {Component as Foreign} from './foreign';
         .unwrap();
     assert_eq!(uncovered.agreed, 4);
     assert_eq!(uncovered.unresolved, 4);
-    assert_eq!(uncovered.boolean_observations, 3);
-    assert_eq!(uncovered.uncovered_boolean_demands, 3);
+    assert_eq!(uncovered.literal_observations, 3);
+    assert_eq!(uncovered.uncovered_literal_demands, 3);
     assert_eq!(uncovered.relationships.agreed, 1);
     assert_eq!(uncovered.relationships.unresolved, 3);
     assert_eq!(uncovered.relationships.missing, 0);

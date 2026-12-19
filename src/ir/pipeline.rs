@@ -95,8 +95,7 @@ pub struct PassContext {
     #[cfg(feature = "typescript")]
     pub(crate) typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
     #[cfg(feature = "angular")]
-    pub(crate) installed_angular_roles:
-        Option<crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    pub(crate) installed_framework_roles: crate::semantic_intelligence::catalog::shadow::InstalledFrameworkRoles,
     /// The core instruction stream (pure facts)
     pub instructions: Vec<CoreOp>,
     /// Language-specific context
@@ -215,7 +214,7 @@ impl PassContext {
             #[cfg(feature = "typescript")]
             typescript_authority: None,
             #[cfg(feature = "angular")]
-            installed_angular_roles: None,
+            installed_framework_roles: Default::default(),
             invocation_occurrences: Vec::new(),
             #[cfg(feature = "spring_boot")]
             spring_applicable: None,

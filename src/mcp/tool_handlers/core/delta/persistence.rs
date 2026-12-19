@@ -135,6 +135,10 @@ fn ensure_persisted_baseline_with_identities(
                 .map_err(|error| format!("cannot derive durable compatibility: {error}"))?;
                 &derived_identities
             };
+            #[cfg(all(feature = "angular", feature = "csharp"))]
+            crate::semantic_intelligence::catalog::shadow::reprove_clr_role_snapshot(
+                &durable, std::path::Path::new(file_path), state.pcg.documents.as_ref(),
+            ).map_err(|error| error.to_string())?;
             crate::mcp::compatibility::validator::validate_canonical(&durable, current_identities)
                 .map_err(|error| error.to_string())?;
             false

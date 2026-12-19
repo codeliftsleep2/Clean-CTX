@@ -11,6 +11,25 @@ use super::markers::{build_json_line, build_property_line};
 use crate::compression::Fidelity;
 use crate::dotnet_meta::MetaBlock;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenReference<'a> {
+    property_name: &'a str,
+    converter: &'a str,
+    data_member: &'a str,
+    serializable: &'a str,
+    #[serde(borrow)]
+    other_attributes: Vec<&'a str>,
+}
+
+fn reference() -> &'static WrittenReference<'static> {
+    static REFERENCE: std::sync::OnceLock<WrittenReference<'static>> = std::sync::OnceLock::new();
+    REFERENCE.get_or_init(|| {
+        serde_json::from_str(include_str!("serialization-reference.json"))
+            .expect("valid .NET serialization reference")
+    })
+}
+
 /// Extract serialization markers from a single class capture.
 ///
 /// Returns `None` when the class has no serialization attributes.
@@ -18,12 +37,15 @@ pub fn extract_serialization(class_source: &str, fidelity: Fidelity) -> Option<M
     let mut lines = Vec::new();
 
     // Check if class has any serialization attributes
-    let has_serialization = class_source.contains("[JsonPropertyName")
-        || class_source.contains("[JsonIgnore]")
-        || class_source.contains("[JsonConverter]")
-        || class_source.contains("[DataMember]")
-        || class_source.contains("[IgnoreDataMember]")
-        || class_source.contains("[Serializable]");
+    let reference = reference();
+    let has_serialization = [
+        reference.property_name,
+        reference.data_member,
+        reference.serializable,
+    ]
+    .into_iter()
+    .chain(reference.other_attributes.iter().copied())
+    .any(|pattern| class_source.contains(pattern));
 
     if !has_serialization {
         return None;
@@ -31,12 +53,8 @@ pub fn extract_serialization(class_source: &str, fidelity: Fidelity) -> Option<M
 
     // Extract class-level JSON configuration
     if fidelity != Fidelity::Low {
-        lines.extend(extract_json_config(class_source));
-    }
-
-    // Extract property-level attributes
-    if fidelity != Fidelity::Low {
-        lines.extend(extract_property_attributes(class_source));
+        lines.extend(extract_json_config(class_source, reference));
+        lines.extend(extract_property_attributes(class_source, reference));
     }
 
     if lines.is_empty() {
@@ -47,23 +65,19 @@ pub fn extract_serialization(class_source: &str, fidelity: Fidelity) -> Option<M
 }
 
 /// Extract class-level JSON configuration.
-fn extract_json_config(class_source: &str) -> Vec<String> {
+fn extract_json_config(class_source: &str, reference: &WrittenReference<'_>) -> Vec<String> {
     let mut configs = Vec::new();
 
     // Look for [JsonConverter] on class
-    if let Some(pos) = class_source.find("[JsonConverter") {
-        let rest = &class_source[pos + "[JsonConverter".len()..];
-        if let Some(generic_pos) = rest.find('<') {
-            let converter_rest = &rest[generic_pos + 1..];
-            if let Some(generic_end) = converter_rest.find('>') {
-                let converter = converter_rest[..generic_end].trim().to_string();
-                configs.push(build_json_line(&format!("converter: {}", converter)));
-            }
-        }
+    if let Some((_, rest)) = class_source.split_once(reference.converter)
+        && let Some((_, arguments)) = rest.split_once('<')
+        && let Some((converter, _)) = super::written_operands::type_list_tail(arguments)
+    {
+        configs.push(build_json_line(&format!("converter: {converter}")));
     }
 
     // Look for [Serializable]
-    if class_source.contains("[Serializable]") {
+    if class_source.contains(reference.serializable) {
         configs.push(build_json_line("Serializable"));
     }
 
@@ -71,47 +85,31 @@ fn extract_json_config(class_source: &str) -> Vec<String> {
 }
 
 /// Extract property-level serialization attributes.
-fn extract_property_attributes(class_source: &str) -> Vec<String> {
+fn extract_property_attributes(class_source: &str, reference: &WrittenReference<'_>) -> Vec<String> {
     let mut properties = Vec::new();
 
     // Look for [JsonPropertyName("...")]
-    let mut search_start = 0;
-    while let Some(pos) = class_source[search_start..].find("[JsonPropertyName(") {
-        let actual_pos = search_start + pos;
-        let rest = &class_source[actual_pos + "[JsonPropertyName(".len()..];
+    for (start, matched) in class_source.match_indices(reference.property_name) {
+        let Some(rest) = class_source[start + matched.len()..].strip_prefix('(') else {
+            continue;
+        };
 
         // Extract the JSON property name
-        if let Some(quote_start) = rest.find('"') {
-            let name_rest = &rest[quote_start + 1..];
-            if let Some(quote_end) = name_rest.find('"') {
-                let json_name = name_rest[..quote_end].to_string();
-                properties.push(build_property_line(&json_name));
-            }
+        if let Some((_, quoted)) = rest.split_once('"')
+            && let Some((json_name, _)) = quoted.split_once('"')
+        {
+            properties.push(build_property_line(json_name));
         }
-
-        search_start = actual_pos + 1;
     }
 
     // Look for [DataMember]
-    if class_source.contains("[DataMember]") {
-        // Extract property names with [DataMember]
-        let mut search_start = 0;
-        while let Some(pos) = class_source[search_start..].find("[DataMember]") {
-            let actual_pos = search_start + pos;
-            let after = &class_source[actual_pos + "[DataMember]".len()..];
-
-            if let Some(prop_pos) = after.find("public ") {
-                let prop_decl = &after[prop_pos + "public ".len()..];
-                if let Some(semicolon) = prop_decl.find(';') {
-                    let prop = &prop_decl[..semicolon];
-                    let prop_name = prop.split_whitespace().last().unwrap_or("");
-                    if !prop_name.is_empty() {
-                        properties.push(build_property_line(prop_name));
-                    }
-                }
-            }
-
-            search_start = actual_pos + 1;
+    for (start, matched) in class_source.match_indices(reference.data_member) {
+        let after = &class_source[start + matched.len()..];
+        if let Some((_, declaration)) = after.split_once("public ")
+            && let Some((property, _)) = declaration.split_once(';')
+            && let Some(name) = property.split_whitespace().last()
+        {
+            properties.push(build_property_line(name));
         }
     }
 

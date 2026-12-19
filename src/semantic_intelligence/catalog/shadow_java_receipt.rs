@@ -1,6 +1,9 @@
 //! Decode and validate the enrolled Java compiler and build receipts.
 use super::super::reload;
-use super::{Capture, DependencyReceipt, Enrollment, Member, MethodOwner, Occurrence, TypeOwner};
+use super::{
+    AnnotationOwner, Capture, DependencyReceipt, Enrollment, FieldOwner, Member, MemberValue, MethodOwner,
+    Occurrence, TypeOwner,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -331,7 +334,6 @@ impl Capture {
         let mut archives = HashMap::new();
         let mut spans = HashSet::new();
         let mut demands = HashSet::new();
-        let mut methods = HashMap::new();
         let mut occurrences = Vec::new();
         for row in rows {
             match row.as_slice() {
@@ -385,7 +387,7 @@ impl Capture {
                         name,
                         archive,
                         class_digest: (*class_digest).to_owned(),
-                        type_owner: None,
+                        owner: None,
                         members: HashMap::new(),
                     });
                 }
@@ -413,38 +415,35 @@ impl Capture {
                         .iter()
                         .map(|item| decode_text(item))
                         .collect::<Option<Vec<_>>>()?;
+                    let occurrence = occurrences.last_mut()?;
                     if start > annotation_start
-                        || !occurrences.last().is_some_and(|occurrence| {
-                            occurrence.span.0 == annotation_start
-                                && occurrence.span.1 <= end
-                                && occurrence.type_owner.is_none()
-                        })
+                        || occurrence.span.0 != annotation_start
+                        || occurrence.span.1 > end
+                        || occurrence.owner.is_some()
                         || binary_type.is_empty()
                         || name.is_empty()
                         || parameters.iter().any(String::is_empty)
-                        || methods
-                            .insert(
-                                annotation_start,
-                                MethodOwner {
-                                    start,
-                                    end,
-                                    binary_type,
-                                    name,
-                                    direct_type,
-                                    parameters,
-                                    descriptor: None,
-                                },
-                            )
-                            .is_some()
                     {
                         return None;
                     }
+                    occurrence.owner = Some(AnnotationOwner::Method(MethodOwner {
+                        start,
+                        end,
+                        binary_type,
+                        name,
+                        direct_type,
+                        parameters,
+                        descriptor: None,
+                    }));
                 }
                 ["operation", annotation_start, encoded] => {
                     let start = annotation_start.parse().ok()?;
                     let descriptor = decode_text(encoded)?;
-                    let method = methods.get_mut(&start)?;
-                    if occurrences.last()?.span.0 != start
+                    let occurrence = occurrences.last_mut()?;
+                    let AnnotationOwner::Method(method) = occurrence.owner.as_mut()? else {
+                        return None;
+                    };
+                    if occurrence.span.0 != start
                         || !descriptor_valid(&descriptor, &method.parameters)
                         || method.descriptor.replace(descriptor).is_some()
                     {
@@ -461,18 +460,38 @@ impl Capture {
                         || start > annotation_start
                         || occurrence.span.1 > end
                         || binary_type.is_empty()
-                        || methods.contains_key(&annotation_start)
-                        || occurrence
-                            .type_owner
-                            .replace(TypeOwner {
-                                start,
-                                end,
-                                binary_type,
-                            })
-                            .is_some()
+                        || occurrence.owner.is_some()
                     {
                         return None;
                     }
+                    occurrence.owner = Some(AnnotationOwner::Type(TypeOwner {
+                        start,
+                        end,
+                        binary_type,
+                    }));
+                }
+                ["field", annotation_start, start, end, owner, name] if *schema == "6" => {
+                    let annotation_start = annotation_start.parse().ok()?;
+                    let start = start.parse().ok()?;
+                    let end = end.parse().ok()?;
+                    let binary_type = decode_text(owner)?;
+                    let name = decode_text(name)?;
+                    let occurrence = occurrences.last_mut()?;
+                    if occurrence.span.0 != annotation_start
+                        || start > annotation_start
+                        || occurrence.span.1 > end
+                        || binary_type.is_empty()
+                        || name.is_empty()
+                        || occurrence.owner.is_some()
+                    {
+                        return None;
+                    }
+                    occurrence.owner = Some(AnnotationOwner::Field(FieldOwner {
+                        start,
+                        end,
+                        binary_type,
+                        name,
+                    }));
                 }
                 [
                     "member",
@@ -493,19 +512,22 @@ impl Capture {
                         "default" => false,
                         _ => return None,
                     };
-                    match *cardinality {
-                        "scalar" if values.len() == 1 => {}
-                        "array" => {}
-                        "unprojected" if explicit && values.is_empty() => {}
-                        _ => return None,
-                    }
-                    let values = values
+                    let mut values = values
                         .iter()
                         .map(|value| decode_text(value))
-                        .collect::<Option<_>>()?;
+                        .collect::<Option<Vec<_>>>()?;
+                    let value = match (*cardinality, values.as_slice()) {
+                        ("array", _) => MemberValue::Strings(values),
+                        ("scalar", [_]) => MemberValue::String(values.pop()?),
+                        ("boolean", [value]) if *schema == "6" => {
+                            MemberValue::Boolean(value.parse().ok()?)
+                        }
+                        ("unprojected", []) if explicit => MemberValue::Unprojected,
+                        _ => return None,
+                    };
                     if occurrence
                         .members
-                        .insert(name, Member { explicit, values })
+                        .insert(name, Member { explicit, value })
                         .is_some()
                     {
                         return None;
@@ -530,7 +552,7 @@ impl Capture {
         }
         let mut methods_by_span = HashMap::new();
         let mut methods_by_signature = HashMap::new();
-        for method in methods.values() {
+        for method in occurrences.iter().filter_map(Occurrence::method_owner) {
             if *schema == "6" && method.descriptor.is_none() {
                 return None;
             }
@@ -557,7 +579,6 @@ impl Capture {
             occurrences,
             archives,
             demands,
-            methods,
             artifacts: HashMap::new(),
             dependency_witnesses: Vec::new(),
             evaluated_target: None,

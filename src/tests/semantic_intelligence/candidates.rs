@@ -2,6 +2,28 @@ use super::{CandidateIndex, Evidence, Recognition, Refusal, Rule};
 use crate::semantic_intelligence::recognition::Term;
 use std::num::NonZeroUsize;
 
+#[cfg(feature = "csharp")]
+#[test]
+fn reconciled_candidate_buckets_require_complete_unresolved_coverage() {
+    use super::BoundedBuckets;
+    let lookup = |rows: &[(u8, u8)]| {
+        BoundedBuckets::compile_scoped(rows.iter().copied(), NonZeroUsize::MIN)
+            .qualified_bucket(&1, &0)
+            .map(<[u8]>::to_vec)
+    };
+    assert_eq!(lookup(&[(1, 9), (2, 8), (2, 7)]), Ok(vec![9]));
+    assert_eq!(lookup(&[]), Err(Refusal::MissingProof));
+    assert_eq!(
+        lookup(&[(1, 9), (0, 8)]),
+        Err(Refusal::UndeterminedApplicability)
+    );
+    assert_eq!(lookup(&[(1, 9), (1, 8)]), Err(Refusal::CandidateLimit));
+    assert_eq!(
+        lookup(&[(1, 9), (0, 8), (0, 7)]),
+        Err(Refusal::CandidateLimit)
+    );
+}
+
 fn row(
     key: &'static str,
     slot: &'static str,
@@ -30,9 +52,9 @@ fn row(
 fn semantic_rule_candidates_reconcile_claims_without_hiding_independent_slots() {
     let rules = [
         row("api", "role", "component", "base"),
+        row("api", "tag", "exported", "independent"),
         row("api", "role", "component", "alias"),
         row("api", "role", "service", "competing"),
-        row("api", "tag", "exported", "independent"),
         row("other", "role", "service", "irrelevant"),
     ];
     let plan = CandidateIndex::compile(rules, NonZeroUsize::new(4).unwrap()).unwrap();
@@ -43,6 +65,10 @@ fn semantic_rule_candidates_reconcile_claims_without_hiding_independent_slots() 
     });
     assert_eq!(missing.err(), Some(Refusal::MissingProof));
     assert_eq!(authorizations, 0);
+    assert_eq!(
+        plan.resolve_unique("api", &"z", || Ok(|_: &&str| Evidence::Proved)).err(),
+        Some(Refusal::MissingProof),
+    );
     let (claim, origins) = plan
         .resolve_unique("api", &"role", || {
             authorizations += 1;
@@ -72,6 +98,47 @@ fn semantic_rule_candidates_reconcile_claims_without_hiding_independent_slots() 
             .err(),
         Some(Refusal::NoApplicableRule),
     );
+}
+
+#[test]
+fn semantic_rule_candidates_reuse_atom_evidence_within_one_resolution() {
+    let with_shared_conditions = || {
+        let mut rule = row("api", "role", "component", "base");
+        rule.1.recognition = Recognition::compile(
+            vec![vec![
+                Term {
+                    atom: "identity",
+                    negated: false,
+                },
+                Term {
+                    atom: "operand",
+                    negated: false,
+                },
+            ]],
+            NonZeroUsize::new(3).unwrap(),
+        )
+        .unwrap();
+        rule
+    };
+    let base = with_shared_conditions();
+    let mut equivalent = with_shared_conditions();
+    equivalent.1.origin = "extension";
+    let plan = CandidateIndex::compile([base, equivalent], NonZeroUsize::new(2).unwrap())
+        .unwrap();
+    let mut observations = 0;
+    for expected in [Evidence::Proved, Evidence::Unknown] {
+        let result = plan.resolve_unique("api", &"role", || {
+            Ok(|_: &&str| {
+                observations += 1;
+                expected
+            })
+        });
+        match expected {
+            Evidence::Proved => assert_eq!(result.unwrap().into_parts().1.count(), 2),
+            _ => assert_eq!(result.err(), Some(Refusal::UndeterminedApplicability)),
+        }
+    }
+    assert_eq!(observations, 4);
 }
 
 #[test]

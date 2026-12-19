@@ -86,9 +86,9 @@ impl PreparedMvcActions {
 fn prepare_mvc_actions(
     state: &crate::mcp::McpState,
     artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact,
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &crate::dotnet_meta::semantic::RoleDecisions<'_>,
 ) -> Option<PreparedMvcActions> {
-    use crate::dotnet_meta::semantic::{aspnet_http, is_resolved_aspnet_controller};
+    use crate::dotnet_meta::semantic::aspnet_http;
     use crate::layers::meta::semantic::SemanticDependency;
     use std::collections::{BTreeMap, HashMap};
 
@@ -138,7 +138,8 @@ fn prepare_mvc_actions(
     let mut unproved_attributes = 0;
     for class in classes
         .iter()
-        .filter(|class| is_resolved_aspnet_controller(class))
+        .filter(|class| class.is_controller())
+        .map(|class| class.native)
     {
         for method in class.methods.iter().filter(|method| method.file == owner) {
             let mut attributes =
@@ -213,12 +214,23 @@ pub(crate) fn reprove_mvc_actions(
     classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
     historical: &MvcActionSnapshot,
 ) -> Option<Vec<crate::layers::meta::semantic::SemanticDependency>> {
-    let prepared = prepare_mvc_actions(state, artifact, classes)?;
+    let installed = super::super::installed_clr_role_plan(
+        artifact.canonical_owner(), state.pcg.documents.as_ref(),
+    );
+    let roles = match &installed {
+        Some(plan) => plan.decisions(classes).0,
+        None => crate::dotnet_meta::semantic::RoleDecisions::new(classes),
+    };
+    let prepared = prepare_mvc_actions(state, artifact, &roles)?;
     if &prepared.snapshot != historical {
         return None;
     }
     prepared.with_current(state, artifact.canonical_owner(), |_, dependencies| {
-        dependencies.to_vec()
+        let mut dependencies = dependencies.to_vec();
+        if let Some(installed) = &installed {
+            dependencies.extend(installed.dependencies.iter().cloned());
+        }
+        dependencies
     })
 }
 
@@ -231,14 +243,14 @@ pub(crate) fn project_mvc_generation(
     state: &crate::mcp::McpState,
     artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact,
     declarations: &[crate::ir::csharp_exact_calls::Declaration],
-    classes: &[crate::ir::csharp_resolution::CSharpResolvedClass],
+    classes: &crate::dotnet_meta::semantic::RoleDecisions<'_>,
     dependencies: &mut Vec<crate::layers::meta::semantic::SemanticDependency>,
     fidelity: crate::compression::Fidelity,
 ) -> Result<MvcGeneration, String> {
     let owner = artifact.canonical_owner();
     if !super::reader().is_some_and(|reader| reader.mvc_action_enrolled(owner)) {
         return artifact
-            .project_csharp_generation_semantics_for_fidelity(declarations, classes, fidelity)
+            .project_csharp_generation_with_roles(declarations, classes, fidelity, None)
             .map(|edges| (edges, None));
     }
     let prepared = (fidelity != crate::compression::Fidelity::Low)
@@ -248,7 +260,7 @@ pub(crate) fn project_mvc_generation(
         .as_ref()
         .map(|prepared| prepared.snapshot.action_spans())
         .unwrap_or_default();
-    let projected = artifact.project_csharp_generation_with_actions(
+    let projected = artifact.project_csharp_generation_with_roles(
         declarations,
         classes,
         fidelity,
@@ -430,11 +442,7 @@ impl super::ReferenceEvidence {
                 revision
             }
         };
-        let slots = |identity: &str| {
-            method_slots(plan, identity)
-                .filter(move |(_, _, output)| *output == (Output::HttpEndpoint { domain_revision }))
-        };
-        let mut dispatch_absent = false;
+        let mut dispatch = None;
         let reference = self.bind_selected_occurrence(
             action.source.to_str().ok_or(Refusal::MissingProof)?,
             &action.source_hash,
@@ -443,21 +451,29 @@ impl super::ReferenceEvidence {
                 if expected_identity.is_some_and(|expected| expected != identity) {
                     return false;
                 }
-                dispatch_absent = slots(identity).next().is_none();
-                !dispatch_absent
+                let mut slots = method_slots(plan, identity)
+                    .filter(move |(_, _, output)| {
+                        *output == (Output::HttpEndpoint { domain_revision })
+                    })
+                    .peekable();
+                let has_slots = slots.peek().is_some();
+                dispatch = Some((has_slots, slots));
+                has_slots
             },
             (action.start, action.end),
             verified,
         );
-        if dispatch_absent {
-            return Ok(None);
-        }
+        let slots = match dispatch {
+            Some((true, slots)) => slots,
+            Some((false, _)) => return Ok(None),
+            None => return Err(Refusal::MissingProof),
+        };
         let reference = reference.ok_or(Refusal::MissingProof)?;
         let identity = reference.attribute.type_name();
         let Some((method, claims)) = reconcile_method_qualified(
             plan,
             identity,
-            slots(identity),
+            slots,
             &reference,
             matches!(mode, ActionProofMode::Ordinary(_)),
         )?
@@ -503,7 +519,7 @@ pub(super) fn method_slots<'a>(
     plan: &'a Plan<String>,
     identity: &str,
 ) -> impl Iterator<Item = (&'a str, &'a str, Output)> + use<'a> {
-    plan.http_endpoint_slots_for_target(identity, EndpointRecipeTarget::Method)
+    plan.http_endpoint_slots_for_target(identity, EndpointRecipeTarget::Method, None)
 }
 
 pub(super) fn evaluate<'a>(

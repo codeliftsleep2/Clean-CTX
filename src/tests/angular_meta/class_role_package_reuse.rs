@@ -58,6 +58,9 @@ export class Duplicate {}
         .unwrap();
     let installed = InstalledRolePlan {
         plan: Some(Arc::new(plan)),
+        class_enrolled: true,
+        member_plan: None,
+        member_dependencies: Vec::new(),
         scope: WorkspaceScope::new(enrolled.to_str(), &[]).unwrap(),
         dependencies: Vec::new(),
     };

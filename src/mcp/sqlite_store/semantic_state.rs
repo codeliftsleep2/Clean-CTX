@@ -480,6 +480,10 @@ fn semantic_config_json(
     {
         let angular_digest = snapshot.authority.angular_role_digest;
         #[cfg(feature = "csharp")]
+        let clr_digest = snapshot.authority.clr_role_digest;
+        #[cfg(not(feature = "csharp"))]
+        let clr_digest: Option<[u8; 32]> = None;
+        #[cfg(feature = "csharp")]
         let mvc_actions = snapshot.authority.mvc_actions.as_ref();
         #[cfg(feature = "csharp")]
         let has_mvc_actions = mvc_actions.is_some()
@@ -490,12 +494,15 @@ fn semantic_config_json(
                 .is_some_and(|dotnet| dotnet.mvc_action_plan.is_some());
         #[cfg(not(feature = "csharp"))]
         let has_mvc_actions = false;
-        if angular_digest.is_none() && !has_mvc_actions {
+        if angular_digest.is_none() && clr_digest.is_none() && !has_mvc_actions {
             return serde_json::to_string(&identities.semantic_config);
         }
         let mut semantic = identities.semantic_config.clone();
         if let (Some(angular), Some(digest)) = (&mut semantic.angular, angular_digest) {
             angular.class_role_digest = digest;
+        }
+        if let (Some(dotnet), Some(digest)) = (&mut semantic.dotnet, clr_digest) {
+            dotnet.native_role_digest = Some(digest);
         }
         #[cfg(feature = "csharp")]
         if has_mvc_actions {

@@ -14,11 +14,20 @@ fn issue_192_spring_semantic_members_are_scanned_once_for_combined_roles() {
 @Configuration
 @RequestMapping({value: "/old", path: "/api", method: "POST"})
 class Orders {
+    @Value("${orders.label}")
+    String label;
+
+    @Autowired
+    OrderService orders;
+
     @GetMapping({value: "/orders", path: "/orders,archive"})
     String read() { return ""; }
 
     @Bean
     Object service() { return null; }
+
+    @Bean
+    Object formatter() { return null; }
 }
 "#;
     let (language, query) = crate::compression::language::language_for_extension("java").unwrap();
@@ -42,19 +51,23 @@ class Orders {
             .semantic_edges
             .iter()
             .filter(|edge| edge.layer == "spring")
-            .map(|edge| (edge.relation, edge.object.name.as_str()))
+            .map(|edge| (edge.subject.name.as_str(), edge.relation, edge.object.name.as_str()))
             .collect::<Vec<_>>(),
         [
-            (SemanticRelation::EndpointMapsTo, "POST /api"),
-            (SemanticRelation::EndpointMapsTo, "GET /orders"),
-            (SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
-            (SemanticRelation::BeanProduces, "service"),
+            ("Orders", SemanticRelation::EndpointMapsTo, "POST /api"),
+            ("Orders", SemanticRelation::EndpointMapsTo, "GET /orders"),
+            ("Orders", SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
+            ("Orders", SemanticRelation::Autowired, "OrderService"),
+            ("Orders", SemanticRelation::BeanProduces, "service"),
+            ("Orders", SemanticRelation::BeanProduces, "formatter"),
         ]
     );
     // Both projections consume the same captured method annotations.
     let observed = crate::work_observations_af_perf_002::snapshot();
     assert_eq!(crate::compression::capture_pipeline::parse_count(), 1);
     assert_eq!(observed.spring_detection_parses, 0);
+    assert_eq!(observed.spring_class_annotation_scans, 1);
+    assert_eq!(observed.spring_field_annotation_scans, 1);
     assert_eq!(observed.spring_method_scan_calls, 1);
     assert_eq!(observed.spring_method_route_decodes, 1);
     assert_eq!(observed.spring_class_route_decodes, 2);
@@ -70,6 +83,9 @@ class Orders {
     assert_eq!(observed.spring_method_scan_calls, 1);
     assert_eq!(observed.spring_method_route_decodes, 1);
     assert_eq!(observed.spring_class_route_decodes, 2);
+    let rendered = block.render();
+    assert!(rendered.contains("Φrest:Orders map=[POST /api,GET /orders,GET /orders,archive]"));
+    assert!(rendered.contains("Φmap:Orders map=[POST /api,GET /orders,GET /orders,archive]"));
     assert_eq!(
         Some(block),
         crate::spring_meta::run_meta_layer(source, &markers, Fidelity::High)
@@ -87,9 +103,19 @@ class Orders {
             (SemanticRelation::EndpointMapsTo, "POST /api"),
             (SemanticRelation::EndpointMapsTo, "GET /orders"),
             (SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
+            (SemanticRelation::Autowired, "OrderService"),
             (SemanticRelation::BeanProduces, "service"),
+            (SemanticRelation::BeanProduces, "formatter"),
         ]
     );
+
+    let capture = crate::spring_meta::annotations::Capture::new(source).unwrap();
+    crate::work_observations_af_perf_002::reset();
+    assert_eq!(capture.method_bean_names(false).count(), 0);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls, 0);
+    assert!(capture.method_bean_names(true).eq(["service", "formatter"]));
+    assert!(capture.method_bean_names(true).eq(["service", "formatter"]));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls, 1);
 }
 
 // ── Controller → EndpointMapsTo ──────────────────────────────────────
@@ -217,6 +243,12 @@ public class ApiController {
 "#;
     let class_captures = vec![source.to_string()];
     let layer = SpringBootMetaLayer::new();
+    let annotation = crate::spring_meta::annotations::collect_annotations(source)
+        .into_iter()
+        .find(|annotation| annotation.arg == "\"/api\"")
+        .expect("class mapping arguments should be captured");
+    let offset = source.find("\"/api\"").unwrap();
+    assert!(std::ptr::eq(annotation.arg, &source[offset..offset + annotation.arg.len()]));
     let edges = layer.extract_semantic_edges(source, &class_captures, Fidelity::Medium, None);
 
     let endpoints: Vec<&SemanticEdge> = edges

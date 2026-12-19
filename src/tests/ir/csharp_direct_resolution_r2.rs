@@ -48,13 +48,22 @@ fn r2_explicit_resolution_unifies_external_source_generic_and_nested_identity() 
         assert_eq!(identity.generic_arity, 0);
     }
 
-    let CSharpResolution::Resolved { identity, .. } =
-        resolve_explicit_type_reference("Example.Models.Box<string>", &external, &index)
-    else {
-        panic!("constructed generic syntax must resolve by definition arity");
-    };
-    assert_eq!(identity.qualified_name, "Example.Models.Box");
-    assert_eq!(identity.generic_arity, 1);
+    for written in [
+        "Example.Models.Box<string>",
+        "Example.Models.Box<(string Name, int[,] Values)>",
+    ] {
+        let CSharpResolution::Resolved { identity, .. } =
+            resolve_explicit_type_reference(written, &external, &index)
+        else {
+            panic!("{written} must resolve by definition arity");
+        };
+        assert_eq!(identity.qualified_name, "Example.Models.Box");
+        assert_eq!(identity.generic_arity, 1);
+    }
+    assert!(!matches!(
+        resolve_explicit_type_reference("Example.Models.Box<(int[,), int]>", &external, &index),
+        CSharpResolution::Resolved { .. }
+    ));
 
     let CSharpResolution::Resolved { identity, .. } =
         resolve_explicit_type_reference("Example.Outer.Inner", &external, &index)

@@ -64,6 +64,10 @@ fn r10_attribute_resolver_preserves_neutral_identity_dispositions_and_suffix_rul
             ),
             "unexpected attribute resolution for {written}: {resolved:?}"
         );
+        assert_eq!(
+            crate::semantic_intelligence::csharp::external_type_identity(&resolved),
+            Some(&identity)
+        );
     }
     assert!(matches!(
         resolve_attribute_type_reference(

@@ -598,13 +598,15 @@ fn select_candidate<'a, 'endpoint, Evidence>(
     if !unqualified.unwrap_or_default().is_empty() {
         return Err(Outcome::UnqualifiedRoute);
     }
-    let mut compatible = fixed
+    let compatible = fixed
         .unwrap_or_default()
         .iter()
         .filter(|(shape, _)| shape.matches_fixed_path(path));
-    let candidate = compatible.next().ok_or(Outcome::Incomplete)?;
-    if compatible.any(|(_, other)| !same_occurrence(&candidate.1, other)) {
-        return Err(Outcome::Ambiguous);
-    }
-    Ok(candidate)
+    crate::semantic_intelligence::reconcile_equivalent_by(compatible, |left, right| {
+        same_occurrence(&left.1, &right.1)
+    })
+    .map_err(|reason| match reason {
+        Refusal::CompetingProof => Outcome::Ambiguous,
+        _ => Outcome::Incomplete,
+    })
 }

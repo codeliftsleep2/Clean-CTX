@@ -36,18 +36,14 @@ impl<Atom> Recognition<Atom> {
         alternatives: Vec<Vec<Term<Atom>>>,
         bound: NonZeroUsize,
     ) -> Result<Self, Refusal> {
-        let nodes = alternatives
-            .iter()
-            .fold(alternatives.len(), |count, clause| {
-                count.saturating_add(clause.len())
-            });
-        if alternatives.is_empty() || nodes > bound.get() {
-            return Err(Refusal::RecognitionLimit);
-        }
+        validate_bound(&alternatives, bound)?;
         Ok(Self { alternatives })
     }
 
-    pub(crate) fn evaluate(&self, mut evidence: impl FnMut(&Atom) -> Evidence) -> Evidence {
+    pub(crate) fn evaluate<'a>(
+        &'a self,
+        mut evidence: impl FnMut(&'a Atom) -> Evidence,
+    ) -> Evidence {
         let mut unknown_alternative = false;
         for clause in &self.alternatives {
             let mut outcome = Evidence::Proved;
@@ -79,4 +75,17 @@ impl<Atom> Recognition<Atom> {
             Evidence::Disproved
         }
     }
+}
+
+pub(super) fn validate_bound<T>(
+    alternatives: &[Vec<T>],
+    bound: NonZeroUsize,
+) -> Result<(), Refusal> {
+    let mut remaining = bound.get().checked_sub(alternatives.len())
+        .filter(|_| !alternatives.is_empty())
+        .ok_or(Refusal::RecognitionLimit)?;
+    for clause in alternatives {
+        remaining = remaining.checked_sub(clause.len()).ok_or(Refusal::RecognitionLimit)?;
+    }
+    Ok(())
 }

@@ -1,58 +1,114 @@
 //! Operation-local written annotations shared by Spring marker and edge projection.
 use super::{
-    AnnotatedField, Annotation, AnnotationKind, collect_annotations, collect_field_annotations,
-    collect_method_annotations, decode_verb_mappings, extract_class_name, find_class_body_open,
-    find_class_head_end,
+    Annotation, AnnotationKind, FieldAnnotations, collect_annotations, collect_field_annotations,
+    decode_verb_mappings, find_class_body_open, visit_method_annotations, written_class_head,
 };
 use crate::layers::meta::http::Method;
 use crate::spring_meta::markers::RequestMappingMapping;
 use std::cell::OnceCell;
 
-pub(crate) enum MethodAnnotation {
-    Bean(String),
-    Mapping {
-        method: Method,
-        arguments: String,
-        decoded: OnceCell<Vec<RequestMappingMapping>>,
-    },
+#[derive(Default)]
+struct MethodAnnotations<'a> {
+    beans: Vec<&'a str>,
+    mappings: Vec<MethodMapping<'a>>,
 }
 
-impl MethodAnnotation {
-    pub(crate) fn mappings(&self) -> &[RequestMappingMapping] {
-        let Self::Mapping {
-            method,
-            arguments,
-            decoded,
-        } = self
-        else {
-            return &[];
-        };
-        decoded.get_or_init(|| {
-            #[cfg(test)]
-            crate::work_observations_af_perf_002::update(|counts| {
-                counts.spring_method_route_decodes += 1;
-            });
-            decode_verb_mappings(*method, arguments)
+struct MethodMapping<'a> {
+    method: Method,
+    arguments: &'a str,
+    decoded: OnceCell<Vec<RequestMappingMapping>>,
+}
+
+impl MethodAnnotations<'_> {
+    fn mappings(&self) -> impl Iterator<Item = &RequestMappingMapping> {
+        self.mappings.iter().flat_map(|mapping| {
+            mapping.decoded.get_or_init(|| {
+                #[cfg(test)]
+                crate::work_observations_af_perf_002::update(|counts| {
+                    counts.spring_method_route_decodes += 1;
+                });
+                decode_verb_mappings(mapping.method, mapping.arguments)
+            })
         })
     }
 }
 
 pub(crate) struct Capture<'a> {
     source: &'a str,
-    pub(super) name: Option<String>,
-    pub(super) annotations: Vec<Annotation>,
+    name: Option<&'a str>,
+    pub(crate) class: ClassAnnotations<'a>,
     body: OnceCell<Option<&'a str>>,
-    methods: OnceCell<Vec<MethodAnnotation>>,
-    fields: OnceCell<Vec<AnnotatedField<'a>>>,
+    methods: OnceCell<MethodAnnotations<'a>>,
+    fields: OnceCell<FieldAnnotations<'a>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ClassAnnotations<'a> {
+    pub(crate) mapping_kind: Option<AnnotationKind>,
+    pub(crate) configuration: bool,
+    pub(crate) configuration_properties: bool,
+    pub(super) markers: Vec<AnnotationKind>,
+    beans: Vec<&'a str>,
+    mappings: Vec<Annotation<'a>>,
+}
+
+impl<'a> ClassAnnotations<'a> {
+    fn collect(head: &'a str) -> Self {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| {
+            counts.spring_class_annotation_scans += 1;
+        });
+        let mut class = Self::default();
+        for annotation in collect_annotations(head) {
+            match annotation.kind {
+                AnnotationKind::RestController | AnnotationKind::Controller => {
+                    class.mapping_kind = Some(annotation.kind);
+                    class.mappings.push(annotation);
+                }
+                AnnotationKind::RequestMapping => {
+                    class.mapping_kind.get_or_insert(annotation.kind);
+                    class.mappings.push(annotation);
+                }
+                AnnotationKind::Verb(_) => class.mappings.push(annotation),
+                AnnotationKind::Configuration => {
+                    class.configuration = true;
+                    class.markers.push(annotation.kind);
+                }
+                AnnotationKind::Service | AnnotationKind::Repository => {
+                    class.markers.push(annotation.kind);
+                }
+                AnnotationKind::Bean => class.beans.push(annotation.arg),
+                AnnotationKind::ConfigurationProperties => class.configuration_properties = true,
+                _ => {}
+            }
+        }
+        class
+    }
+
+    pub(crate) fn bean_names(&self) -> impl Iterator<Item = &str> {
+        self.beans.iter().map(|name| name.trim())
+    }
+
+    pub(crate) fn mappings(
+        &self,
+        include_written_verbs: bool,
+    ) -> impl Iterator<Item = &RequestMappingMapping> {
+        self.mappings
+            .iter()
+            .filter(move |annotation| {
+                include_written_verbs || !matches!(annotation.kind, AnnotationKind::Verb(_))
+            })
+            .flat_map(Annotation::request_mappings)
+    }
 }
 
 impl<'a> Capture<'a> {
     pub(crate) fn new(source: &'a str) -> Option<Self> {
-        let head = &source[..find_class_head_end(source)?];
+        let (head, name) = written_class_head(source)?;
         Some(Self {
             source,
-            name: extract_class_name(source),
-            annotations: collect_annotations(head),
+            name,
+            class: ClassAnnotations::collect(head),
             body: OnceCell::new(),
             methods: OnceCell::new(),
             fields: OnceCell::new(),
@@ -60,11 +116,7 @@ impl<'a> Capture<'a> {
     }
 
     pub(crate) fn class_name(&self) -> Option<&str> {
-        self.name.as_deref()
-    }
-
-    pub(crate) fn annotations(&self) -> &[Annotation] {
-        &self.annotations
+        self.name
     }
 
     fn body(&self) -> Option<&'a str> {
@@ -75,26 +127,53 @@ impl<'a> Capture<'a> {
         })
     }
 
-    pub(crate) fn methods(&self) -> &[MethodAnnotation] {
+    fn methods(&self) -> &MethodAnnotations<'a> {
         self.methods.get_or_init(|| {
-            self.body()
-                .into_iter()
-                .flat_map(collect_method_annotations)
-                .filter_map(|(name, kind, arguments)| match kind {
-                    AnnotationKind::Bean => Some(MethodAnnotation::Bean(name)),
-                    AnnotationKind::Verb(method) => Some(MethodAnnotation::Mapping {
+            let mut methods = MethodAnnotations::default();
+            if let Some(body) = self.body() {
+                visit_method_annotations(body, |name, kind, arguments| match kind {
+                    AnnotationKind::Bean => methods.beans.push(name),
+                    AnnotationKind::Verb(method) => methods.mappings.push(MethodMapping {
                         method,
                         arguments,
                         decoded: OnceCell::new(),
                     }),
-                    _ => None,
-                })
-                .collect()
+                    _ => {}
+                });
+            }
+            methods
         })
     }
 
-    pub(crate) fn fields(&self) -> &[AnnotatedField<'a>] {
-        self.fields
-            .get_or_init(|| self.body().map_or_else(Vec::new, collect_field_annotations))
+    /// The written method names in capture order. Disabled demands leave
+    /// the method scan lazy, even if another projection needs class beans.
+    pub(crate) fn method_bean_names(
+        &self,
+        include_methods: bool,
+    ) -> impl Iterator<Item = &str> {
+        include_methods
+            .then(|| self.methods())
+            .into_iter()
+            .flat_map(|methods| methods.beans.iter().copied())
+    }
+
+    pub(crate) fn fields(&self) -> &FieldAnnotations<'a> {
+        self.fields.get_or_init(|| {
+            self.body()
+                .map_or_else(FieldAnnotations::default, collect_field_annotations)
+        })
+    }
+
+    pub(crate) fn mappings(
+        &self,
+        include_written_verbs: bool,
+        include_methods: bool,
+    ) -> impl Iterator<Item = &RequestMappingMapping> {
+        self.class.mappings(include_written_verbs).chain(
+            include_methods
+                .then(|| self.methods())
+                .into_iter()
+                .flat_map(|methods| methods.mappings()),
+        )
     }
 }

@@ -32,6 +32,9 @@ pub(crate) struct DemandedOccurrence {
     pub value: DemandedValue,
 }
 
+pub(crate) type DemandedSelection<'a> =
+    Result<&'a DemandedOccurrence, crate::semantic_intelligence::Refusal>;
+
 impl TypeScriptAuthority {
     pub(crate) fn demanded_at(
         &self,
@@ -60,7 +63,15 @@ impl TypeScriptAuthority {
             return Err(Refusal::MissingProof);
         }
         self.check_demanded_scope(source, hash)?;
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| {
+            counts.typescript_demanded_selection_scans += 1;
+        });
         select_unique(self.demanded_occurrences.iter().filter(|site| {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|counts| {
+                counts.typescript_demanded_selection_visits += 1;
+            });
             site.source == source
                 && site.source_hash == hash
                 && site.start == start
@@ -79,25 +90,58 @@ impl TypeScriptAuthority {
     ) -> Result<[&DemandedOccurrence; N], crate::semantic_intelligence::Refusal> {
         use crate::semantic_intelligence::Refusal;
 
+        let results = self.select_demanded_slots(source, hash, spans)?;
+        if results
+            .iter()
+            .any(|result| matches!(result, Err(Refusal::CompetingProof)))
+        {
+            return Err(Refusal::CompetingProof);
+        }
+        if results.iter().any(Result::is_err) {
+            return Err(Refusal::MissingProof);
+        }
+        Ok(results.map(|site| site.expect("all demanded occurrences checked")))
+    }
+
+    /// Independent written operands share the exact snapshot scan without
+    /// allowing an unavailable or competing occurrence to erase another slot.
+    /// Scope failure invalidates the complete operation.
+    pub(crate) fn select_demanded_slots<const N: usize>(
+        &self,
+        source: &Path,
+        hash: &str,
+        spans: [(usize, usize); N],
+    ) -> Result<[DemandedSelection<'_>; N], crate::semantic_intelligence::Refusal> {
+        use crate::semantic_intelligence::Refusal;
+
         self.check_demanded_scope(source, hash)?;
-        let mut results = [None; N];
+        let mut results = [Err(Refusal::MissingProof); N];
+        if N == 0 {
+            return Ok(results);
+        }
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| {
+            counts.typescript_demanded_selection_scans += 1;
+        });
         for site in &self.demanded_occurrences {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|counts| {
+                counts.typescript_demanded_selection_visits += 1;
+            });
             if site.source != source || site.source_hash != hash {
                 continue;
             }
             for (index, &span) in spans.iter().enumerate() {
-                if span.0 < span.1
-                    && span == (site.start, site.end)
-                    && results[index].replace(site).is_some()
-                {
-                    return Err(Refusal::CompetingProof);
+                if span.0 < span.1 && span == (site.start, site.end) {
+                    results[index] = if matches!(results[index], Err(Refusal::MissingProof)) {
+                        Ok(site)
+                    } else {
+                        Err(Refusal::CompetingProof)
+                    };
                 }
             }
         }
-        if results.iter().any(Option::is_none) {
-            return Err(Refusal::MissingProof);
-        }
-        Ok(results.map(|site| site.expect("all demanded occurrences checked")))
+        Ok(results)
     }
 
     fn check_demanded_scope(
@@ -132,9 +176,25 @@ impl TypeScriptAuthority {
         {
             return self.arrow_selection_at((value.start, value.end)).is_some();
         }
-        let Some(DemandedValue::Structure { kind, children }) =
-            self.demanded_at(source, hash, value.start, value.end)
+        let Ok(occurrence) = self.select_demanded_occurrence(source, hash, value.start, value.end)
         else {
+            return false;
+        };
+        Self::matches_demanded_structure(value, occurrence)
+    }
+
+    /// Qualify a structure against a previously selected exact occurrence.
+    /// The selector, not this comparison, establishes source and revision.
+    pub(crate) fn matches_demanded_structure(
+        value: &super::declaration_facets::ExpressionFacet,
+        occurrence: &DemandedOccurrence,
+    ) -> bool {
+        use super::declaration_facets::ExpressionValue;
+
+        if (value.start, value.end) != (occurrence.start, occurrence.end) {
+            return false;
+        }
+        let DemandedValue::Structure { kind, children } = &occurrence.value else {
             return false;
         };
         let actual: Vec<_> = match &value.value {

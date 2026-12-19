@@ -14,16 +14,84 @@ mod tests;
 #[derive(Clone)]
 pub(crate) struct InstalledRolePlan {
     pub(crate) plan: Option<std::sync::Arc<super::Plan<String>>>,
+    pub(crate) class_enrolled: bool,
+    pub(crate) member_plan: Option<Option<std::sync::Arc<super::Plan<String>>>>,
     pub(crate) scope: crate::workspace::scope::WorkspaceScope,
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
+    pub(crate) member_dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
 }
 
 #[cfg(feature = "angular")]
 impl InstalledRolePlan {
+    pub(crate) fn current_member_plan(&self) -> Option<Option<&super::Plan<String>>> {
+        self.member_plan.as_ref().map(|plan| {
+            plan.as_deref().filter(|_| {
+                crate::layers::meta::semantic::SemanticDependency::all_current(&self.member_dependencies)
+            })
+        })
+    }
+
+    pub(crate) fn compatibility_digest(&self) -> Option<[u8; 32]> {
+        let class = if self.class_enrolled {
+            self.plan.as_ref()?.classification_revision(super::SLOT)?.digest
+        } else {
+            super::embedded_class_role_digest()
+        };
+        let member = match &self.member_plan {
+            Some(plan) => plan.as_ref()?.member_revision()?.digest,
+            None => crate::angular_meta::member_authority::embedded_member_digest(),
+        };
+        Some(super::projection_digest(class, member))
+    }
+
     fn admits(&self, id: &DeclarationId) -> bool {
-        id.source
+        self.class_enrolled && id.source
             .to_str()
             .is_none_or(|owner| self.scope.admits(owner))
+    }
+
+    pub(crate) fn uncovered_fields(
+        &self,
+        authority: &TypeScriptAuthority,
+        source: &str,
+    ) -> std::collections::BTreeSet<String> {
+        use crate::semantic_intelligence::typescript::Operation;
+        let mut fields = std::collections::BTreeSet::new();
+        let Some(plan) = self.plan.as_ref().filter(|_| self.class_enrolled) else {
+            return fields;
+        };
+        let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+        let uncovered: std::collections::BTreeSet<&str> = plan
+            .role_fields
+            .iter()
+            .map(String::as_str)
+            .filter(|field| !authority.covers_acquisition(generation, &[*field], &[]))
+            .collect();
+        if uncovered.is_empty() {
+            return fields;
+        }
+        let Ok(operation) = Operation::open(authority, source, generation, Some(&self.scope))
+        else {
+            return fields;
+        };
+        let mut packages = RolePackages::new(&operation);
+        for (index, facet) in authority.declaration_facets.iter().enumerate() {
+            if facet.declaration.source == authority.source
+                && facet.declaration.source_hash == authority.source_hash
+            {
+                packages.select_owner(
+                    plan,
+                    (index, facet),
+                    |_| false,
+                    |property, proof| {
+                        if proof == Err(Refusal::MissingProof) && uncovered.contains(property) {
+                            fields.insert(property.to_owned());
+                        }
+                    },
+                );
+            }
+        }
+        fields
     }
 }
 
@@ -67,7 +135,7 @@ impl<'a> RoleEvidence<'a> {
 
     #[cfg(feature = "angular")]
     pub(super) fn install(&mut self, plan: InstalledRolePlan) {
-        self.installed_current = plan.plan.is_some()
+        self.installed_current = plan.class_enrolled && plan.plan.is_some()
             && crate::layers::meta::semantic::SemanticDependency::all_current(&plan.dependencies);
         self.installed = Some(plan);
     }

@@ -101,7 +101,7 @@ namespace App {
             let units =
                 [&base, &other, &leaf].map(|item| item.csharp_resolution_unit().unwrap().clone());
             let known = known_csharp_type_identities();
-            let classes = resolve_compilation_units(&units, &known);
+            let classes = resolve_compilation_units(&units, known);
             let root = classes.iter().find(|class| class.owner == "Root").unwrap();
             assert_eq!(root.files.len(), 2, "partial symbol must compose");
             let descendant = classes.iter().find(|class| class.owner == "Leaf").unwrap();
@@ -196,7 +196,7 @@ namespace App {
                     })
             );
             // Restoring the old owned unit must restore exactly the original truth.
-            let mut restored = resolve_compilation_units(&units, &known);
+            let mut restored = resolve_compilation_units(&units, known);
             let mut original = classes;
             // Symbol index iteration order is unspecified; compare complete records.
             restored.sort_by(|left, right| left.owner.cmp(&right.owner));
@@ -216,7 +216,7 @@ fn compilation_identity_mstest_class_attributes_survive_generic_members() {
     );
     let classes = resolve_compilation_units(
         &[item.csharp_resolution_unit().unwrap().clone()],
-        &known_csharp_type_identities(),
+        known_csharp_type_identities(),
     );
     let edges = item
         .project_csharp_generation_semantics(&[], &classes)

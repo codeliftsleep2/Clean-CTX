@@ -28,22 +28,17 @@ impl VerifiedService {
         registration: &JvmRegistration,
         path: &[&str],
     ) -> bool {
-        if !matches!(
-            self.registrations.get_scoped(&(registration.method, None)),
-            Ok(None)
-        ) {
-            return false;
-        }
-        let Ok(Some(rows)) = self
+        let method = registration.method;
+        let Ok(rows) = self
             .registrations
-            .get_scoped(&(registration.method, Some(path.len())))
+            .qualified_bucket(&(method, Some(path.len())), &(method, None))
         else {
             return false;
         };
-        let mut matches = rows.iter().filter(|row| {
+        let matches = rows.iter().filter(|row| {
             RouteShape::from_runtime_template(&row.route_template).matches_fixed_path(path)
         });
-        matches.next() == Some(registration) && matches.next().is_none()
+        crate::semantic_intelligence::select_unique(matches).is_ok_and(|row| row == registration)
     }
 
     pub(in crate::semantic_intelligence::catalog::shadow) fn witnesses(
@@ -513,8 +508,9 @@ pub(in crate::semantic_intelligence::catalog::shadow::java) fn matches_capture(
     // Capture decoding verifies that all occurrences for a written method
     // agree. Index declarations once before comparing runtime registrations.
     let methods: HashMap<_, _> = capture
-        .methods
-        .values()
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| occurrence.method_owner())
         .map(|method| ((method.start, method.end), method))
         .collect();
     let mut observed = HashSet::new();

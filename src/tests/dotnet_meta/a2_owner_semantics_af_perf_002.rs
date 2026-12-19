@@ -7,6 +7,66 @@ use crate::ir::opcodes::{CoreOp, ExecutionContextKind};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::work_observations_af_perf_002 as work;
 
+#[test]
+fn issue_192_clr_roles_share_one_decision_across_generation_consumers() {
+    use crate::dotnet_meta::semantic::RoleDecisions;
+    let mut compiler = IRCompiler::new();
+    compiler.add_language_layer(Box::new(crate::ir::layers::csharp::CSharpLayer::new()));
+    let first = artifact(&mut compiler, r#"
+        [global::Microsoft.AspNetCore.Mvc.ApiControllerAttribute]
+        [global::Microsoft.AspNetCore.Mvc.RouteAttribute("api")]
+        [global::Microsoft.VisualStudio.TestTools.UnitTesting.TestClassAttribute]
+        public partial class Role : global::Microsoft.AspNetCore.SignalR.Hub {
+            [global::Microsoft.AspNetCore.Mvc.HttpGetAttribute("first")]
+            public void First() {}
+        }
+    "#, "C:/repo/SharedRoles1.cs");
+    let second = artifact(
+        &mut compiler,
+        "public partial class Role { public void Second() {} public void Dispose() {} public void OnLocal() {} }",
+        "C:/repo/SharedRoles2.cs",
+    );
+    let units = [&first, &second].map(|item| item.csharp_resolution_unit().unwrap().clone());
+    work::reset();
+    let classes = resolve_compilation_units(&units, crate::dotnet_meta::semantic::known_csharp_type_identities());
+    assert_eq!(classes.len(), 1);
+    assert_eq!(classes[0].attributes.len(), 3);
+    assert_eq!(work::snapshot().csharp_part_index_entries, 2);
+    assert_eq!(work::snapshot().csharp_part_index_probes, 3);
+    work::reset();
+    let roles = RoleDecisions::new(&classes);
+    for (item, method) in [(&first, "First"), (&second, "Second")] {
+        let edges = item.project_csharp_generation_with_roles(&[], &roles, Fidelity::High, None).unwrap();
+        assert!(edges.iter().any(|edge| {
+            edge.relation == SemanticRelation::HubMethodTargets && edge.object.name == method
+        }));
+        assert!(!edges.iter().any(|edge| {
+            edge.relation == SemanticRelation::HubMethodTargets
+                && matches!(edge.object.name.as_str(), "Dispose" | "OnLocal")
+        }));
+        let ir = item.project_csharp_generation_ir_with_roles(&roles);
+        assert!(ir.instructions.iter().any(|op| matches!(op, CoreOp::ExecutionContext(_, ExecutionContextKind::Realtime))));
+        if method == "First" {
+            assert!(edges.iter().any(|edge| edge.relation == SemanticRelation::ControllerAction && edge.object.name == method));
+            assert!(edges.iter().any(|edge| edge.subject.entity_type == "TestClass"));
+            assert!(edges.iter().any(|edge| edge.relation == SemanticRelation::HasRoute && edge.object.name == "api"));
+        }
+        #[cfg(feature = "angular")]
+        {
+            let endpoints = crate::dotnet_meta::semantic::aspnet_http::retain_occurrences(
+                &roles, item.canonical_owner(), item.source_hash(), item.source_snapshot(),
+            );
+            assert_eq!(endpoints.len(), usize::from(method == "First"));
+        }
+    }
+    let counts = work::snapshot();
+    assert_eq!(counts.csharp_base_role_evaluations, 1);
+    assert_eq!(counts.csharp_attribute_role_evaluations, 3);
+    let next = RoleDecisions::new(&classes);
+    first.project_csharp_generation_with_roles(&[], &next, Fidelity::High, None).unwrap();
+    assert_eq!(work::snapshot().csharp_base_role_evaluations, 2);
+}
+
 fn edge(
     relation: SemanticRelation,
     kind: &'static str,
@@ -85,7 +145,7 @@ fn af002_a2_ownership_partial_role_oracles() {
                 .collect();
             let classes = resolve_compilation_units(
                 &units,
-                &crate::dotnet_meta::semantic::known_csharp_type_identities(),
+                crate::dotnet_meta::semantic::known_csharp_type_identities(),
             );
             assert_eq!(classes.len(), 1, "one legitimate composed partial symbol");
             let class = &classes[0];
@@ -295,7 +355,7 @@ fn af002_a2_ownership_testing_off_preserves_non_testing_consumers() {
     .unwrap();
     let classes = resolve_compilation_units(
         &[item.csharp_resolution_unit().unwrap().clone()],
-        &crate::dotnet_meta::semantic::known_csharp_type_identities(),
+        crate::dotnet_meta::semantic::known_csharp_type_identities(),
     );
     work::reset();
     let edges = item

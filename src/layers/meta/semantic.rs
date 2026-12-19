@@ -69,6 +69,27 @@ impl SemanticDependency {
             )
         }))
     }
+
+    /// Confirm that every required revision was recorded before consulting
+    /// the filesystem. Unrelated historical witnesses do not enter this check.
+    #[cfg(all(feature = "angular", feature = "csharp"))]
+    pub(crate) fn recorded_current(recorded: &[Self], required: &[Self]) -> bool {
+        if required.is_empty() {
+            return true;
+        }
+        let recorded: std::collections::HashSet<_> = recorded
+            .iter()
+            .map(|dependency| {
+                (dependency.file_path.as_str(), dependency.source_hash.as_deref())
+            })
+            .collect();
+        required.iter().all(|dependency| {
+            recorded.contains(&(
+                dependency.file_path.as_str(),
+                dependency.source_hash.as_deref(),
+            ))
+        }) && Self::all_current(required)
+    }
 }
 /// A structured reference to a framework entity.
 ///
@@ -341,6 +362,32 @@ pub struct SemanticEdge {
     /// edges is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_evidence: Option<CallEvidence>,
+}
+
+/// The relationships that project a declaration's input or output field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(crate) enum MemberRelationship {
+    #[serde(rename = "HasInput")]
+    Input,
+    #[serde(rename = "HasOutput")]
+    Output,
+}
+
+impl MemberRelationship {
+    pub(crate) fn project(self, subject: EntityRef, field: &str) -> SemanticEdge {
+        let (relation, entity_type) = match self {
+            Self::Input => (SemanticRelation::HasInput, "InputField"),
+            Self::Output => (SemanticRelation::HasOutput, "OutputField"),
+        };
+        let layer = subject.domain;
+        SemanticEdge {
+            relation,
+            subject,
+            object: EntityRef::new(layer, entity_type, field),
+            layer,
+            call_evidence: None,
+        }
+    }
 }
 
 #[cfg(test)]

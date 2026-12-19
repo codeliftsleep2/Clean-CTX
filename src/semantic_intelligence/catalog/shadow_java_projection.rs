@@ -1,4 +1,7 @@
-use super::{Occurrence, ResolvedDependency, select_written_route};
+use super::{AnnotationObservation, AnnotationOwner, Member, MemberValue};
+use super::routes::{explicit_member_count, select_written_route_with_count};
+use crate::semantic_intelligence::catalog::Atom;
+use crate::layers::meta::http::EndpointRecipeTarget;
 use crate::semantic_intelligence::catalog::receipt::CatalogClaimReceipt;
 use std::collections::HashMap;
 
@@ -7,24 +10,41 @@ type EndpointProjection<'a> = Result<
     crate::semantic_intelligence::Refusal,
 >;
 
-pub(super) fn annotation_applicability(
-    atom: &super::super::super::Atom,
-    version: &str,
-) -> crate::semantic_intelligence::recognition::Evidence {
-    use super::super::super::Atom;
-    use crate::semantic_intelligence::recognition::Evidence;
-    match atom {
-        Atom::PackageExport => Evidence::Proved,
-        Atom::ExactVersion(required) if required == version => Evidence::Proved,
-        Atom::ExactVersion(_) => Evidence::Disproved,
-        Atom::WrittenBoolean { .. } => Evidence::Unknown,
+use crate::semantic_intelligence::recognition::Evidence;
+
+fn annotation_applicability<'a>(
+    observation: AnnotationObservation<'a>,
+    atom: &Atom,
+    mut read: impl FnMut(&str) -> Option<&'a Member>,
+) -> Evidence {
+    let mut observed_value = |member: &str, allow_default| {
+        read(member)?.eligible_value(allow_default)
+    };
+    let comparison = match atom {
+        Atom::JvmAnnotationBoolean { member, value, allow_default } => {
+            match observed_value(member, *allow_default) {
+                Some(MemberValue::Boolean(actual)) => actual == value,
+                _ => return Evidence::Unknown,
+            }
+        }
+        Atom::JvmAnnotationString { member, value, allow_default } => {
+            match observed_value(member, *allow_default) {
+                Some(MemberValue::String(actual)) => actual == value,
+                _ => return Evidence::Unknown,
+            }
+        }
+        _ => return atom.reference_applicability(Evidence::Proved, &observation.dependency.version),
+    };
+    if comparison {
+        Evidence::Proved
+    } else {
+        Evidence::Disproved
     }
 }
 
 pub(super) fn project_endpoint<'a>(
     plan: &'a super::super::super::Plan<String>,
-    occurrence: &'a Occurrence,
-    dependency: &ResolvedDependency,
+    observation: AnnotationObservation<'a>,
     domain: Option<u64>,
     retain_claim: bool,
     mut selected: impl FnMut(
@@ -33,26 +53,42 @@ pub(super) fn project_endpoint<'a>(
         Option<CatalogClaimReceipt>,
     ),
 ) {
-    use crate::layers::meta::http::{EndpointRecipeTarget, RouteShape};
-    let target = if occurrence.type_owner.is_some() {
-        EndpointRecipeTarget::TypePrefix
-    } else {
-        EndpointRecipeTarget::Method
+    use crate::layers::meta::http::RouteShape;
+    let AnnotationObservation {
+        occurrence,
+        dependency,
+    } = observation;
+    let target = match occurrence.owner.as_ref() {
+        Some(AnnotationOwner::Method(_)) => EndpointRecipeTarget::Method,
+        Some(AnnotationOwner::Type(_)) => EndpointRecipeTarget::TypePrefix,
+        Some(AnnotationOwner::Field(_)) | None => return,
     };
     let mut routes = HashMap::new();
+    let mut explicit_count = None;
+    let mut annotation_members = HashMap::new();
+    let mut read_member = |member: &str| {
+        if let Some(value) = annotation_members.get(member) {
+            return *value;
+        }
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| work.jvm_annotation_member_reads += 1);
+        let value = occurrence.members.get(member);
+        annotation_members.insert(member.to_owned(), value);
+        value
+    };
     let package = dependency.artifact.as_str();
     let scoped = domain.into_iter().flat_map(|domain| {
         plan.http_endpoint_slots_in_domain(domain, package, &occurrence.name, target)
     });
     let diagnostic = domain
         .is_none()
-        .then(|| plan.http_endpoint_slots_for_target(&occurrence.name, target))
+        .then(|| plan.http_endpoint_slots_for_target(&occurrence.name, target, Some(package)))
         .into_iter()
         .flatten()
-        .filter_map(|(owner, slot, output)| (owner == package).then_some((slot, output)));
+        .map(|(_, slot, output)| (slot, output));
     for (slot, output) in scoped.chain(diagnostic) {
         let result = plan.resolve(package, &occurrence.name, slot, output, |atom| {
-            annotation_applicability(atom, &dependency.version)
+            annotation_applicability(observation, atom, &mut read_member)
         });
         let projection = result
             .as_ref()
@@ -69,7 +105,15 @@ pub(super) fn project_endpoint<'a>(
                             recipe.empty_default_path,
                             recipe.allow_equal_path_aliases,
                         ))
-                        .or_insert_with(|| select_written_route(occurrence, recipe)),
+                        .or_insert_with(|| {
+                            #[cfg(test)]
+                            crate::work_observations_af_perf_002::update(|work| {
+                                work.jvm_route_recipe_selections += 1;
+                            });
+                            let count = *explicit_count
+                                .get_or_insert_with(|| explicit_member_count(occurrence));
+                            select_written_route_with_count(recipe, count, &mut read_member)
+                        }),
                 ))
             });
         let (method, route) = projection

@@ -173,30 +173,6 @@ pub trait PhiLine {
 // Marker structs + PhiLine impls
 // ---------------------------------------------------------------------------
 
-/// A `Φrest:<ClassName> [map=…]` marker line for @RestController.
-pub struct RestControllerLine<'a> {
-    pub class_name: &'a str,
-    pub mappings: &'a [RequestMappingMapping],
-}
-
-impl PhiLine for RestControllerLine<'_> {
-    fn render(&self) -> String {
-        render_mapped_class("Φrest", self.class_name, self.mappings)
-    }
-}
-
-/// A `Φctrl:<ClassName> [map=…]` marker line for @Controller.
-pub struct ControllerLine<'a> {
-    pub class_name: &'a str,
-    pub mappings: &'a [RequestMappingMapping],
-}
-
-impl PhiLine for ControllerLine<'_> {
-    fn render(&self) -> String {
-        render_mapped_class("Φctrl", self.class_name, self.mappings)
-    }
-}
-
 /// A `Φsvc:<ClassName>` marker line for @Service.
 pub struct ServiceLine<'a> {
     pub class_name: &'a str,
@@ -230,34 +206,22 @@ impl PhiLine for ConfigurationLine<'_> {
     }
 }
 
-/// A `Φmap:<ClassName> map=[…]` marker line for @RequestMapping methods.
-pub struct RequestMappingLine<'a> {
-    pub class_name: &'a str,
-    pub mappings: &'a [RequestMappingMapping],
+pub(crate) fn render_mapped_class(token: &str, class_name: &str, suffix: &str) -> String {
+    format!("{token}:{class_name}{suffix}")
 }
 
-impl PhiLine for RequestMappingLine<'_> {
-    fn render(&self) -> String {
-        render_mapped_class("Φmap", self.class_name, self.mappings)
-    }
-}
-
-fn render_mapped_class(
-    token: &str,
-    class_name: &str,
-    mappings: &[RequestMappingMapping],
-) -> String {
+pub(crate) fn mapping_suffix<'a>(mut mappings: impl Iterator<Item = &'a RequestMappingMapping>) -> String {
     use std::fmt::Write;
 
-    let mut line = format!("{token}:{class_name}");
-    if let Some((first, rest)) = mappings.split_first() {
-        write!(line, " map=[{first}").expect("formatting a marker into a string succeeds");
-        for mapping in rest {
-            write!(line, ",{mapping}").expect("formatting a marker into a string succeeds");
-        }
-        line.push(']');
+    let Some(first) = mappings.next() else {
+        return String::new();
+    };
+    let mut suffix = format!(" map=[{first}");
+    for mapping in mappings {
+        write!(suffix, ",{mapping}").expect("formatting a marker into a string succeeds");
     }
-    line
+    suffix.push(']');
+    suffix
 }
 
 /// A `Φaut:<fieldName>` marker line for @Autowired field.
@@ -328,24 +292,6 @@ impl std::fmt::Display for RequestMappingMapping {
 // build_* free functions — thin wrappers preserving the public API
 // ---------------------------------------------------------------------------
 
-/// Build a `Φrest:<ClassName> [map=…]` marker line.
-pub fn build_rest_controller_line(class_name: &str, mappings: &[RequestMappingMapping]) -> String {
-    RestControllerLine {
-        class_name,
-        mappings,
-    }
-    .render()
-}
-
-/// Build a `Φctrl:<ClassName> [map=…]` marker line.
-pub fn build_controller_line(class_name: &str, mappings: &[RequestMappingMapping]) -> String {
-    ControllerLine {
-        class_name,
-        mappings,
-    }
-    .render()
-}
-
 /// Build a `Φsvc:<ClassName>` marker line.
 pub fn build_service_line(class_name: &str) -> String {
     ServiceLine { class_name }.render()
@@ -359,15 +305,6 @@ pub fn build_repository_line(class_name: &str) -> String {
 /// Build a `Φconf:<ClassName>` marker line.
 pub fn build_configuration_line(class_name: &str) -> String {
     ConfigurationLine { class_name }.render()
-}
-
-/// Build a `Φmap:<ClassName> map=[…]` marker line.
-pub fn build_request_mapping_line(class_name: &str, mappings: &[RequestMappingMapping]) -> String {
-    RequestMappingLine {
-        class_name,
-        mappings,
-    }
-    .render()
 }
 
 /// Build a `Φaut:<fieldName>` marker line.
