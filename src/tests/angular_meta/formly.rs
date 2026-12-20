@@ -64,6 +64,38 @@ fn ambiguous_formly_properties_do_not_publish_guessed_metadata() {
 }
 
 #[test]
+fn issue_192_formly_native_and_written_fields_share_independent_selection() {
+    let fields = r#"[
+        { key: 'discarded', key },
+        { key: 'stable', type: 'input', type, expressionProperties: {'props.required': true},
+          hideExpression: false, fieldGroup: [{ key: 'child', type: 'select' }] },
+        { key: 'ambiguous-group', fieldGroup: [{key: 'removed'}], fieldGroup },
+        { key: 'ambiguous-expression', hideExpression: false, hideExpression,
+          expressionProperties: {'props.disabled': true} }
+    ]"#;
+    let native = format!(
+        "import {{ FormlyFieldConfig }} from '@ngx-formly/core'; const fields: FormlyFieldConfig[] = {fields};"
+    );
+    let written = imported(fields);
+    let expected = render(&native, Fidelity::High);
+    assert!(expected.contains("Φffield:stable"));
+    assert!(expected.contains("Φfgroup:stable fields=[child]"));
+    let expression = expected.find("Φfexpr:stable → props.required").unwrap();
+    let presence = expected.find("Φfexpr:stable → hideExpression").unwrap();
+    assert!(expression < presence, "{expected}");
+    assert!(expected.contains("Φfexpr:ambiguous-expression → props.disabled"));
+    for withheld in [
+        "discarded",
+        "type=input",
+        "removed",
+        "ambiguous-expression → hideExpression",
+    ] {
+        assert!(!expected.contains(withheld), "{expected}");
+    }
+    assert_eq!(render(&written, Fidelity::High), expected);
+}
+
+#[test]
 fn valid_formly_arrays_require_the_exact_written_type() {
     let source = r#"
 import type { FormlyFieldConfig as Field, FormlyFieldConfig as ShadowField } from '@ngx-formly/core';
@@ -268,4 +300,85 @@ fn production_dispatch_reaches_formly_only_source() {
         .enrich_with_path(&source, Path::new("fields.ts"), &[], Fidelity::Medium, None)
         .expect("Formly-only source must reach production enrichment");
     assert!(output.rendered.contains("// --- Φ Formly Meta ---"));
+}
+
+#[cfg(feature = "angular")]
+#[test]
+fn issue_192_forms_applicability_and_rendering_share_native_capture() {
+    use crate::{
+        layers::{LayerRegistry, meta::MetaLayerContext},
+        meta_util::LexicalRegions,
+    };
+    use std::path::Path;
+    let formly = "import { FormlyFieldConfig } from '@ngx-formly/core'; const fields: FormlyFieldConfig[] = [{ key: 'name', type: 'input' }];";
+    let combined = format!(
+        "{formly}\nimport {{ FormGroup, FormControl }} from '@angular/forms'; const form = new FormGroup({{ name: new FormControl('') }});"
+    );
+    let registry = LayerRegistry::default();
+    let evaluate = |source: &str, upstream: Option<&tree_sitter::Tree>| {
+        let regions = LexicalRegions::new(source);
+        let mut context = MetaLayerContext::new(
+            source,
+            Path::new("fields.ts"),
+            &[],
+            &[],
+            Fidelity::High,
+            None,
+            &regions,
+        );
+        context.typescript_tree = upstream;
+        crate::work_observations_af_perf_002::reset();
+        let (outputs, _, _) = registry.evaluate_meta_layers_context(&context);
+        let rendered = outputs
+            .into_iter()
+            .map(|output| output.rendered)
+            .collect::<Vec<_>>()
+            .join("\n");
+        (rendered, crate::work_observations_af_perf_002::snapshot())
+    };
+    let (rendered, counts) = evaluate(formly, None);
+    assert!(rendered.contains("Φffield:name type=input"));
+    assert_eq!(
+        (
+            counts.form_shape_parses,
+            counts.reactive_form_evaluations,
+            counts.formly_evaluations
+        ),
+        (1, 0, 1)
+    );
+    let (rendered, counts) = evaluate(&combined, None);
+    assert!(rendered.contains("Φcontrol:name"));
+    assert!(rendered.contains("Φffield:name type=input"));
+    assert_eq!(
+        (
+            counts.form_shape_parses,
+            counts.reactive_form_evaluations,
+            counts.formly_evaluations
+        ),
+        (1, 1, 1)
+    );
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::compression::language::safe_typescript_language().unwrap())
+        .unwrap();
+    let upstream = parser.parse(&combined, None).unwrap();
+    let (with_capture, counts) = evaluate(&combined, Some(&upstream));
+    assert_eq!(with_capture, rendered);
+    assert_eq!(
+        (
+            counts.form_shape_parses,
+            counts.reactive_form_evaluations,
+            counts.formly_evaluations
+        ),
+        (0, 1, 1)
+    );
+    let (_, counts) = evaluate("const unrelated = 1;", None);
+    assert_eq!(
+        (
+            counts.form_shape_parses,
+            counts.reactive_form_evaluations,
+            counts.formly_evaluations
+        ),
+        (0, 0, 0)
+    );
 }

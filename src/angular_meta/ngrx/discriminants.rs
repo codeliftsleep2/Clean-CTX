@@ -258,7 +258,8 @@ pub(crate) fn collect(
         else {
             continue;
         };
-        if property.raw_text != "type" {
+        let action = super::factory_profile::legacy_action();
+        if property.raw_text != action.discriminant {
             continue;
         }
         let Some(receiver_binding) =
@@ -279,8 +280,8 @@ pub(crate) fn collect(
         ) else {
             continue;
         };
-        if type_binding.imported_symbol_name() != "Action"
-            || type_binding.module_specifier() != "@ngrx/store"
+        if type_binding.imported_symbol_name() != action.interface
+            || type_binding.module_specifier() != action.module
         {
             continue;
         }

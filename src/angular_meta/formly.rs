@@ -4,8 +4,14 @@
 //! evaluating TypeScript or reproducing user-facing configuration text.
 
 use crate::angular_meta::phi::PhiMarker;
-use crate::angular_meta::util::{find_matching_brace, split_top_level};
+use crate::angular_meta::util::find_matching_brace;
 use crate::compression::Fidelity;
+#[path = "formly_fields.rs"]
+mod fields;
+#[path = "formly_profile.rs"]
+mod profile;
+use fields::{native_field_array, parse_field_array};
+use profile::profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormlyKind {
@@ -155,20 +161,20 @@ pub fn has_formly(source: &str) -> bool {
 
 pub fn extract_formly_shape(source: &str, _fidelity: Fidelity) -> Option<FormlyShape> {
     let lexical_regions = crate::meta_util::LexicalRegions::new(source);
-    extract_formly_shape_with_regions(source, _fidelity, &lexical_regions)
+    super::form_shapes::FormShapeEvidence::new(source, &lexical_regions, None).take_formly()
 }
 
-pub(crate) fn extract_formly_shape_with_regions(
-    source: &str,
-    _fidelity: Fidelity,
-    lexical_regions: &crate::meta_util::LexicalRegions,
-) -> Option<FormlyShape> {
-    let import_gated = has_formly_import(source, lexical_regions);
-    if !import_gated && !source.contains("FormlyFieldConfig") {
-        return None;
-    }
+pub(super) fn potential_typed_source(source: &str) -> bool {
+    source.contains(profile().field_type)
+}
 
-    if let Some(fields) = structured_fields(source) {
+pub(super) fn extract_with_root(
+    source: &str,
+    lexical_regions: &crate::meta_util::LexicalRegions,
+    import_gated: bool,
+    root: Option<tree_sitter::Node<'_>>,
+) -> Option<FormlyShape> {
+    if let Some(fields) = root.and_then(|root| structured_fields(source, root)) {
         return (!fields.is_empty()).then_some(FormlyShape { fields });
     }
 
@@ -187,8 +193,8 @@ pub(crate) fn extract_formly_shape_with_regions(
         };
         let close = value_start + close_relative;
         let lhs = assignment_lhs(source, equals);
-        let typed = lhs.contains("FormlyFieldConfig") && lhs.contains('[') && lhs.contains(']');
-        let plain_fields = import_gated && assignment_name(lhs) == Some("fields");
+        let typed = lhs.contains(profile().field_type) && lhs.contains('[') && lhs.contains(']');
+        let plain_fields = import_gated && assignment_name(lhs) == Some(profile().assignment);
         if !typed && !plain_fields {
             continue;
         }
@@ -200,14 +206,8 @@ pub(crate) fn extract_formly_shape_with_regions(
     (!fields.is_empty()).then_some(FormlyShape { fields })
 }
 
-fn structured_fields(source: &str) -> Option<Vec<FormlyField>> {
+fn structured_fields(source: &str, root: tree_sitter::Node<'_>) -> Option<Vec<FormlyField>> {
     use tree_sitter::Node;
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&crate::compression::language::safe_typescript_language()?)
-        .ok()?;
-    let tree = parser.parse(source, None)?;
-    let root = tree.root_node();
     if root.has_error() {
         return None;
     }
@@ -218,7 +218,7 @@ fn structured_fields(source: &str) -> Option<Vec<FormlyField>> {
                 .child_by_field_name("source")
                 .and_then(|value| value.named_child(0))
                 .and_then(|value| value.utf8_text(bytes).ok())
-                == Some("@ngx-formly/core")
+                == Some(profile().package)
     });
     let native_array = |ty: Node<'_>| {
         let element = match ty.kind() {
@@ -250,8 +250,8 @@ fn structured_fields(source: &str) -> Option<Vec<FormlyField>> {
                 )
             })
             .is_some_and(|binding| {
-                binding.module_specifier() == "@ngx-formly/core"
-                    && binding.imported_symbol_name() == "FormlyFieldConfig"
+                binding.module_specifier() == profile().package
+                    && binding.imported_symbol_name() == profile().field_type
             })
     };
     let mut fields = Vec::new();
@@ -292,19 +292,25 @@ fn structured_fields(source: &str) -> Option<Vec<FormlyField>> {
         } else if let Some(annotation) = annotation {
             native_array(annotation)
         } else {
-            import_gated && name.and_then(|name| name.utf8_text(bytes).ok()) == Some("fields")
+            import_gated
+                && name.and_then(|name| name.utf8_text(bytes).ok()) == Some(profile().assignment)
         };
-        if proved
-            && value.kind() == "array"
-            && let Some(array) = source.get(value.start_byte() + 1..value.end_byte() - 1)
-        {
-            fields.extend(parse_field_array(array));
+        if proved && value.kind() == "array" {
+            fields.extend(native_field_array(value, source));
         }
     }
     Some(fields)
 }
 
-fn has_formly_import(source: &str, lexical_regions: &crate::meta_util::LexicalRegions) -> bool {
+pub(super) fn has_formly_import(
+    source: &str,
+    lexical_regions: &crate::meta_util::LexicalRegions,
+) -> bool {
+    let package = profile().package;
+    if !source.contains(package) {
+        return false;
+    }
+    let quoted = [format!("'{package}'"), format!("\"{package}\"")];
     for (start, _) in source.match_indices("import") {
         if lexical_regions.contains(start) || !word_boundary(source, start, "import") {
             continue;
@@ -313,8 +319,9 @@ fn has_formly_import(source: &str, lexical_regions: &crate::meta_util::LexicalRe
             .find(';')
             .map_or(source.len(), |relative| start + relative + 1);
         let declaration = &source[start..end];
-        if declaration.contains("'@ngx-formly/core'")
-            || declaration.contains("\"@ngx-formly/core\"")
+        if quoted
+            .iter()
+            .any(|identity| declaration.contains(identity.as_str()))
         {
             return true;
         }
@@ -339,140 +346,6 @@ fn assignment_name(lhs: &str) -> Option<&str> {
     let tail = lhs.split_whitespace().last()?;
     let name = tail.rsplit('.').next()?;
     is_identifier(name).then_some(name)
-}
-
-fn parse_field_array(array: &str) -> Vec<FormlyField> {
-    split_top_level(array, ',')
-        .into_iter()
-        .filter_map(|entry| parse_field_object(entry.trim()))
-        .collect()
-}
-
-fn parse_field_object(object: &str) -> Option<FormlyField> {
-    if !object.starts_with('{') {
-        return None;
-    }
-    let close = find_matching_brace(object, '{')?;
-    if !object[close + 1..].trim().is_empty() {
-        return None;
-    }
-
-    let mut field = FormlyField::default();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut ambiguous = std::collections::BTreeSet::new();
-    for property in split_top_level(&object[1..close], ',') {
-        if property.trim_start().starts_with("...") || property.trim_start().starts_with('[') {
-            return None;
-        }
-        let parts = split_top_level(&property, ':');
-        if parts.len() < 2 {
-            continue;
-        }
-        let Some(name) = static_property_name(&parts[0]) else {
-            continue;
-        };
-        if !seen.insert(name.clone()) {
-            ambiguous.insert(name);
-            continue;
-        }
-        let value = parts[1..].join(":");
-        match name.as_str() {
-            "key" => field.key = static_literal(&value),
-            "type" => field.field_type = static_literal(&value),
-            "fieldGroup" => field.children = parse_array_value(&value),
-            "hideExpression" => field.expressions.push("hideExpression".to_string()),
-            "expressionProperties" => {
-                field.expressions.extend(expression_targets(&value));
-            }
-            _ => {}
-        }
-    }
-    if ambiguous.contains("key") {
-        return None;
-    }
-    if ambiguous.contains("type") {
-        field.field_type = None;
-    }
-    if ambiguous.contains("fieldGroup") {
-        field.children.clear();
-    }
-    field.expressions.retain(|target| {
-        if target == "hideExpression" {
-            !ambiguous.contains("hideExpression")
-        } else {
-            !ambiguous.contains("expressionProperties")
-        }
-    });
-
-    // A dynamic or absent key has no stable identity. Omitting that entry
-    // keeps Low's count aligned with the population Medium can expose.
-    field.key.is_some().then_some(field)
-}
-
-fn parse_array_value(value: &str) -> Vec<FormlyField> {
-    let value = value.trim();
-    if !value.starts_with('[') {
-        return Vec::new();
-    }
-    let Some(close) = find_matching_brace(value, '[') else {
-        return Vec::new();
-    };
-    parse_field_array(&value[1..close])
-}
-
-fn expression_targets(value: &str) -> Vec<String> {
-    let value = value.trim();
-    if !value.starts_with('{') {
-        return Vec::new();
-    }
-    let Some(close) = find_matching_brace(value, '{') else {
-        return Vec::new();
-    };
-    split_top_level(&value[1..close], ',')
-        .into_iter()
-        .filter_map(|property| {
-            let parts = split_top_level(&property, ':');
-            let target = static_property_name(parts.first()?)?;
-            matches!(
-                target.as_str(),
-                "props.disabled" | "props.required" | "className"
-            )
-            .then_some(target)
-        })
-        .collect()
-}
-
-fn static_property_name(raw: &str) -> Option<String> {
-    static_literal(raw).or_else(|| {
-        let value = raw.trim();
-        is_identifier(value).then(|| value.to_string())
-    })
-}
-
-fn static_literal(raw: &str) -> Option<String> {
-    let value = raw.trim();
-    if value.len() < 2 {
-        return None;
-    }
-    let delimiter = value.as_bytes()[0];
-    if !matches!(delimiter, b'\'' | b'"' | b'`') || value.as_bytes().last() != Some(&delimiter) {
-        return None;
-    }
-    let mut escaped = false;
-    for (index, byte) in value.as_bytes()[1..].iter().enumerate() {
-        if escaped {
-            escaped = false;
-        } else if *byte == b'\\' {
-            escaped = true;
-        } else if *byte == delimiter && index + 2 != value.len() {
-            return None;
-        }
-    }
-    let inner = &value[1..value.len() - 1];
-    if inner.is_empty() || delimiter == b'`' && inner.contains("${") {
-        return None;
-    }
-    Some(inner.to_string())
 }
 
 fn skip_whitespace(source: &str, mut index: usize) -> usize {

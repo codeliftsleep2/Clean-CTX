@@ -182,8 +182,9 @@ fn invocation_receiver_span_feeds_the_same_binder() {
     use crate::ir::invocation_evidence::WrittenCallee;
 
     let source = "class Example { constructor(private repository: Repository) {} run() { return this.repository.read(); } }";
-    let evidence = crate::ir::invocation_evidence::collect_typescript_source(source)
-        .expect("real TypeScript invocation evidence");
+    let (evidence, tree) =
+        crate::ir::invocation_evidence::collect_typescript_source_with_tree(source)
+            .expect("real TypeScript invocation evidence");
     let view = evidence.view("standalone-typescript", source).unwrap();
     let receiver = view
         .occurrences()
@@ -199,6 +200,21 @@ fn invocation_receiver_span_feeds_the_same_binder() {
         .expect("structured receiver span");
     let binding = bind_this_property("standalone-typescript", source, receiver)
         .expect("invocation receiver must bind");
+    let retained = super::bind_this_property_in_tree(
+        "standalone-typescript",
+        source,
+        receiver,
+        tree.root_node(),
+    )
+    .unwrap();
+    assert_eq!(
+        binding.declaration_name_span(),
+        retained.declaration_name_span()
+    );
+    assert_eq!(
+        binding.type_reference_span(),
+        retained.type_reference_span()
+    );
     assert_eq!(
         binding.property_span(),
         span_of_nth(source, "repository", 1)

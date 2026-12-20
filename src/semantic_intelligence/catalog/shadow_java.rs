@@ -1,4 +1,5 @@
 //! Read explicitly enrolled javac evidence at the artifact boundary.
+#[cfg(all(test, feature = "csharp"))]
 use super::http;
 #[path = "shadow_java_receipt.rs"]
 mod receipt;
@@ -80,6 +81,18 @@ struct FieldOwner {
     end: usize,
     binary_type: String,
     name: String,
+    descriptor: Option<String>,
+}
+
+fn consistent_field_owners(occurrences: &[Occurrence]) -> bool {
+    let mut by_span = HashMap::new();
+    let mut by_identity = HashMap::new();
+    occurrences.iter().filter_map(Occurrence::field_owner).all(|field| {
+        let span = (field.start, field.end);
+        let identity = (field.binary_type.as_str(), field.name.as_str());
+        *by_span.entry(span).or_insert(field) == field
+            && *by_identity.entry(identity).or_insert(span) == span
+    })
 }
 
 impl Occurrence {
@@ -147,7 +160,7 @@ struct Member {
     value: MemberValue,
 }
 
-#[cfg(feature = "csharp")]
+#[cfg(any(feature = "csharp", feature = "spring_boot"))]
 impl Member {
     fn eligible_value(&self, allow_default: bool) -> Option<&MemberValue> {
         (self.explicit || allow_default).then_some(&self.value)
@@ -221,58 +234,13 @@ impl Capture {
     }
 }
 
-pub(crate) fn observe(owner: &str, revision: &str, source: &str) {
-    // This entry point only reports standalone compilation diagnostics.
-    // Batch composition independently opens its pinned evidence snapshot.
-    if !tracing::enabled!(target: "clean_ctx::semantic_java", tracing::Level::TRACE) {
-        return;
-    }
-    let Some(shadow) = http::reader().and_then(|reader| reader.pin(owner)) else {
-        return;
-    };
-    let Some(capture) = shadow.java_captures.get(owner) else {
-        return;
-    };
-    if !capture.matches_source(owner, revision)
-        || !capture.covers_source_spans(source)
-        || !crate::layers::meta::semantic::SemanticDependency::all_current(&capture.inputs)
-    {
-        return;
-    }
-    let version_current = !capture.dependency_witnesses.is_empty()
-        && crate::layers::meta::semantic::SemanticDependency::all_current(
-            &capture.dependency_witnesses,
-        );
-    for (index, occurrence) in capture.occurrences.iter().enumerate() {
-        let (start, end) = occurrence.span;
-        let annotation = occurrence.name.as_str();
-        let method = occurrence.method_owner();
-        let method_owned = method.is_some();
-        tracing::trace!(target: "clean_ctx::semantic_java", owner, revision, start, end, annotation,
-            method_owned,
-            evaluated_target = capture.evaluated_target.as_ref().filter(|_| version_current).map(|target| target.identity.as_str()),
-            method_identity = ?method.map(|method| (&method.binary_type, &method.name, &method.parameters, method.start, method.end, method.direct_type)),
-            type_owner = ?occurrence.type_owner().map(|owner| (&owner.binary_type, owner.start, owner.end)),
-            field_owner = ?occurrence.field_owner().map(|owner| (&owner.binary_type, &owner.name, owner.start, owner.end)),
-            annotation_class_hash = occurrence.class_digest.as_str(),
-            "Admitted javac annotation occurrence");
-        if version_current && let Some(observation) = capture.annotation_observation(index) {
-            tracing::trace!(target: "clean_ctx::semantic_java", owner, revision, start, end, annotation = observation.occurrence.name.as_str(),
-                artifact = observation.dependency.artifact.as_str(), version = observation.dependency.version.as_str(),
-                "Javac annotation joined to enrolled resolved dependency");
-            #[cfg(feature = "csharp")]
-            if method_owned {
-                project_endpoint(
-                    &shadow.active.plan,
-                    observation,
-                    None,
-                    false,
-                    |_, _, _| {},
-                );
-            }
-        }
-    }
-}
+#[path = "shadow_java_observe.rs"]
+mod observe;
+pub(crate) use observe::observe;
+
+#[cfg(any(feature = "csharp", feature = "spring_boot"))]
+#[path = "shadow_java_annotation.rs"]
+mod annotation;
 
 #[cfg(feature = "csharp")]
 #[path = "shadow_java_projection.rs"]
@@ -612,3 +580,7 @@ use routes::{
 #[cfg(test)]
 #[path = "../../tests/semantic_intelligence/java_annotation_receipt.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "spring_boot"))]
+#[path = "../../tests/semantic_intelligence/java_annotation_roles.rs"]
+mod role_tests;

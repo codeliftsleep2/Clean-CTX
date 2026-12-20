@@ -1,0 +1,13 @@
+[
+  {"name":"@ngx-formly/core","role":"package"},
+  {"name":"FormlyFieldConfig","role":"field_type"},
+  {"name":"fields","role":"assignment"},
+  {"name":"key","role":"key"},
+  {"name":"type","role":"type"},
+  {"name":"fieldGroup","role":"children"},
+  {"name":"hideExpression","role":"presence"},
+  {"name":"expressionProperties","role":"expressions"},
+  {"name":"props.disabled","role":"expression_target"},
+  {"name":"props.required","role":"expression_target"},
+  {"name":"className","role":"expression_target"}
+]

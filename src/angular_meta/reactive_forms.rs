@@ -3,13 +3,15 @@
 //! Source-shaped presentation independent from template extraction.
 
 use crate::angular_meta::phi::PhiMarker;
-use crate::angular_meta::util::{
-    consume_call_expression, extract_decl_name, find_matching_brace, split_top_level,
-};
+use crate::angular_meta::util::{extract_decl_name, find_matching_brace};
 use crate::compression::Fidelity;
+use crate::meta_util::{borrow_call_expression, split_top_level_borrowed};
+use std::borrow::Cow;
 
 #[path = "reactive_forms_bound.rs"]
 mod bound;
+#[path = "reactive_forms_native.rs"]
+mod native;
 
 #[path = "reactive_forms_validators.rs"]
 mod validators;
@@ -18,6 +20,8 @@ use validators::{validators_from_control_body, validators_from_value};
 #[path = "reactive_forms_imports.rs"]
 mod imports;
 use imports::{ImportedForms, extract_builder_aliases, extract_forms_imports};
+#[path = "reactive_forms_profile.rs"]
+mod profile;
 
 #[path = "reactive_forms_normalize.rs"]
 mod normalize;
@@ -204,20 +208,25 @@ pub fn has_reactive_forms(source: &str) -> bool {
 
 pub fn extract_reactive_form_shape(source: &str, _fidelity: Fidelity) -> Option<ReactiveFormShape> {
     let lexical_regions = crate::meta_util::LexicalRegions::new(source);
-    extract_reactive_form_shape_with_regions(source, _fidelity, &lexical_regions)
+    super::form_shapes::FormShapeEvidence::new(source, &lexical_regions, None).take_reactive()
 }
 
-pub(crate) fn extract_reactive_form_shape_with_regions(
-    source: &str,
-    _fidelity: Fidelity,
+pub(super) fn potential_source(source: &str) -> bool {
+    source.contains(profile::profile().module)
+}
+
+pub(super) fn extract_with_root<'source, 'tree>(
+    source: &'source str,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    root: Option<tree_sitter::Node<'tree>>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'tree>>,
 ) -> Option<ReactiveFormShape> {
-    if !source.contains("@angular/forms") {
-        return None;
+    if let Some(root) = root.filter(|root| !root.has_error()) {
+        return native::extract(source, root, imports);
     }
     let imports = extract_forms_imports(source, lexical_regions);
     let builder_aliases = extract_builder_aliases(source, &imports.builders, lexical_regions);
-    let candidates = find_candidates(source, &imports, &builder_aliases, lexical_regions, true);
+    let candidates = find_candidates(source, &imports, &builder_aliases, lexical_regions);
     let mut artifacts = Vec::new();
     let mut consumed_until = 0usize;
 
@@ -225,7 +234,7 @@ pub(crate) fn extract_reactive_form_shape_with_regions(
         if candidate.start < consumed_until {
             continue;
         }
-        let Some((consumed, body)) = consume_call_expression(source, candidate.open_paren) else {
+        let Some((consumed, body)) = borrow_call_expression(source, candidate.open_paren) else {
             continue;
         };
         let end = candidate.open_paren + consumed;
@@ -236,17 +245,17 @@ pub(crate) fn extract_reactive_form_shape_with_regions(
             ConstructionKind::Group => {
                 artifacts.push(FormArtifact::Form(FormDecl {
                     name,
-                    fields: extract_group_fields(&body, &imports, &builder_aliases),
+                    fields: extract_group_fields(body, &imports, &builder_aliases),
                 }));
             }
             ConstructionKind::Control => artifacts.push(FormArtifact::Field(FieldDecl {
                 name,
                 kind: FieldKind::Control,
-                validators: validators_from_control_body(&body),
+                validators: validators_from_control_body(body),
             })),
             ConstructionKind::Array => artifacts.push(FormArtifact::Field(FieldDecl {
                 name,
-                kind: FieldKind::Array(nested_array_fields(&body, &imports, &builder_aliases)),
+                kind: FieldKind::Array(nested_array_fields(body, &imports, &builder_aliases)),
                 validators: Vec::new(),
             })),
         }
@@ -257,7 +266,8 @@ pub(crate) fn extract_reactive_form_shape_with_regions(
     (!artifacts.is_empty()).then_some(ReactiveFormShape { artifacts })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum ConstructionKind {
     Group,
     Control,
@@ -276,46 +286,29 @@ fn find_candidates(
     imports: &ImportedForms,
     builder_aliases: &[String],
     lexical_regions: &crate::meta_util::LexicalRegions,
-    source_root: bool,
 ) -> Vec<Candidate> {
-    let exact = source_root.then(|| bound::candidates(source)).flatten();
-    let mut candidates = if let Some(candidates) = exact {
-        candidates
-    } else {
-        let mut candidates = Vec::new();
-        for (names, kind) in [
-            (&imports.groups, ConstructionKind::Group),
-            (&imports.controls, ConstructionKind::Control),
-            (&imports.arrays, ConstructionKind::Array),
-        ] {
-            collect_explicit_candidates(source, names, kind, &mut candidates, lexical_regions);
-        }
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.reactive_form_candidate_selections += 1
+    });
+    let mut candidates = Vec::new();
+    for (names, kind) in [
+        (&imports.groups, ConstructionKind::Group),
+        (&imports.controls, ConstructionKind::Control),
+        (&imports.arrays, ConstructionKind::Array),
+    ] {
+        collect_explicit_candidates(source, names, kind, &mut candidates, lexical_regions);
+    }
+    for (method, kind) in profile::profile().methods() {
         collect_builder_candidates(
             source,
             builder_aliases,
-            "group",
-            ConstructionKind::Group,
+            method,
+            kind,
             &mut candidates,
             lexical_regions,
         );
-        collect_builder_candidates(
-            source,
-            builder_aliases,
-            "control",
-            ConstructionKind::Control,
-            &mut candidates,
-            lexical_regions,
-        );
-        collect_builder_candidates(
-            source,
-            builder_aliases,
-            "array",
-            ConstructionKind::Array,
-            &mut candidates,
-            lexical_regions,
-        );
-        candidates
-    };
+    }
     candidates.sort_by_key(|candidate| (candidate.start, candidate.open_paren));
     candidates
 }
@@ -432,30 +425,43 @@ fn extract_group_fields(
         return Vec::new();
     };
     let mut fields = Vec::new();
-    for entry in split_top_level(&object, ',') {
-        let parts = split_top_level(&entry, ':');
+    for entry in split_top_level_borrowed(object, ',') {
+        let parts = split_top_level_borrowed(entry, ':');
         if parts.len() < 2 {
             continue;
         }
-        let Some(name) = static_property_name(&parts[0]) else {
+        let Some(name) = static_property_name(parts[0]) else {
             continue;
         };
-        let value = parts[1..].join(":");
+        let value = match &parts[1..] {
+            [value] => Cow::Borrowed(*value),
+            values => Cow::Owned(values.join(":")),
+        };
         let value_regions = crate::meta_util::LexicalRegions::new(&value);
-        let construction = find_candidates(&value, imports, builder_aliases, &value_regions, false)
-            .first()
-            .map(|candidate| candidate.kind);
-        let kind = match construction {
-            Some(ConstructionKind::Group) => {
-                FieldKind::Group(nested_group_fields(&value, imports, builder_aliases))
-            }
-            Some(ConstructionKind::Array) => {
-                FieldKind::Array(nested_array_fields(&value, imports, builder_aliases))
-            }
+        let candidates = find_candidates(&value, imports, builder_aliases, &value_regions);
+        let kind = match candidates.first() {
+            Some(Candidate {
+                kind: ConstructionKind::Group,
+                open_paren,
+                ..
+            }) => FieldKind::Group(
+                borrow_call_expression(&value, *open_paren).map_or_else(Vec::new, |(_, body)| {
+                    extract_group_fields(body, imports, builder_aliases)
+                }),
+            ),
+            Some(Candidate {
+                kind: ConstructionKind::Array,
+                ..
+            }) => FieldKind::Array(array_fields_from_candidates(
+                &value,
+                &candidates,
+                imports,
+                builder_aliases,
+            )),
             _ => FieldKind::Control,
         };
         let validators = matches!(&kind, FieldKind::Control)
-            .then(|| validators_from_value(&value, imports, builder_aliases))
+            .then(|| validators_from_value(&value, &candidates))
             .unwrap_or_default();
         fields.push(FieldDecl {
             name,
@@ -466,14 +472,14 @@ fn extract_group_fields(
     fields
 }
 
-fn first_object_argument(body: &str) -> Option<String> {
-    let first = split_top_level(body, ',').into_iter().next()?;
+fn first_object_argument(body: &str) -> Option<&str> {
+    let first = split_top_level_borrowed(body, ',').into_iter().next()?;
     let trimmed = first.trim();
     if !trimmed.starts_with('{') {
         return None;
     }
     let close = find_matching_brace(trimmed, '{')?;
-    (close == trimmed.len() - 1).then(|| trimmed[1..close].to_string())
+    (close == trimmed.len() - 1).then(|| &trimmed[1..close])
 }
 
 fn static_property_name(raw: &str) -> Option<String> {
@@ -488,32 +494,22 @@ fn static_property_name(raw: &str) -> Option<String> {
     is_identifier(key).then(|| key.to_string())
 }
 
-fn nested_group_fields(
-    body: &str,
-    imports: &ImportedForms,
-    builder_aliases: &[String],
-) -> Vec<FieldDecl> {
-    let lexical_regions = crate::meta_util::LexicalRegions::new(body);
-    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions, false);
-    let Some(group) = candidates
-        .iter()
-        .find(|candidate| candidate.kind == ConstructionKind::Group)
-    else {
-        return Vec::new();
-    };
-    let Some((_, group_body)) = consume_call_expression(body, group.open_paren) else {
-        return Vec::new();
-    };
-    extract_group_fields(&group_body, imports, builder_aliases)
-}
-
 fn nested_array_fields(
     body: &str,
     imports: &ImportedForms,
     builder_aliases: &[String],
 ) -> Vec<FieldDecl> {
     let lexical_regions = crate::meta_util::LexicalRegions::new(body);
-    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions, false);
+    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions);
+    array_fields_from_candidates(body, &candidates, imports, builder_aliases)
+}
+
+fn array_fields_from_candidates(
+    body: &str,
+    candidates: &[Candidate],
+    imports: &ImportedForms,
+    builder_aliases: &[String],
+) -> Vec<FieldDecl> {
     let mut fields = Vec::new();
     let mut consumed_until = 0;
     for group in candidates
@@ -523,12 +519,12 @@ fn nested_array_fields(
         if group.start < consumed_until {
             continue;
         }
-        let Some((consumed, group_body)) = consume_call_expression(body, group.open_paren) else {
+        let Some((consumed, group_body)) = borrow_call_expression(body, group.open_paren) else {
             continue;
         };
         merge_fields(
             &mut fields,
-            extract_group_fields(&group_body, imports, builder_aliases),
+            extract_group_fields(group_body, imports, builder_aliases),
         );
         consumed_until = group.open_paren + consumed;
     }

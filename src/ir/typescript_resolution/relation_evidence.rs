@@ -14,6 +14,21 @@ impl TypeScriptAuthority {
         registrations: Option<&crate::layers::meta::resolver_registrations::ResolverRegistrations>,
         required: bool,
     ) -> bool {
+        self.admits_projection_with_guards(
+            edges, registrations, required,
+            #[cfg(feature = "angular")]
+            None,
+        )
+    }
+
+    pub(crate) fn admits_projection_with_guards(
+        &self,
+        edges: &[SemanticEdge],
+        registrations: Option<&crate::layers::meta::resolver_registrations::ResolverRegistrations>,
+        required: bool,
+        #[cfg(feature = "angular")]
+        guards: Option<&crate::angular_meta::class_role_authority::InstalledProjection>,
+    ) -> bool {
         if required && registrations.is_none() {
             return false;
         }
@@ -25,6 +40,18 @@ impl TypeScriptAuthority {
         let _observation = crate::angular_meta::admission_work_metrics::begin();
         // One synchronous admission owns this lazy projection. Never retained
         // across calls, source changes, publication or snapshot lifecycles.
+        #[cfg(feature = "angular")]
+        let route_replay = crate::angular_meta::route_objects::RouteReplay::new(self, guards);
+        #[cfg(feature = "angular")]
+        let guard_enrolled = guards.is_some();
+        #[cfg(not(feature = "angular"))]
+        let guard_enrolled = false;
+        #[cfg(feature = "angular")]
+        let complete_guards = required && guard_enrolled;
+        #[cfg(feature = "angular")]
+        if complete_guards && !crate::angular_meta::route_guards::admits_complete(&route_replay.all_guards(), edges) {
+            return false;
+        }
         #[cfg(feature = "angular")]
         let mut resolver_projection: Option<
             crate::angular_meta::route_resolvers::ResolverProjection,
@@ -62,7 +89,7 @@ impl TypeScriptAuthority {
                 #[cfg(feature = "angular")]
                 {
                     let projected = resolver_projection.get_or_insert_with(|| {
-                        crate::angular_meta::route_resolvers::project_with_registrations(self)
+                        route_replay.resolvers()
                     });
                     return crate::angular_meta::route_resolvers::admits_projected(
                         &projected.edges,
@@ -81,10 +108,13 @@ impl TypeScriptAuthority {
                     | crate::layers::meta::semantic::SemanticRelation::GuardedByCanLoad
                     | crate::layers::meta::semantic::SemanticRelation::GuardedByCanActivateChild
             ) || (edge.relation == crate::layers::meta::semantic::SemanticRelation::GuardedBy
-                && (edge.subject.canonical.is_some() || edge.object.canonical.is_some()))
+                && (guard_enrolled || edge.subject.canonical.is_some() || edge.object.canonical.is_some()))
             {
                 #[cfg(feature = "angular")]
                 {
+                    if complete_guards {
+                        return true;
+                    }
                     use crate::layers::meta::semantic::SemanticRelation;
                     let slot = match edge.relation {
                         SemanticRelation::GuardedBy => &mut activate_projection,
@@ -97,7 +127,7 @@ impl TypeScriptAuthority {
                         _ => unreachable!("guard-only dispatch"),
                     };
                     let projected = slot.get_or_insert_with(|| {
-                        crate::angular_meta::route_guards::project_relation(self, edge.relation)
+                        route_replay.guards(edge.relation)
                     });
                     return crate::angular_meta::route_guards::admits_projected(projected, edge);
                 }
@@ -112,7 +142,7 @@ impl TypeScriptAuthority {
                 #[cfg(feature = "angular")]
                 {
                     let projected = children_projection.get_or_insert_with(|| {
-                        crate::angular_meta::route_load_children::project(self)
+                        route_replay.children()
                     });
                     return crate::angular_meta::route_load_children::admits_projected(
                         projected, edge,
@@ -129,13 +159,13 @@ impl TypeScriptAuthority {
                 #[cfg(feature = "angular")]
                 {
                     let eager = eager_projection.get_or_insert_with(|| {
-                        crate::angular_meta::route_components::project(self)
+                        route_replay.eager()
                     });
                     if crate::angular_meta::route_components::admits_projected(eager, edge) {
                         return true;
                     }
                     let lazy = lazy_projection.get_or_insert_with(|| {
-                        crate::angular_meta::route_lazy_components::project(self)
+                        route_replay.lazy()
                     });
                     return crate::angular_meta::route_lazy_components::admits_projected(
                         lazy, edge,
@@ -208,7 +238,7 @@ impl TypeScriptAuthority {
                     == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
             {
                 let projected = providers_projection
-                    .get_or_insert_with(|| crate::angular_meta::route_providers::project(self));
+                    .get_or_insert_with(|| route_replay.providers());
                 return crate::angular_meta::route_providers::admits_projected(projected, edge);
             }
             #[cfg(feature = "angular")]
@@ -254,6 +284,7 @@ impl TypeScriptAuthority {
                     return crate::angular_meta::provider_pair_authority::admits(
                         self,
                         edge,
+                        &route_replay,
                         &mut providers_projection,
                         &mut bootstrap_projection,
                         &mut config_provider_projection,
@@ -293,7 +324,7 @@ impl TypeScriptAuthority {
         #[cfg(feature = "angular")]
         if let Some(actual) = registrations {
             let expected = resolver_projection.get_or_insert_with(|| {
-                crate::angular_meta::route_resolvers::project_with_registrations(self)
+                route_replay.resolvers()
             });
             if !actual.matches(&expected.registrations) {
                 return false;

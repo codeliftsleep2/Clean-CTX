@@ -345,6 +345,8 @@ fn commit_candidate(
                         crate::workspace::index::SemanticProjectionInput {
                             #[cfg(feature = "typescript")]
                             typescript_authority: authority.typescript_authority,
+                            #[cfg(feature = "angular")]
+                            angular_guard_projection: authority.angular_guard_projection,
                             resolver_registrations: authority.resolver_registrations,
                             resolver_registration_scope: authority.resolver_registration_scope,
                             fidelity: publication.coverage,

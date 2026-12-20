@@ -1,0 +1,4 @@
+{
+  "ordinary":{"field":"providers","owners":["component","directive","module"]},
+  "view":{"field":"viewProviders","owners":["component"]}
+}

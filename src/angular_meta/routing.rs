@@ -21,6 +21,7 @@ mod extract_guards;
 #[cfg(test)]
 mod extraction_metrics;
 mod structured;
+pub(super) mod fields;
 
 // Guard/resolver extraction moved to `routing/extract_guards.rs`; the entry
 // helpers stay module-internal (`pub(super)`) and are used here.
@@ -90,9 +91,13 @@ impl PhiMarker for RouteKind {
 // Data structures
 // ---------------------------------------------------------------------------
 
-// The fixed parser order is private origin, not route identity or retained payload.
-pub(super) const LEGACY_GUARD_FIELDS: [&str; 4] =
-    ["canActivate", "canLoad", "canDeactivate", "canMatch"];
+// Keep the established written output order independent of catalog rule order.
+fn written_guard_fields() -> [&'static str; 4] {
+    static FIELDS: std::sync::OnceLock<[&'static str; 4]> = std::sync::OnceLock::new();
+    *FIELDS.get_or_init(|| {
+        ["activate", "load", "deactivate", "match"].map(fields::guard_field)
+    })
+}
 
 /// A single route declaration.
 #[derive(Debug, Clone)]
@@ -113,7 +118,7 @@ pub struct RouteDecl {
     pub resolved_load_children: Option<LazyRouteTarget>,
     /// Guard names applied to this route (e.g. `AuthGuard`).
     pub guards: Vec<String>,
-    /// Counts in LEGACY_GUARD_FIELDS order retain each old branch before flattening.
+    /// Counts in written guard order retain each branch before flattening.
     pub(crate) guard_counts: [usize; 4],
     /// Resolver names applied to this route (e.g. `UserResolver`).
     pub resolvers: Vec<String>,
@@ -284,8 +289,8 @@ impl RouteShape {
 
             // Route → GuardedBy → Guard
             let mut offset = 0;
-            for (field, count) in LEGACY_GUARD_FIELDS.into_iter().zip(route.guard_counts) {
-                let suppressed = (field == "canActivate"
+            for (index, (field, count)) in written_guard_fields().into_iter().zip(route.guard_counts).enumerate() {
+                let suppressed = (index == 0
                     && guard_owned.contains(&route.eager_object_span))
                     || kinds_owned.contains(&(route.eager_object_span, field));
                 for guard in &route.guards[offset..offset + count] {
@@ -412,7 +417,7 @@ impl RouteShape {
 /// Check whether the source file uses Angular Router.
 /// Returns true if the file imports from `@angular/router`.
 pub fn has_router_imports(source: &str) -> bool {
-    source.contains("@angular/router")
+    source.contains(fields::fields().router_package)
 }
 
 // ---------------------------------------------------------------------------
@@ -431,22 +436,15 @@ pub fn extract_route_shape_at(
     declaring_path: Option<&Path>,
 ) -> Option<RouteShape> {
     let lexical_regions = crate::meta_util::LexicalRegions::new(source);
-    extract_route_shape_at_with_regions(source, fidelity, &lexical_regions, declaring_path)
+    extract_route_shape_with_tree(source, fidelity, &lexical_regions, declaring_path, None)
 }
 
-pub(crate) fn extract_route_shape_with_regions(
-    source: &str,
-    fidelity: Fidelity,
-    lexical_regions: &crate::meta_util::LexicalRegions,
-) -> Option<RouteShape> {
-    extract_route_shape_at_with_regions(source, fidelity, lexical_regions, None)
-}
-
-pub(crate) fn extract_route_shape_at_with_regions(
+pub(crate) fn extract_route_shape_with_tree(
     source: &str,
     _fidelity: Fidelity,
     lexical_regions: &crate::meta_util::LexicalRegions,
     declaring_path: Option<&Path>,
+    tree: Option<&tree_sitter::Tree>,
 ) -> Option<RouteShape> {
     #[cfg(test)]
     extraction_metrics::record_extraction();
@@ -454,7 +452,7 @@ pub(crate) fn extract_route_shape_at_with_regions(
     if !has_router_imports(source) {
         return None;
     }
-    let (routes, semantic_dependencies) = structured::extract(source, declaring_path);
+    let (routes, semantic_dependencies) = structured::extract(source, declaring_path, tree);
     let mut shape = RouteShape {
         routes,
         semantic_dependencies,
@@ -468,7 +466,7 @@ pub(crate) fn extract_route_shape_at_with_regions(
 }
 
 #[cfg(all(test, feature = "angular"))]
-pub(crate) use extraction_metrics::{extraction_count, reset_extraction_count};
+pub(crate) use extraction_metrics::{extraction_count, parse_count, reset_extraction_count};
 // ---------------------------------------------------------------------------
 // Expansion
 // ---------------------------------------------------------------------------

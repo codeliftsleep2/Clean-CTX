@@ -5,6 +5,30 @@ use crate::layers::meta::semantic::{
 };
 use std::path::Path;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MetadataFields {
+    pub(super) declarations: &'static str,
+    pub(super) imports: &'static str,
+    pub(super) exports: &'static str,
+    pub(super) standalone: &'static str,
+    pub(super) standalone_default_major: u32,
+}
+
+pub(super) fn metadata_fields() -> &'static MetadataFields {
+    static FIELDS: std::sync::OnceLock<MetadataFields> = std::sync::OnceLock::new();
+    FIELDS.get_or_init(|| {
+        let fields: MetadataFields = serde_json::from_str(include_str!("module_metadata/field-reference.json"))
+            .expect("valid embedded Angular module fields");
+        let mut distinct = std::collections::BTreeSet::new();
+        assert!([fields.declarations, fields.imports, fields.exports, fields.standalone]
+            .into_iter()
+            .all(|name| !name.is_empty() && distinct.insert(name)));
+        assert!(fields.standalone_default_major > 0);
+        fields
+    })
+}
+
 #[cfg(feature = "angular")]
 pub(crate) mod canonical;
 #[cfg(feature = "angular")]
@@ -12,30 +36,33 @@ pub(super) mod standalone;
 #[cfg(feature = "angular")]
 pub(crate) mod visibility;
 #[cfg(feature = "typescript")]
-pub(crate) const DECLARATION_FIELDS: &[&str] = &[
-    "declarations",
-    "imports",
-    "exports",
-    "standalone",
-    "providers",
-    "viewProviders",
-    "path",
-    "children",
-    "component",
-    "loadComponent",
-    "loadChildren",
-    "canActivate",
-    "canMatch",
-    "canDeactivate",
-    "canLoad",
-    "canActivateChild",
-    "resolve",
-    "provide",
-    "useClass",
-    "useFactory",
-    "useValue",
-    "useExisting",
-];
+pub(crate) fn declaration_fields() -> &'static [&'static str] {
+    static FIELDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    FIELDS.get_or_init(|| {
+        let route = super::routing::fields::fields();
+        let metadata = metadata_fields();
+        let mut fields = vec![
+            metadata.declarations,
+            metadata.imports,
+            metadata.exports,
+            metadata.standalone,
+            super::provider_position::Position::Ordinary.field(),
+            super::provider_position::Position::View.field(),
+            route.path,
+            route.children,
+            route.component,
+            route.lazy_component,
+            route.lazy_children,
+        ];
+        if !fields.contains(&route.providers) {
+            fields.push(route.providers);
+        }
+        fields.extend(super::route_objects::guard_profile::fields());
+        fields.extend([route.resolve, super::provider_pair_authority::token_field()]);
+        fields.extend(super::provider_pair_authority::strategy_fields());
+        fields
+    })
+}
 mod sources;
 use sources::Contributors;
 

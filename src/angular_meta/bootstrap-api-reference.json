@@ -1,0 +1,6 @@
+[
+  {"role":"application","package":"@angular/platform-browser","name":"bootstrapApplication","application_operands":{"root":0,"config":1,"config_package":"@angular/core","config_type":"ApplicationConfig","providers_field":"providers"}},
+  {"role":"merge_config","package":"@angular/core","name":"mergeApplicationConfig"},
+  {"role":"environment_providers","package":"@angular/core","name":"makeEnvironmentProviders"},
+  {"role":"dynamic_platform","package":"@angular/platform-browser-dynamic","name":"platformBrowserDynamic","returned_member":{"package":"@angular/core","receiver":"PlatformRef","method":"bootstrapModule","argument":0}}
+]

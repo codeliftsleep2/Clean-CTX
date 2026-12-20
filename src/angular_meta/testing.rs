@@ -136,7 +136,7 @@ impl TestingShape {
 pub fn is_testing_source(source: &str, path: &Path) -> bool {
     path.to_string_lossy().ends_with(".spec.ts")
         || source.contains("describe(")
-        || source.contains("TestBed")
+        || test_bed::has_receiver_signal(source)
         || source.contains("vi.fn(")
 }
 
@@ -152,11 +152,19 @@ pub(crate) fn extract_testing_shape_with_regions(
     _fidelity: Fidelity,
     lexical_regions: &LexicalRegions,
 ) -> Option<TestingShape> {
+    let observed = test_bed::observe(source, None, None, true, false);
+    shape_from_observations(source, lexical_regions, observed.summaries)
+}
+
+fn shape_from_observations(
+    source: &str,
+    lexical_regions: &LexicalRegions,
+    test_bed: Vec<String>,
+) -> Option<TestingShape> {
     let describes = collect_literal_calls(source, "describe", lexical_regions);
     let tests = collect_literal_calls(source, "it", lexical_regions);
     let describe_count = describes.len();
     let test_count = tests.len();
-    let test_bed = test_bed::summaries(source);
     let spies = extract_vitest_spies(source, lexical_regions);
     let shape = TestingShape {
         describe_count,
@@ -174,7 +182,28 @@ pub fn extract_testing_semantic_edges(source: &str, path: &Path) -> Vec<Semantic
     if !is_testing_source(source, path) {
         return Vec::new();
     }
-    let explicit = test_bed::components(source);
+    let observed = test_bed::observe(source, None, None, false, true);
+    project_testing_edges(path, observed.components)
+}
+
+pub(crate) fn evaluate_with_context<'source, 'tree>(
+    source: &'source str,
+    path: &Path,
+    lexical_regions: &LexicalRegions,
+    tree: Option<&'tree tree_sitter::Tree>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'tree>>,
+) -> (Option<TestingShape>, Vec<SemanticEdge>) {
+    if !is_testing_source(source, path) {
+        return (None, Vec::new());
+    }
+    let observed = test_bed::observe(source, tree, imports, true, true);
+    (
+        shape_from_observations(source, lexical_regions, observed.summaries),
+        project_testing_edges(path, observed.components),
+    )
+}
+
+fn project_testing_edges(path: &Path, explicit: BTreeSet<String>) -> Vec<SemanticEdge> {
     let filename = component_from_spec_path(path);
 
     let targets: Vec<String> = if explicit.is_empty() {

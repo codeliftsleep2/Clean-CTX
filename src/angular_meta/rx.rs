@@ -27,7 +27,7 @@ use crate::compression::Fidelity;
 // ---------------------------------------------------------------------------
 
 /// Every known `Φ` marker kind for RxJS constructs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum RxJsKind {
     Observable,
     Subject,
@@ -74,7 +74,7 @@ impl PhiMarker for RxJsKind {
     /// Does NOT include the trailing space.
     fn expansion(self) -> &'static str {
         match self {
-            Self::Observable => "Observable",
+            Self::Observable => reference::observable(),
             Self::Subject => "Subject",
             Self::PipeRx => "PipeRx",
             Self::Map => "Map",
@@ -168,7 +168,7 @@ impl PhiMarker for RxJsKind {
 // ---------------------------------------------------------------------------
 
 /// The kind of RxJS subject.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum SubjectKind {
     Subject,
     BehaviorSubject,
@@ -383,16 +383,7 @@ impl RxShape {
 /// Check whether the source file has RxJS imports.
 /// Returns true if the file imports from `rxjs` or `rxjs/operators`.
 pub fn has_rxjs_imports(source: &str) -> bool {
-    // Simple string-based import scan (consistent with detect.rs approach).
-    // We check for the most common RxJS import patterns.
-    source.contains("from 'rxjs'")
-        || source.contains("from \"rxjs\"")
-        || source.contains("from 'rxjs/operators'")
-        || source.contains("from \"rxjs/operators\"")
-        || source.contains("from 'rxjs/internal'")
-        || source.contains("from \"rxjs/internal\"")
-        || source.contains("from 'rxjs/ajax'")
-        || source.contains("from \"rxjs/ajax\"")
+    packages::detects(source)
 }
 
 pub(crate) fn has_rx_context_imports(source: &str) -> bool {
@@ -413,7 +404,9 @@ pub(crate) use http::tests::{
     capture_requests as capture_http_fixture_requests, compile_orders as compile_http_fixture,
 };
 mod initializers;
+pub(super) mod packages;
 mod pipes;
+pub(super) mod reference;
 
 pub use extract::extract_rx_shape;
 #[cfg(feature = "angular")]

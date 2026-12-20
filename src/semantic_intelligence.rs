@@ -7,16 +7,25 @@ pub(crate) mod catalog;
 mod native;
 mod reference;
 pub(crate) use reference::compile_reference;
+
+/// The compiler-attributed declaration receiving a JVM annotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum JvmAnnotationTarget {
+    Type,
+    Method,
+    Field,
+}
 #[cfg(any(feature = "typescript", feature = "csharp"))]
 pub(crate) mod recognition;
-#[cfg(feature = "csharp")]
-pub(crate) use native::csharp;
-#[cfg(feature = "typescript")]
-pub(crate) use native::typescript;
 #[cfg(feature = "typescript")]
 pub(crate) use native::ExactEvidence;
 #[cfg(any(feature = "typescript", feature = "csharp"))]
 pub(crate) use native::Refusal;
+#[cfg(feature = "csharp")]
+pub(crate) use native::csharp;
+#[cfg(feature = "typescript")]
+pub(crate) use native::typescript;
 
 #[cfg(feature = "typescript")]
 pub(crate) fn select_exact<'a, Identity: PartialEq + ?Sized, Proof: ?Sized>(
@@ -88,13 +97,11 @@ pub(crate) fn required_and_optional<T>(
 
 /// A written property occurrence has stricter uniqueness than a declaration
 /// proof that can be repeated by equivalent native acquisition paths.
-#[cfg(feature = "angular")]
 pub(crate) struct WrittenProperty<T> {
     value: Option<Option<T>>,
     competing: bool,
 }
 
-#[cfg(feature = "angular")]
 impl<T> Default for WrittenProperty<T> {
     fn default() -> Self {
         Self {
@@ -104,12 +111,21 @@ impl<T> Default for WrittenProperty<T> {
     }
 }
 
-#[cfg(feature = "angular")]
 impl<T> WrittenProperty<T> {
     pub(crate) fn record(&mut self, value: Option<T>) {
         self.competing |= self.value.replace(value).is_some();
     }
 
+    /// Presentation consumers may omit an unavailable or competing operand.
+    pub(crate) fn unique(self) -> Option<T> {
+        if self.competing {
+            None
+        } else {
+            self.value.flatten()
+        }
+    }
+
+    #[cfg(feature = "angular")]
     pub(crate) fn qualify(self) -> Option<Result<T, Refusal>> {
         self.value.map(|value| {
             if self.competing {

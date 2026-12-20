@@ -30,11 +30,18 @@ pub(crate) use dependencies::{
 pub(crate) struct CSharpResolvedClass {
     pub owner: String,
     pub files: Vec<String>,
-    pub raw_parts: Vec<(String, String)>,
+    pub raw_parts: Vec<CSharpClassPart>,
     pub method_ids: Vec<(String, Vec<String>)>,
     pub methods: Vec<CSharpResolvedMethod>,
     pub attributes: Vec<CSharpResolvedAttribute>,
     pub ancestry: CSharpResolution<CSharpTypeIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CSharpClassPart {
+    pub file: String,
+    pub span: CSharpSourceSpan,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,7 +208,11 @@ fn resolve_indexed_units(
             };
             for input in symbol.parts.iter().filter_map(&input_for) {
                 let part = &input.part;
-                class.raw_parts.push((part.file.clone(), input.raw_class.clone()));
+                class.raw_parts.push(CSharpClassPart {
+                    file: part.file.clone(),
+                    span: part.span,
+                    source: input.raw_class.clone(),
+                });
                 class
                     .method_ids
                     .push((part.file.clone(), input.method_ids.clone()));

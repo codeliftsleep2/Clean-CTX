@@ -11,6 +11,7 @@ pub(super) struct Reader {
     scope: crate::workspace::scope::WorkspaceScope,
     class_roles_enrolled: bool,
     members_enrolled: bool,
+    guards_enrolled: bool,
     #[cfg(feature = "csharp")]
     clr_roles_enrolled: (bool, bool),
     #[cfg(feature = "csharp")]
@@ -57,6 +58,7 @@ impl Reader {
         let scope = initial.scope.clone();
         let class_roles_enrolled = initial.active.plan.declares_classification(super::SLOT);
         let members_enrolled = initial.active.plan.member_revision().is_some();
+        let guards_enrolled = initial.active.plan.route_guard_digest().is_some();
         #[cfg(feature = "csharp")]
         let clr_roles_enrolled = (
             initial.active.plan.native_type_revision(super::super::CLR_BASE_SLOT).is_some(),
@@ -89,6 +91,7 @@ impl Reader {
             source,
             class_roles_enrolled,
             members_enrolled,
+            guards_enrolled,
             #[cfg(feature = "csharp")]
             clr_roles_enrolled,
             #[cfg(feature = "csharp")]
@@ -162,12 +165,16 @@ impl Reader {
         &self,
         owner: &str,
     ) -> Option<&crate::workspace::scope::WorkspaceScope> {
-        ((self.class_roles_enrolled || self.members_enrolled) && self.admits(owner))
+        ((self.class_roles_enrolled || self.members_enrolled || self.guards_enrolled) && self.admits(owner))
             .then_some(&self.scope)
     }
 
     pub(super) fn members_enrolled(&self) -> bool {
         self.members_enrolled
+    }
+
+    pub(super) fn guards_enrolled(&self) -> bool {
+        self.guards_enrolled
     }
 
     #[cfg(feature = "csharp")]

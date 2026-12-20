@@ -26,11 +26,45 @@ pub(crate) fn is_role_enrolled(owner: &str) -> bool {
         .is_some()
 }
 
+pub(crate) fn is_guard_enrolled(owner: &str) -> bool {
+    http::reader().is_some_and(|reader| reader.guards_enrolled() && reader.admits(owner))
+}
+
+/// Restore uses a freshly admitted plan and exact recorded witnesses. The
+/// decoded native capture and semantic configuration cannot confer admission.
+pub(crate) fn reprove_guard_snapshot(
+    loaded: &mut crate::mcp::compatibility::validator::UntrustedDurableContext,
+    path: &Path,
+    documents: Option<&crate::pcg::documents::Session>,
+) -> Result<(), crate::mcp::compatibility::validator::CompatibilityFailure> {
+    use crate::mcp::compatibility::validator::CompatibilityFailure;
+    if loaded.compatibility.semantic_config.as_ref().and_then(|identity| identity.angular.as_ref()).is_none() {
+        return Ok(());
+    }
+    let Some(owner) = path.to_str().filter(|owner| is_guard_enrolled(owner)) else {
+        return Ok(());
+    };
+    let installed = installed_role_plan(owner, documents).ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    let expected = installed.compatibility_digest().ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    let persisted = loaded.compatibility.semantic_config.as_ref()
+        .and_then(|identity| identity.angular.as_ref())
+        .and_then(|identity| identity.class_role_digest);
+    if persisted != Some(expected) {
+        return Err(CompatibilityFailure::SemanticConfigurationIncompatible);
+    }
+    let guards = installed.guards.ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    if !crate::layers::meta::semantic::SemanticDependency::recorded_current(&loaded.semantic_dependencies, &guards.dependencies) {
+        return Err(CompatibilityFailure::SemanticDependencyStale);
+    }
+    loaded.authority.angular_guard_projection = Some(guards);
+    Ok(())
+}
+
 pub(crate) fn installed_role_plan(
     owner: &str,
     documents: Option<&crate::pcg::documents::Session>,
 ) -> Option<crate::angular_meta::class_role_authority::InstalledRolePlan> {
-    use crate::angular_meta::class_role_authority::InstalledRolePlan;
+    use crate::angular_meta::class_role_authority::{InstalledProjection, InstalledRolePlan};
     let reader = http::reader()?;
     let scope = reader.projection_scope(owner)?.clone();
     let class_enrolled = reader.role_scope(owner).is_some();
@@ -73,12 +107,19 @@ pub(crate) fn installed_role_plan(
     } else {
         None
     };
-    let member = reader.members_enrolled().then(|| {
-        admit(
+    let projection_admission = std::cell::OnceCell::new();
+    let admit_projection = |available: bool| {
+        if !available {
+            return None;
+        }
+        projection_admission.get_or_init(|| admit(
             "AUTH.DECLARATIVE_FRAMEWORK_PROJECTION",
             "docs/architecture/contracts/declarative-framework-projection.md",
-            shadow.as_ref().is_some_and(|shadow| shadow.active.plan.member_revision().is_some()),
-        )
+            true,
+        )).clone()
+    };
+    let member = reader.members_enrolled().then(|| {
+        admit_projection(shadow.as_ref().is_some_and(|shadow| shadow.active.plan.member_revision().is_some()))
     });
     let (plan, dependencies) = plan.map_or_else(
         || (None, Vec::new()),
@@ -91,6 +132,11 @@ pub(crate) fn installed_role_plan(
             plan
         })
     });
+    let guards = reader.guards_enrolled().then(|| {
+        let admitted = admit_projection(shadow.as_ref().is_some_and(|shadow| shadow.active.plan.route_guard_digest().is_some()));
+        let (plan, dependencies) = admitted.map_or_else(|| (None, Vec::new()), |(plan, deps)| (Some(plan), deps));
+        InstalledProjection { owner: owner.to_owned(), plan, dependencies }
+    });
     Some(InstalledRolePlan {
         plan,
         class_enrolled,
@@ -98,11 +144,12 @@ pub(crate) fn installed_role_plan(
         scope,
         dependencies,
         member_dependencies,
+        guards,
     })
 }
 
 pub(crate) fn role_compatibility_digest(owner: &str) -> Option<Option<[u8; 32]>> {
-    use crate::angular_meta::class_role_authority::{embedded_class_role_digest, projection_digest};
+    use crate::angular_meta::class_role_authority::{embedded_class_role_digest, embedded_guard_digest, projection_digest};
     let reader = http::reader()?;
     reader.projection_scope(owner)?;
     Some(reader.pin_qualified(owner).ok().and_then(|shadow| {
@@ -116,7 +163,12 @@ pub(crate) fn role_compatibility_digest(owner: &str) -> Option<Option<[u8; 32]>>
         } else {
             crate::angular_meta::member_authority::embedded_member_digest()
         };
-        Some(projection_digest(class, member))
+        let guards = if reader.guards_enrolled() {
+            shadow.active.plan.route_guard_digest()?
+        } else {
+            embedded_guard_digest()
+        };
+        Some(projection_digest(class, member, guards))
     }))
 }
 

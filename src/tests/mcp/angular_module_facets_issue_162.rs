@@ -93,6 +93,52 @@ fn issue_162_module_facets_retains_exact_dependency_and_roundtrips() {
 }
 
 #[test]
+fn issue_192_module_competing_exports_preserve_independent_relationships() {
+    use crate::layers::meta::semantic::SemanticRelation;
+
+    let (root, state, _) = fixture();
+    let file = root.path().join("app.ts");
+    let source = "
+        import { NgModule as Mod } from '@angular/core';
+        import { Leaf } from './leaf';
+        @Mod({}) export class FeatureModule {}
+        @Mod({declarations:[Leaf], imports:[FeatureModule], exports:[Leaf], exports:[]})
+        export class AppModule {}
+    ";
+    std::fs::write(&file, source).unwrap();
+    let artifact = crate::mcp::tool_helpers::compile_source_ir_candidate(
+        file.to_str().unwrap(),
+        source,
+        crate::compression::Fidelity::High,
+        &state,
+        root.path().to_str(),
+    )
+    .unwrap();
+    let edges = artifact.semantic_edges();
+    let claims: Vec<_> = edges
+        .iter()
+        .filter(|edge| {
+            edge.subject.domain == "angular"
+                && edge.subject.entity_type == "Module"
+                && edge.subject.name == "AppModule"
+                && matches!(
+                    edge.relation,
+                    SemanticRelation::DeclaresInModule
+                        | SemanticRelation::ImportsModule
+                        | SemanticRelation::ExportsFromModule
+                )
+        })
+        .map(|edge| {
+            assert!(edge.subject.canonical.is_some() && edge.object.canonical.is_some());
+            (edge.relation, edge.object.name.as_str())
+        })
+        .collect();
+    assert_eq!(claims.len(), 2);
+    assert!(claims.contains(&(SemanticRelation::DeclaresInModule, "Leaf")));
+    assert!(claims.contains(&(SemanticRelation::ImportsModule, "FeatureModule")));
+}
+
+#[test]
 fn issue_162_module_facets_imported_spread_survives_public_composition() {
     let _serial = crate::protocol::handler_response_serial();
     let (root, state, _) = fixture();

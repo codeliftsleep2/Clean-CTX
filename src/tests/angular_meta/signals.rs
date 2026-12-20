@@ -38,12 +38,18 @@ const fromStream = interop.toSignal(stream);
 const stream = interop.toObservable(value);
 const lookalike = computed(() => 0);
 const typeOnly = toObservable(value);
+const wrongModule = core.toSignal(stream);
 function shadow(state: (n: number) => number) { const hidden = state(0); }
 class Example {
-  constructor() { this.watcher = watch(() => value()); core.effect(() => value()); }
+  constructor() { this.watcher = watch(() => value()); core.effect(() => value()); this.notRegistration = state(0); }
 }
 "#;
+    crate::work_observations_af_perf_002::reset();
     let shape = extract_signal_shape(source, Fidelity::High).unwrap();
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds,
+        1
+    );
     let facts: Vec<_> = shape
         .signals
         .iter()

@@ -22,7 +22,7 @@ use crate::ir::invocation_evidence::SourceSpan;
 // ---------------------------------------------------------------------------
 
 /// Every known `Φ` marker kind for Angular Signals constructs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum SignalKind {
     Signal,
     Computed,
@@ -166,40 +166,83 @@ impl SignalShape {
 // Detection — import gate
 // ---------------------------------------------------------------------------
 
-/// Check whether the source file uses Angular Signals.
-/// Returns true if the file imports from `@angular/core` and uses
-/// signal-related functions.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignalRecipe<'a> {
+    module: &'a str,
+    name: &'a str,
+    kind: SignalKind,
+    #[serde(default)]
+    allow_registration: bool,
+}
+
+fn signal_recipes() -> &'static std::collections::BTreeMap<&'static str, SignalRecipe<'static>> {
+    type Recipes = std::collections::BTreeMap<&'static str, SignalRecipe<'static>>;
+    static RECIPES: std::sync::OnceLock<Recipes> = std::sync::OnceLock::new();
+    RECIPES.get_or_init(|| {
+        crate::semantic_intelligence::compile_reference(
+            include_str!("signal-reference.json"),
+            |recipe: SignalRecipe<'static>| Some((recipe.name, recipe)),
+        )
+        .expect("valid embedded signal recipes")
+        .into_iter()
+        .collect()
+    })
+}
+
+/// Check the existing inexpensive import gate before acquiring syntax.
+/// Exact value binding remains necessary for the emitted marker.
 pub fn has_signal_imports(source: &str) -> bool {
-    source.contains("@angular/core")
-        && [
-            "signal",
-            "computed",
-            "effect",
-            "linkedSignal",
-            "toSignal",
-            "toObservable",
-        ]
-        .iter()
-        .any(|name| source.contains(name))
+    source.contains("@angular/core") && signal_recipes().keys().any(|name| source.contains(*name))
 }
 
 /// Extract written signal initialization and effect registration markers.
 pub fn extract_signal_shape(source: &str, _fidelity: Fidelity) -> Option<SignalShape> {
+    extract_signal_shape_with_tree(source, None, None)
+}
+
+pub(crate) fn extract_signal_shape_with_tree<'source, 'tree>(
+    source: &'source str,
+    captured_tree: Option<&'tree tree_sitter::Tree>,
+    shared: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'tree>>,
+) -> Option<SignalShape> {
     if !has_signal_imports(source) {
         return None;
     }
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&crate::compression::language::safe_typescript_language()?)
-        .ok()?;
-    let tree = parser.parse(source, None)?;
-    let root = tree.root_node();
+    if let (Some(tree), Some(imports)) = (captured_tree, shared)
+        && imports.matches(source, tree.root_node())
+    {
+        return project_signals(source, tree.root_node(), imports);
+    }
+    let local_tree = if captured_tree.is_none() {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&crate::compression::language::safe_typescript_language()?)
+            .ok()?;
+        parser.parse(source, None)
+    } else {
+        None
+    };
+    let root = captured_tree.or(local_tree.as_ref())?.root_node();
+    let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(
+        "angular-signal-presentation",
+        source,
+        root,
+    );
+    project_signals(source, root, &imports)
+}
+
+fn project_signals(
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
+) -> Option<SignalShape> {
     let mut signals = Vec::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         let children: Vec<_> = node.named_children(&mut node.walk()).collect();
         pending.extend(children.into_iter().rev());
-        if let Some(declaration) = signal_declaration(source, root, node) {
+        if let Some(declaration) = signal_declaration(source, imports, node) {
             signals.push(declaration);
         }
     }
@@ -208,7 +251,7 @@ pub fn extract_signal_shape(source: &str, _fidelity: Fidelity) -> Option<SignalS
 
 fn signal_declaration(
     source: &str,
-    root: tree_sitter::Node<'_>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     call: tree_sitter::Node<'_>,
 ) -> Option<SignalDecl> {
     if call.kind() != "call_expression"
@@ -245,24 +288,11 @@ fn signal_declaration(
     };
     let callee = call.child_by_field_name("function")?;
     let span = SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?;
-    let (module, export) = crate::ir::typescript_value_import_binding::bind_value_callee_in_tree(
-        "angular-signal-presentation",
-        source,
-        root,
-        span,
-        callee.kind() == "member_expression",
-    )?;
-    let kind = match (module.as_str(), export.as_str()) {
-        ("@angular/core", "signal") => SignalKind::Signal,
-        ("@angular/core", "computed") => SignalKind::Computed,
-        ("@angular/core", "effect") => SignalKind::SignalEffect,
-        ("@angular/core", "linkedSignal") => SignalKind::LinkedSignal,
-        ("@angular/core/rxjs-interop", "toSignal") => SignalKind::ToSignal,
-        ("@angular/core/rxjs-interop", "toObservable") => SignalKind::ToObservable,
-        _ => return None,
-    };
-    if kind != SignalKind::SignalEffect
-        && (name.is_none() || owner.kind() == "assignment_expression")
+    let (module, export) = imports.bind_callee(span, callee.kind() == "member_expression")?;
+    let recipe = signal_recipes().get(export)?;
+    if recipe.module != module
+        || (!recipe.allow_registration
+            && (name.is_none() || owner.kind() == "assignment_expression"))
     {
         return None;
     }
@@ -274,7 +304,7 @@ fn signal_declaration(
         .map(|text| text.trim().to_owned());
     Some(SignalDecl {
         name: name.unwrap_or("?").to_owned(),
-        kind,
+        kind: recipe.kind,
         type_param,
     })
 }

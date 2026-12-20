@@ -1,6 +1,25 @@
 //! Existing Angular applicability, retained separately from owned evaluation.
+use crate::angular_meta::form_shapes::FormShapeEvidence;
 use crate::compression::Fidelity;
-fn applies(context: &super::MetaLayerContext<'_>) -> Option<bool> {
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
+
+pub(super) fn operation_imports<'a>(
+    context: &super::MetaLayerContext<'a>,
+) -> Option<ValueImportIndex<'a, 'a>> {
+    let source_id = context
+        .invocation_evidence
+        .map(|view| view.source_id())
+        .or_else(|| context.path.to_str())
+        .unwrap_or("<memory>");
+    context
+        .typescript_tree
+        .map(|tree| ValueImportIndex::new(source_id, context.source, tree.root_node()))
+}
+
+fn applies<'a, 'operation>(
+    context: &super::MetaLayerContext<'a>,
+    imports: Option<&'operation ValueImportIndex<'a, 'a>>,
+) -> Option<(bool, FormShapeEvidence<'a, 'operation>)> {
     let meta_config = context
         .config
         .and_then(|config| config.meta_layers.get("angular"));
@@ -29,6 +48,12 @@ fn applies(context: &super::MetaLayerContext<'_>) -> Option<bool> {
     let formly_enabled = meta_config
         .map(|config| config.formly.enabled)
         .unwrap_or(true);
+    let mut forms = FormShapeEvidence::new(
+        context.source,
+        context.lexical_regions,
+        context.typescript_tree,
+    )
+    .with_imports(imports);
     let applicable = is_angular
         || crate::angular_meta::rx::has_rx_context_imports(context.source)
         || crate::angular_meta::ngrx::has_ngrx_imports(context.source)
@@ -36,32 +61,27 @@ fn applies(context: &super::MetaLayerContext<'_>) -> Option<bool> {
             context.source,
         )
         || crate::angular_meta::signals::has_signal_imports(context.source)
-        || reactive_forms_enabled
-            && crate::angular_meta::reactive_forms::extract_reactive_form_shape_with_regions(
-                context.source,
-                Fidelity::Low,
-                context.lexical_regions,
-            )
-            .is_some()
-        || formly_enabled
-            && crate::angular_meta::formly::extract_formly_shape_with_regions(
-                context.source,
-                Fidelity::Low,
-                context.lexical_regions,
-            )
-            .is_some()
+        || reactive_forms_enabled && forms.reactive().is_some()
+        || formly_enabled && forms.formly().is_some()
         || crate::angular_meta::routing::has_router_imports(context.source)
         || testing_enabled
             && crate::angular_meta::testing::is_testing_source(context.source, context.path);
-    applicable.then_some(is_angular)
+    applicable.then_some((is_angular, forms))
 }
 
 pub(super) fn evaluate_if_applicable(
     layer_name: &'static str,
     context: &super::MetaLayerContext<'_>,
 ) -> Option<super::MetaLayerOwnedEvaluation> {
-    applies(context).map(|is_angular| {
-        super::angular_semantic::evaluate_owned(layer_name, context, Some(is_angular))
+    let imports = operation_imports(context);
+    applies(context, imports.as_ref()).map(|(is_angular, forms)| {
+        super::angular_semantic::evaluate_owned(
+            layer_name,
+            context,
+            Some(is_angular),
+            Some(forms),
+            imports.as_ref(),
+        )
     })
 }
 
@@ -81,5 +101,5 @@ pub(crate) fn registrations_apply(
     let mut context =
         super::MetaLayerContext::new(source, path, &[], &[], fidelity, Some(config), &regions);
     context.typescript_authority = Some(authority);
-    applies(&context).is_some()
+    applies(&context, None).is_some()
 }

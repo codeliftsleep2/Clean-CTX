@@ -2,6 +2,7 @@
 use super::package_evidence::PackageExportEvidence;
 use super::{Resolution, Resolver};
 use crate::ir::invocation_evidence::SourceSpan;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 type CapturedInvocationSites = (
@@ -9,6 +10,47 @@ type CapturedInvocationSites = (
     Vec<PackageExportEvidence>,
     Vec<(usize, usize)>,
 );
+
+#[cfg(test)]
+#[path = "../../tests/ir/typescript_invocation_merge.rs"]
+mod merge_tests;
+
+/// Enrich the first matching ordinary site without overwriting established
+/// resolution or changing the ordering of competing ordinary sites.
+pub(super) fn merge_references(
+    ordinary: &mut Vec<(usize, usize, Resolution)>,
+    invocations: Vec<(usize, usize, Resolution)>,
+) {
+    let mut additions = BTreeMap::new();
+    for (start, end, resolution) in invocations {
+        let key = (start, end);
+        let index = ordinary.partition_point(|(start, end, _)| (*start, *end) < key);
+        let known = match ordinary.get_mut(index) {
+            Some((start, end, known)) if (*start, *end) == key => known,
+            _ => match additions.entry(key) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(resolution);
+                    continue;
+                }
+            },
+        };
+        if !matches!(
+            known,
+            Resolution::Resolved(_) | Resolution::Merged(_) | Resolution::Ambiguous(_)
+        ) {
+            *known = resolution;
+        }
+    }
+    if !additions.is_empty() {
+        ordinary.extend(
+            additions
+                .into_iter()
+                .map(|((start, end), value)| (start, end, value)),
+        );
+        ordinary.sort_by_key(|(start, end, _)| (*start, *end));
+    }
+}
 
 /// The grammar also uses call_expression for tagged templates. Their
 /// substitutions do not have ordinary positional argument semantics.
@@ -36,16 +78,11 @@ pub(super) fn ordinary_callee(call: tree_sitter::Node<'_>) -> Option<tree_sitter
 }
 
 fn is_angular_query_decorator(package: &str, export: &str) -> bool {
-    package == "@angular/core"
-        && matches!(
-            export,
-            "ViewChild" | "ContentChild" | "ViewChildren" | "ContentChildren"
-        )
+    crate::angular_meta::bootstrap_references::member_decorator(package, export) == Some(true)
 }
 
 fn is_angular_field_decorator(package: &str, export: &str) -> bool {
-    is_angular_query_decorator(package, export)
-        || (package == "@angular/core" && matches!(export, "Input" | "Output"))
+    crate::angular_meta::bootstrap_references::member_decorator(package, export).is_some()
 }
 
 pub(super) fn capture(

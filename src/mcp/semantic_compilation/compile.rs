@@ -110,8 +110,8 @@ pub(crate) fn compile_source_artifact_in_operation(
                     request.authorized_roots,
                     request.typescript_project,
                     (
-                        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
-                        crate::angular_meta::bootstrap_references::DEMANDED_APIS,
+                        crate::angular_meta::module_metadata::declaration_fields(),
+                        crate::angular_meta::bootstrap_references::demanded_apis(),
                     ),
                     operation.clone(),
                 );

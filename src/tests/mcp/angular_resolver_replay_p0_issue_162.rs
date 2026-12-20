@@ -27,7 +27,7 @@ fn fixture() -> (tempfile::TempDir, TypeScriptAuthority, Vec<SemanticEdge>) {
         SOURCE,
         &[p.to_path_buf()],
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
+        crate::angular_meta::module_metadata::declaration_fields(),
     );
     assert!(a.capture_current, "fixture capture: {:?}", a.disposition);
     assert_eq!(a.resolve_mappings.len(), 5);

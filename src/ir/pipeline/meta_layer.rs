@@ -32,6 +32,21 @@ impl IRPass for MetaLayerPass {
         let class_entries = class_entries(state);
         let class_captures: Vec<String> =
             class_entries.iter().map(|(_, text)| text.clone()).collect();
+        #[cfg(feature = "dotnet")]
+        let csharp_class_sites: Vec<_> = if state.query_string == crate::queries::CS_QUERY {
+            declaration_captures(state)
+                .map(|capture| {
+                    (capture.name == "class.root").then_some(
+                        crate::ir::csharp_resolution::CSharpSourceSpan {
+                            start_byte: capture.start_byte,
+                            end_byte: capture.end_byte,
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let file_provenance = state
             .canonical_path
             .clone()
@@ -128,6 +143,7 @@ impl IRPass for MetaLayerPass {
             #[cfg(feature = "dotnet")]
             {
                 context.csharp_roles = Some(&csharp_roles);
+                context.csharp_class_sites = Some(&csharp_class_sites);
             }
         }
 
@@ -188,7 +204,8 @@ impl IRPass for MetaLayerPass {
         {
             state
                 .semantic_dependencies
-                .extend(roles.dependencies.iter().chain(&roles.member_dependencies).cloned());
+                .extend(roles.dependencies.iter().chain(&roles.member_dependencies)
+                    .chain(roles.guards.iter().flat_map(|guards| &guards.dependencies)).cloned());
         }
         Ok(())
     }
@@ -240,9 +257,18 @@ fn structured_csharp_class_bases(
 }
 
 fn class_entries(state: &PassContext) -> Vec<(String, String)> {
-    state
-        .captures
-        .iter()
+    declaration_captures(state)
+        .map(|capture| {
+            (
+                capture.name.clone(),
+                crate::meta_util::class_source_from_capture(&state.source, capture).to_string(),
+            )
+        })
+        .collect()
+}
+
+fn declaration_captures(state: &PassContext) -> impl Iterator<Item = &crate::compression::capture_pipeline::CapturedNode> {
+    state.captures.iter()
         .filter(|capture| {
             matches!(
                 capture.name.as_str(),
@@ -255,13 +281,6 @@ fn class_entries(state: &PassContext) -> Vec<(String, String)> {
                     | "impl.root"
             )
         })
-        .map(|capture| {
-            (
-                capture.name.clone(),
-                crate::meta_util::class_source_from_capture(&state.source, capture).to_string(),
-            )
-        })
-        .collect()
 }
 
 fn append_marker_aliases(

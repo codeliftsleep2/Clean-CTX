@@ -23,7 +23,8 @@ pub(super) fn collect_field_annotations(body: &str) -> FieldAnnotations<'_> {
     let bytes = body.as_bytes();
     let mut cursor = 0;
 
-    while let Some(kind) = next_written_annotation(body, &mut cursor) {
+    while let Some(recipe) = next_written_annotation(body, &mut cursor) {
+        let kind = recipe.role;
         if !matches!(kind, AnnotationKind::Autowired | AnnotationKind::Value) {
             continue;
         }

@@ -1,43 +1,48 @@
 //! Conservative validator extraction for Angular Reactive Forms.
 
-use super::{ConstructionKind, ImportedForms, find_candidates, is_identifier};
-use crate::angular_meta::util::{consume_call_expression, find_matching_brace, split_top_level};
+use super::{Candidate, ConstructionKind, is_identifier, profile::profile};
+use crate::{
+    angular_meta::util::find_matching_brace,
+    meta_util::{borrow_call_expression, split_top_level_borrowed},
+    semantic_intelligence::WrittenProperty,
+};
 
-pub(super) fn validators_from_value(
-    value: &str,
-    imports: &ImportedForms,
-    builder_aliases: &[String],
-) -> Vec<String> {
+pub(super) fn validators_from_value(value: &str, candidates: &[Candidate]) -> Vec<String> {
     let trimmed = value.trim();
     if trimmed.starts_with('[') {
         let Some(close) = find_matching_brace(trimmed, '[') else {
             return Vec::new();
         };
-        let items = split_top_level(&trimmed[1..close], ',');
-        return collect_validator_list(items.into_iter().skip(1));
+        return collect_validator_list(
+            split_top_level_borrowed(&trimmed[1..close], ',')
+                .into_iter()
+                .skip(profile().validator_argument_start),
+        );
     }
-    let lexical_regions = crate::meta_util::LexicalRegions::new(trimmed);
-    let candidates = find_candidates(trimmed, imports, builder_aliases, &lexical_regions, false);
     let Some(control) = candidates
         .iter()
         .find(|candidate| candidate.kind == ConstructionKind::Control)
     else {
         return Vec::new();
     };
-    let Some((_, body)) = consume_call_expression(trimmed, control.open_paren) else {
+    let Some((_, body)) = borrow_call_expression(value, control.open_paren) else {
         return Vec::new();
     };
-    validators_from_control_body(&body)
+    validators_from_control_body(body)
 }
 
 pub(super) fn validators_from_control_body(body: &str) -> Vec<String> {
-    collect_validator_list(split_top_level(body, ',').into_iter().skip(1))
+    collect_validator_list(
+        split_top_level_borrowed(body, ',')
+            .into_iter()
+            .skip(profile().validator_argument_start),
+    )
 }
 
-fn collect_validator_list(expressions: impl Iterator<Item = String>) -> Vec<String> {
+fn collect_validator_list<'a>(expressions: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut validators = Vec::new();
     for expression in expressions {
-        collect_validator_expression(&expression, &mut validators);
+        collect_validator_expression(expression, &mut validators);
     }
     validators
 }
@@ -54,49 +59,52 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
         if !trimmed[close + 1..].trim().is_empty() {
             return;
         }
-        let mut selected = None;
-        let properties = split_top_level(&trimmed[1..close], ',');
-        for property in &properties {
+        let mut selected = WrittenProperty::default();
+        for property in split_top_level_borrowed(&trimmed[1..close], ',') {
             let property = property.trim();
             if property.starts_with("...") || property.starts_with('[') {
                 return;
             }
-            let Some((key, value)) = property.split_once(':') else {
-                if property == "validators" {
-                    return;
-                }
-                continue;
-            };
-            if matches!(key.trim(), "validators" | "'validators'" | "\"validators\"")
-                && selected.replace(value).is_some()
-            {
-                return;
+            let (key, value) = property
+                .split_once(':')
+                .map_or((property, None), |(key, value)| (key, Some(value)));
+            let key = key.trim();
+            let key = key
+                .strip_prefix('\'')
+                .and_then(|value| value.strip_suffix('\''))
+                .or_else(|| {
+                    key.strip_prefix('"')
+                        .and_then(|value| value.strip_suffix('"'))
+                })
+                .unwrap_or(key);
+            if key == profile().validator_property {
+                selected.record(value);
             }
         }
-        if let Some(value) = selected {
+        if let Some(value) = selected.unique() {
             collect_validator_expression(value, validators);
         }
         return;
     }
     if trimmed.starts_with('[') {
         if let Some(close) = find_matching_brace(trimmed, '[') {
-            for item in split_top_level(&trimmed[1..close], ',') {
-                collect_validator_expression(&item, validators);
+            for item in split_top_level_borrowed(&trimmed[1..close], ',') {
+                collect_validator_expression(item, validators);
             }
         }
         return;
     }
     if let Some(compose) = trimmed
-        .strip_prefix("Validators.compose")
+        .strip_prefix(profile().compose_prefix.as_str())
         .map(str::trim_start)
         && compose.starts_with('(')
     {
-        if let Some((_, body)) = consume_call_expression(compose, 0) {
-            collect_validator_expression(&body, validators);
+        if let Some((_, body)) = borrow_call_expression(compose, 0) {
+            collect_validator_expression(body, validators);
         }
         return;
     }
-    if let Some(rest) = trimmed.strip_prefix("Validators.") {
+    if let Some(rest) = trimmed.strip_prefix(profile().validator_prefix.as_str()) {
         let name: String = rest
             .chars()
             .take_while(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$'))

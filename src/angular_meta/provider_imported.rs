@@ -1,5 +1,5 @@
 //! Imported terminals in the shared provider pipeline. No file reads or resolver.
-use super::provider_pair_authority::{Strategy, pair_entry};
+use super::provider_pair_authority::{Strategy, select_provider};
 use super::provider_position::Position;
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
@@ -86,74 +86,34 @@ pub(super) fn project_entries_at(
         if imported_only && !occurrence.crossed {
             continue;
         }
+        let Some(selected) = select_provider(occurrence.facet) else {
+            continue;
+        };
         if strict
-            && let ExpressionValue::Object(fields) = &occurrence.facet.value
-            && fields
-                .iter()
-                .filter(|(key, _)| key == "useValue")
-                .any(|(_, value)| {
-                    matches!(
-                        value.value,
-                        ExpressionValue::Literal
-                            | ExpressionValue::Boolean(_)
-                            | ExpressionValue::StringValue(_)
-                    ) && occurrence.literal(authority, value).is_none()
-                })
+            && selected.strategy == Strategy::Value
+            && matches!(
+                selected.target.value,
+                ExpressionValue::Literal
+                    | ExpressionValue::Boolean(_)
+                    | ExpressionValue::StringValue(_)
+            )
+            && occurrence.literal(authority, selected.target).is_none()
         {
             continue;
         }
-        let Some(token) =
-            super::provider_position::registration_entry(authority, owner, occurrence)
+        let Some((token, canonical_target)) =
+            super::provider_position::registration_selected(authority, owner, occurrence, selected)
         else {
             continue;
         };
         edges.push(edge(registration, subject.clone(), token.clone()));
-        let (strategy, relation, field) = match &occurrence.facet.value {
-            ExpressionValue::Reference(_) => (
-                Some(Strategy::Class),
-                SemanticRelation::ProviderUsesClass,
-                None,
-            ),
-            ExpressionValue::Object(fields) => {
-                let Some((key, value)) = fields.iter().find(|(key, _)| {
-                    matches!(
-                        key.as_str(),
-                        "useClass" | "useFactory" | "useExisting" | "useValue"
-                    )
-                }) else {
-                    continue;
-                };
-                match key.as_str() {
-                    "useClass" => (
-                        Some(Strategy::Class),
-                        SemanticRelation::ProviderUsesClass,
-                        Some(value),
-                    ),
-                    "useFactory" => (
-                        Some(Strategy::Factory),
-                        SemanticRelation::ProviderUsesFactory,
-                        Some(value),
-                    ),
-                    "useExisting" => (
-                        Some(Strategy::Existing),
-                        SemanticRelation::ProviderUsesExisting,
-                        Some(value),
-                    ),
-                    _ => (None, SemanticRelation::ProviderUsesValue, Some(value)),
-                }
-            }
-            _ => continue,
-        };
-        if let Some(strategy) = strategy
-            && let Some((provided, target)) = pair_entry(authority, owner, occurrence, strategy)
-        {
-            edges.push(edge(relation, provided, target));
+        let relation = selected.strategy.relation();
+        if let Some(target) = canonical_target {
+            edges.push(edge(relation, token, target));
             continue;
         }
         // Only already-approved noncanonical value/callable-variable presentation.
-        let Some(value) = field else {
-            continue;
-        };
+        let value = selected.target;
         let label = occurrence
             .reference(authority, value)
             .map(|id| id.name.as_str())

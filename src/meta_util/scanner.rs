@@ -7,6 +7,12 @@
 ///
 /// Returns trimmed, non-empty segments.
 pub fn split_top_level(text: &str, delim: char) -> Vec<String> {
+    let parts = split_top_level_borrowed(text, delim);
+    parts.into_iter().map(str::to_owned).collect()
+}
+
+/// Borrow the same trimmed segments without copying the selected source.
+pub(crate) fn split_top_level_borrowed(text: &str, delim: char) -> Vec<&str> {
     let mut segments = Vec::new();
     let mut start = 0usize;
     let mut depth: i32 = 0;
@@ -28,7 +34,7 @@ pub fn split_top_level(text: &str, delim: char) -> Vec<String> {
             c if c == delim && depth == 0 => {
                 let seg = text[start..i].trim();
                 if !seg.is_empty() {
-                    segments.push(seg.to_string());
+                    segments.push(seg);
                 }
                 start = i + delim.len_utf8();
             }
@@ -37,7 +43,7 @@ pub fn split_top_level(text: &str, delim: char) -> Vec<String> {
     }
     let tail = text[start..].trim();
     if !tail.is_empty() {
-        segments.push(tail.to_string());
+        segments.push(tail);
     }
     segments
 }

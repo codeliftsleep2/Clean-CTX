@@ -1,20 +1,22 @@
 //! Exact written eager membership; shared route ownership, no activation meaning.
-use super::route_objects::{contains, unique};
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 use crate::ir::typescript_resolution::{Resolution, TypeScriptAuthority};
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
 
-#[cfg(feature = "angular")]
+#[cfg(test)]
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
+    project_selected(authority, &super::route_objects::project(authority))
+}
+
+pub(super) fn project_selected(
+    authority: &TypeScriptAuthority,
+    routes: &[super::route_objects::RouteObject<'_>],
+) -> Vec<SemanticEdge> {
     #[cfg(test)]
     super::admission_work_metrics::projection(super::admission_work_metrics::Consumer::Eager);
-    super::route_objects::project(authority)
-        .into_iter()
+    routes.iter()
         .filter_map(|route| {
-            let value = unique(route.fields, "component")?;
-            if !contains(route.object, value) {
-                return None;
-            }
+            let value = route.component?;
             let ExpressionValue::Reference(Resolution::Resolved(id)) = &value.value else {
                 return None;
             };
@@ -67,9 +69,8 @@ pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) 
 
 /// Ownership, independent of target eligibility, prevents weak fallback on refusal.
 #[cfg(feature = "angular")]
-pub(crate) fn owned_objects(authority: &TypeScriptAuthority) -> Vec<(usize, usize)> {
-    super::route_objects::project(authority)
-        .iter()
+pub(super) fn owned_objects(routes: &[super::route_objects::RouteObject<'_>]) -> Vec<(usize, usize)> {
+    routes.iter()
         .map(|route| (route.object.start, route.object.end))
         .collect()
 }

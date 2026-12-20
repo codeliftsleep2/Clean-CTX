@@ -1,5 +1,5 @@
 //! Exact written membership and key registrations; no executable eligibility.
-use super::route_objects::{contains, unique};
+use super::route_objects::contains;
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 use crate::layers::meta::resolver_registrations::{
@@ -7,7 +7,8 @@ use crate::layers::meta::resolver_registrations::{
     ResolverRegistrationOmission, ResolverRegistrations,
 };
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
-use std::collections::BTreeSet;
+use crate::semantic_intelligence::Refusal;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 pub(crate) mod replay_metrics;
 #[derive(Default)]
@@ -24,14 +25,21 @@ pub(crate) fn project(a: &TypeScriptAuthority) -> Vec<SemanticEdge> {
 
 /// One compilation/admission-local traversal produces both written projections.
 /// No result is retained across source, witness or publication generations.
-#[cfg(feature = "angular")]
+#[cfg(test)]
 pub(crate) fn project_with_registrations(a: &TypeScriptAuthority) -> ResolverProjection {
+    project_selected(a, &super::route_objects::project(a))
+}
+
+pub(super) fn project_selected(
+    a: &TypeScriptAuthority,
+    routes: &[super::route_objects::RouteObject<'_>],
+) -> ResolverProjection {
     #[cfg(test)]
     super::admission_work_metrics::resolver();
     #[cfg(test)]
     replay_metrics::projection();
     let mut result = ResolverProjection::default();
-    for route in super::route_objects::project(a) {
+    for route in routes {
         let coordinate = route.occurrence(a);
         let mut omit = |start, end, reason| {
             result
@@ -48,14 +56,8 @@ pub(crate) fn project_with_registrations(a: &TypeScriptAuthority) -> ResolverPro
                     resolver: None,
                 });
         };
-        let Some(object) = unique(route.fields, "resolve") else {
-            if route
-                .fields
-                .iter()
-                .filter(|(name, _)| name == "resolve")
-                .count()
-                > 1
-            {
+        let Ok(object) = route.resolve else {
+            if matches!(route.resolve, Err(Refusal::CompetingProof)) {
                 omit(
                     route.object.start,
                     route.object.end,
@@ -93,8 +95,12 @@ pub(crate) fn project_with_registrations(a: &TypeScriptAuthority) -> ResolverPro
             continue;
         }
         let mut targets = BTreeSet::new();
+        let mut key_counts = BTreeMap::<&str, usize>::new();
+        for (name, _) in fields {
+            *key_counts.entry(name).or_default() += 1;
+        }
         for (name, value) in fields {
-            if fields.iter().filter(|(n, _)| n == name).count() != 1 {
+            if key_counts[name.as_str()] != 1 {
                 omit(
                     value.start,
                     value.end,
@@ -210,10 +216,9 @@ pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) 
 }
 /// Field ownership is independent of duplicate/value proof; no owned downgrade.
 #[cfg(feature = "angular")]
-pub(crate) fn owned_objects(a: &TypeScriptAuthority) -> Vec<(usize, usize)> {
-    super::route_objects::project(a)
-        .iter()
-        .filter(|r| r.fields.iter().any(|(n, _)| n == "resolve"))
+pub(super) fn owned_objects(routes: &[super::route_objects::RouteObject<'_>]) -> Vec<(usize, usize)> {
+    routes.iter()
+        .filter(|route| !matches!(route.resolve, Err(Refusal::MissingProof)))
         .map(|r| (r.object.start, r.object.end))
         .collect()
 }

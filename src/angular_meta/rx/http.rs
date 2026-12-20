@@ -3,7 +3,7 @@ use super::http_profile::request_recipe;
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_this_property_binding::{ReceiverDeclaration, receiver_declaration};
 use crate::ir::typescript_type_import_binding::bind_type_reference_in_tree;
-use crate::ir::typescript_value_import_binding::bind_value_callee_in_tree;
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::http::{MethodSource, RequestRecipe};
 #[cfg(feature = "angular")]
 use crate::{
@@ -119,6 +119,7 @@ pub(super) fn origin(
     root: Node<'_>,
     field: Node<'_>,
     call: Node<'_>,
+    imports: &ValueImportIndex<'_, '_>,
 ) -> Option<String> {
     if field.kind() != "public_field_definition"
         || field
@@ -147,7 +148,7 @@ pub(super) fn origin(
                     && binding.imported_symbol_name() == "HttpClient"
             })
         }
-        ReceiverDeclaration::Field(field) => injected_client(file, source, root, field),
+        ReceiverDeclaration::Field(field) => injected_client(imports, field),
     };
     if !proved {
         return None;
@@ -247,7 +248,8 @@ fn prove_client(
                 let callee = SourceSpan::new(inject.start_byte(), inject.end_byte()).ok()?;
                 let receiver_span = SourceSpan::new(token.start_byte(), token.end_byte()).ok()?;
                 let api = authority.value_reference_at(callee)?;
-                if !public_api(authority, api, "@angular/core", "inject") {
+                let inject = crate::angular_meta::inject_reference::identity();
+                if !public_api(authority, api, inject.module, inject.name) {
                     return None;
                 }
                 (
@@ -323,13 +325,14 @@ fn request_fact(
     })
 }
 
-fn injected_client(file: &str, source: &str, root: Node<'_>, field: Node<'_>) -> bool {
+fn injected_client(imports: &ValueImportIndex<'_, '_>, field: Node<'_>) -> bool {
     let Some((inject, client)) = injection_operands(field) else {
         return false;
     };
-    binding(file, source, root, inject)
-        .is_some_and(|(package, api)| package == "@angular/core" && api == "inject")
-        && binding(file, source, root, client)
+    let identity = crate::angular_meta::inject_reference::identity();
+    binding(imports, inject)
+        .is_some_and(|(package, api)| package == identity.module && api == identity.name)
+        && binding(imports, client)
             .is_some_and(|(package, api)| package == "@angular/common/http" && api == "HttpClient")
 }
 
@@ -360,9 +363,12 @@ fn injection_operands(field: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     args.next().is_none().then_some((inject, client))
 }
 
-fn binding(file: &str, source: &str, root: Node<'_>, node: Node<'_>) -> Option<(String, String)> {
+fn binding<'source>(
+    imports: &ValueImportIndex<'source, '_>,
+    node: Node<'_>,
+) -> Option<(&'source str, &'source str)> {
     let span = SourceSpan::new(node.start_byte(), node.end_byte()).ok()?;
-    bind_value_callee_in_tree(file, source, root, span, node.kind() == "member_expression")
+    imports.bind_callee(span, node.kind() == "member_expression")
 }
 
 fn optional(node: Node<'_>) -> bool {

@@ -44,7 +44,7 @@ pub(super) fn index_definition_revisions(
         .filter(|descriptor| {
             matches!(
                 descriptor.output,
-                Output::Classification | Output::NativeTypeClassification | Output::MemberRelationships | Output::HttpEndpoint { .. }
+                Output::Classification | Output::NativeTypeClassification | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. }
             )
         })
         .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
@@ -110,6 +110,11 @@ pub(super) fn compile_package<Claim>(
             (Output::MemberRelationships, Endpoint::Invocation, Cardinality::UniquePerSlot)
                 if cfg!(feature = "typescript")
                     && descriptor.name == super::MEMBER_RELATIONSHIP_SLOT => {}
+            (Output::RouteGuardMembership(role), Endpoint::Declaration, Cardinality::UniquePerSlot)
+                if cfg!(feature = "angular") && descriptor.name == role.slot() => {}
+            (Output::JvmAnnotationClassification(target), Endpoint::Declaration, Cardinality::UniquePerSlot)
+                if cfg!(all(feature = "angular", feature = "spring_boot"))
+                    && descriptor.name == crate::spring_meta::annotations::native_role_slot(target) => {}
             (
                 Output::HttpConsumerToEndpoint(http),
                 Endpoint::Invocation,
@@ -158,6 +163,21 @@ pub(super) fn compile_package<Claim>(
             && !super::model::valid_native_type_rule(&rule)
         {
             return Err(Error::InvalidRule);
+        }
+        if matches!(descriptor.output, Output::RouteGuardMembership(_)) {
+            if rule.native_package != "@angular/router"
+                || rule.export != "Routes"
+                || !identifier(&rule.claim)
+            {
+                return Err(Error::InvalidRule);
+            }
+            endpoints.guard_fields.insert(rule.claim.clone());
+        }
+        if let Output::JvmAnnotationClassification(target) = descriptor.output {
+            let recipe = crate::spring_meta::annotations::JvmRoleRecipe::decode(&rule.claim, target)
+                .ok_or(Error::InvalidRule)?;
+            rule.claim = serde_json::to_string(&recipe).map_err(|_| Error::InvalidRule)?;
+            endpoints.jvm_roles.entry(rule.claim.clone()).or_insert(recipe);
         }
         if matches!(descriptor.output, Output::HttpEndpoint { .. }) {
             let recipe = match endpoints.recipes.entry(rule.claim.clone()) {

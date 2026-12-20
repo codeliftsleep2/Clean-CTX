@@ -93,6 +93,7 @@ pub(crate) fn parse_provided_in(arg: &str) -> Option<String> {
 }
 
 pub(crate) fn parse_module_fields(arg: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let fields = super::module_metadata::metadata_fields();
     let mut trimmed = arg.trim().to_string();
     if trimmed.starts_with('{') && trimmed.ends_with('}') {
         trimmed = trimmed[1..trimmed.len() - 1].trim().to_string();
@@ -109,9 +110,9 @@ pub(crate) fn parse_module_fields(arg: &str) -> (Vec<String>, Vec<String>, Vec<S
         let key = part[..colon].trim();
         let value = part[colon + 1..].trim();
         match key {
-            "declarations" => decl = parse_identifier_list(value),
-            "imports" => imp = parse_identifier_list(value),
-            "exports" => exp = parse_identifier_list(value),
+            key if key == fields.declarations => decl = parse_identifier_list(value),
+            key if key == fields.imports => imp = parse_identifier_list(value),
+            key if key == fields.exports => exp = parse_identifier_list(value),
             _ => {}
         }
     }

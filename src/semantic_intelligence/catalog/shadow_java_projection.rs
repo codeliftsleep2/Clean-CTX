@@ -1,6 +1,6 @@
-use super::{AnnotationObservation, AnnotationOwner, Member, MemberValue};
+use super::{AnnotationObservation, AnnotationOwner};
 use super::routes::{explicit_member_count, select_written_route_with_count};
-use crate::semantic_intelligence::catalog::Atom;
+use super::annotation::annotation_applicability;
 use crate::layers::meta::http::EndpointRecipeTarget;
 use crate::semantic_intelligence::catalog::receipt::CatalogClaimReceipt;
 use std::collections::HashMap;
@@ -10,37 +10,6 @@ type EndpointProjection<'a> = Result<
     crate::semantic_intelligence::Refusal,
 >;
 
-use crate::semantic_intelligence::recognition::Evidence;
-
-fn annotation_applicability<'a>(
-    observation: AnnotationObservation<'a>,
-    atom: &Atom,
-    mut read: impl FnMut(&str) -> Option<&'a Member>,
-) -> Evidence {
-    let mut observed_value = |member: &str, allow_default| {
-        read(member)?.eligible_value(allow_default)
-    };
-    let comparison = match atom {
-        Atom::JvmAnnotationBoolean { member, value, allow_default } => {
-            match observed_value(member, *allow_default) {
-                Some(MemberValue::Boolean(actual)) => actual == value,
-                _ => return Evidence::Unknown,
-            }
-        }
-        Atom::JvmAnnotationString { member, value, allow_default } => {
-            match observed_value(member, *allow_default) {
-                Some(MemberValue::String(actual)) => actual == value,
-                _ => return Evidence::Unknown,
-            }
-        }
-        _ => return atom.reference_applicability(Evidence::Proved, &observation.dependency.version),
-    };
-    if comparison {
-        Evidence::Proved
-    } else {
-        Evidence::Disproved
-    }
-}
 
 pub(super) fn project_endpoint<'a>(
     plan: &'a super::super::super::Plan<String>,

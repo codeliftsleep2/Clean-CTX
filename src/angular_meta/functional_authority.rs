@@ -1,6 +1,6 @@
 //! Functional DI role interpretation over retained native type/value evidence.
 use super::class_role_authority::public_api;
-use crate::ir::invocation_evidence::{InvocationOccurrence, SourceSpan, WrittenCallee};
+use crate::ir::invocation_evidence::{InvocationOccurrence, SourceSpan};
 #[cfg(feature = "angular")]
 use crate::ir::typescript_resolution::Resolution;
 use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority};
@@ -68,15 +68,10 @@ pub(super) fn project<'a>(
     call: &InvocationOccurrence,
     roles: &mut BTreeMap<&'a DeclarationId, Option<&'static str>>,
 ) -> Option<crate::layers::meta::semantic::SemanticEdge> {
-    let callee = match call.callee() {
-        WrittenCallee::Free { terminal } => *terminal,
-        WrittenCallee::Member { receiver, terminal } => {
-            SourceSpan::new(receiver.start_byte(), terminal.end_byte()).ok()?
-        }
-        _ => return None,
-    };
+    let callee = call.callee().reference_span()?;
     let api = authority.value_reference_at(callee)?;
-    if !public_api(authority, api, "@angular/core", "inject") {
+    let inject = super::inject_reference::identity();
+    if !public_api(authority, api, inject.module, inject.name) {
         return None;
     }
     let context = call.declaration_context()?;

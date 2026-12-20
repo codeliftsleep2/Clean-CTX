@@ -1,15 +1,21 @@
 //! Written lazy selection from exact shared native route-object ownership.
-use super::route_objects::{contains, unique};
+use super::route_objects::contains;
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
-#[cfg(feature = "angular")]
+#[cfg(test)]
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
+    project_selected(authority, &super::route_objects::project(authority))
+}
+
+pub(super) fn project_selected(
+    authority: &TypeScriptAuthority,
+    routes: &[super::route_objects::RouteObject<'_>],
+) -> Vec<SemanticEdge> {
     #[cfg(test)]
     super::admission_work_metrics::projection(super::admission_work_metrics::Consumer::Lazy);
-    super::route_objects::project(authority)
-        .into_iter()
+    routes.iter()
         .filter_map(|route| {
-            let value = unique(route.fields, "loadComponent")?;
+            let value = route.lazy_component.ok()?;
             if !contains(route.object, value) {
                 return None;
             }
@@ -51,10 +57,11 @@ pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) 
 /// Ownership precedes proof. Refused/duplicate/unsupported owned fields never
 /// fall back to the legacy spelling/file producer.
 #[cfg(feature = "angular")]
-pub(crate) fn owned_objects(authority: &TypeScriptAuthority) -> Vec<(usize, usize)> {
-    super::route_objects::project(authority)
-        .iter()
-        .filter(|route| route.fields.iter().any(|(name, _)| name == "loadComponent"))
+pub(super) fn owned_objects(routes: &[super::route_objects::RouteObject<'_>]) -> Vec<(usize, usize)> {
+    routes.iter()
+        .filter(|route| {
+            !matches!(route.lazy_component, Err(crate::semantic_intelligence::Refusal::MissingProof))
+        })
         .map(|route| (route.object.start, route.object.end))
         .collect()
 }

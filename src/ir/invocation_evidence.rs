@@ -132,6 +132,19 @@ pub(crate) enum WrittenCallee {
     },
 }
 
+impl WrittenCallee {
+    /// Span of a supported free or qualified invocation target.
+    pub(crate) fn reference_span(&self) -> Option<SourceSpan> {
+        match self {
+            Self::Free { terminal } => Some(*terminal),
+            Self::Member { receiver, terminal } => {
+                SourceSpan::new(receiver.start_byte(), terminal.end_byte()).ok()
+            }
+            Self::Unsupported { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeclarationContextKind {
     Callable,
@@ -376,6 +389,36 @@ impl<'a> InvocationEvidenceView<'a> {
 
     pub(crate) fn occurrences(&self) -> &[InvocationOccurrence] {
         &self.evidence.occurrences
+    }
+
+    /// Occurrences are sorted by start, with enclosing calls first on ties.
+    #[cfg(any(feature = "angular", test))]
+    pub(crate) fn outermost_at_start(&self, start: usize) -> Option<&InvocationOccurrence> {
+        let occurrences = self.occurrences();
+        let index = occurrences.partition_point(|call| call.span().start_byte() < start);
+        occurrences
+            .get(index)
+            .filter(|call| call.span().start_byte() == start)
+    }
+
+    pub(crate) fn occurrence_at_span(&self, span: SourceSpan) -> Option<&InvocationOccurrence> {
+        self.occurrences_from_span(span)
+            .first()
+            .filter(|call| call.span() == span)
+    }
+
+    fn occurrences_from_span(&self, span: SourceSpan) -> &[InvocationOccurrence] {
+        let key = |span: SourceSpan| (span.start_byte(), std::cmp::Reverse(span.end_byte()));
+        let occurrences = self.occurrences();
+        let index = occurrences.partition_point(|call| key(call.span()) < key(span));
+        &occurrences[index..]
+    }
+
+    #[cfg(feature = "typescript")]
+    pub(crate) fn unique_occurrence_at_span(&self, span: SourceSpan) -> Option<&InvocationOccurrence> {
+        let (call, rest) = self.occurrences_from_span(span).split_first()?;
+        (call.span() == span && rest.first().is_none_or(|next| next.span() != span))
+            .then_some(call)
     }
 
     pub(crate) fn slice(&self, span: SourceSpan) -> Result<&'a str, EvidenceSliceError> {

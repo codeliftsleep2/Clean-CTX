@@ -1,0 +1,7 @@
+[
+  {"field":"provide"},
+  {"field":"useClass","strategy":"Class"},
+  {"field":"useFactory","strategy":"Factory"},
+  {"field":"useValue","strategy":"Value"},
+  {"field":"useExisting","strategy":"Existing"}
+]

@@ -36,58 +36,46 @@ fn extract_feature_name(
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
 ) {
-    // Pattern: `createFeature({ name: 'featureName', ... })`
-    if let Some(idx) = source.find("createFeature({") {
+    use super::factory_profile::{Role, feature_name_property, written_pattern};
+
+    let feature = written_pattern(Role::Feature);
+    if let Some(idx) = source.find(feature) {
         // Round-11 audit: reject when the match is inside a comment/string
         // (e.g. a `// createFeature({ name: 'x' })` trailing comment).
         if lexical_regions.contains(idx) {
             return;
         }
-        let rest = &source[idx + "createFeature({".len()..];
-        if let Some(name_idx) = rest.find("name:") {
-            let after_name = &rest[name_idx + "name:".len()..];
-            let name = after_name
-                .trim_start()
-                .trim_start_matches('\'')
-                .trim_start_matches('"')
-                .split('\'')
-                .next()
-                .unwrap_or("")
-                .split('"')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if !name.is_empty() {
-                shape.feature_name = Some(name);
-                return;
-            }
+        let rest = &source[idx + feature.len()..];
+        let property = feature_name_property();
+        if let Some(name_idx) = rest.find(property)
+            && let Some(name) = written_feature_name(&rest[name_idx + property.len()..])
+        {
+            shape.feature_name = Some(name);
+            return;
         }
     }
 
-    // Pattern: `StoreModule.forFeature('featureName', ...)`
-    if let Some(idx) = source.find("StoreModule.forFeature(") {
+    let registration = written_pattern(Role::RegistrationMethod);
+    if let Some(idx) = source.find(registration) {
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(idx) {
             return;
         }
-        let rest = &source[idx + "StoreModule.forFeature(".len()..];
-        let name = rest
-            .trim_start()
-            .trim_start_matches('\'')
-            .trim_start_matches('"')
-            .split('\'')
-            .next()
-            .unwrap_or("")
-            .split('"')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if !name.is_empty() {
+        if let Some(name) = written_feature_name(&source[idx + registration.len()..]) {
             shape.feature_name = Some(name);
         }
     }
+}
+
+fn written_feature_name(source: &str) -> Option<String> {
+    let name = source
+        .trim_start()
+        .trim_start_matches('\'')
+        .trim_start_matches('"')
+        .split(['\'', '"'])
+        .next()?
+        .trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Extract action creators from `createAction(...)` calls.
@@ -104,11 +92,12 @@ fn extract_actions(
     // Multi-line aware: find each ` = createAction(` or
     // ` = createAction<` (generic form) and collect the full call body.
     let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find(" = createAction") {
+    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Action);
+    while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + " = createAction".len();
+            search_from = abs_idx + pattern.len();
             continue;
         }
         let before = &source[..abs_idx];
@@ -121,16 +110,16 @@ fn extract_actions(
         // The text between `createAction` and `(` — either empty or a
         // generic `<T>` param. `createAction(` → `(` directly;
         // `createAction<{id: string}>(` → `<{id: string}>`.
-        let after_create = &source[abs_idx + " = createAction".len()..];
+        let after_create = &source[abs_idx + pattern.len()..];
         // Skip if `createAction` is not followed by `(` (e.g. `createActionName`).
         let open_paren = match after_create.find('(') {
             Some(open) => open,
             None => {
-                search_from = abs_idx + " = createAction".len() + 1;
+                search_from = abs_idx + pattern.len() + 1;
                 continue;
             }
         };
-        let after_paren = abs_idx + " = createAction".len() + open_paren + 1;
+        let after_paren = abs_idx + pattern.len() + open_paren + 1;
         let generic_param = {
             let between = &after_create[..open_paren];
             if between.starts_with('<') {
@@ -191,12 +180,13 @@ fn extract_reducer(
     // `: createReducer(` (inside createFeature) and collect the full
     // call body (which may span multiple lines).
     let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find("createReducer(") {
+    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Reducer);
+    while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string
         // (e.g. a `// createReducer(...)` trailing comment).
         if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + "createReducer(".len();
+            search_from = abs_idx + pattern.len();
             continue;
         }
         // Reject `myCreateReducer(` / `obj.createReducer(` — the bare
@@ -206,7 +196,7 @@ fn extract_reducer(
         let prev = source[..abs_idx].chars().last();
         if let Some(c) = prev {
             if c.is_alphanumeric() || matches!(c, '_' | '$' | '.') {
-                search_from = abs_idx + "createReducer(".len();
+                search_from = abs_idx + pattern.len();
                 continue;
             }
         }
@@ -236,7 +226,7 @@ fn extract_reducer(
 
         // The match pattern is `createReducer(` — `idx` points at the `C`.
         // Advance past the `createReducer(` to collect the call body.
-        let after_start = abs_idx + "createReducer(".len();
+        let after_start = abs_idx + pattern.len();
         let (body, end_offset) =
             crate::angular_meta::util::collect_call_body(&source[after_start..]);
 
@@ -271,17 +261,19 @@ fn extract_reducer(
         let mut transitions = Vec::new();
         let mut on_search = 0;
         let body_regions = crate::meta_util::LexicalRegions::new(&body);
-        while let Some(on_idx) = body[on_search..].find("on(") {
+        let handler =
+            super::factory_profile::written_pattern(super::factory_profile::Role::ReducerHandler);
+        while let Some(on_idx) = body[on_search..].find(handler) {
             let abs_on = on_search + on_idx;
             // Round-11 audit: reject `on(` matches inside comments or
             // string literals within the reducer body (e.g. a
             // `// on(someAction)` comment inside the reducer, or an
             // `onPress(` string) — they are not real transitions.
             if body_regions.contains(abs_on) {
-                on_search = abs_on + "on(".len() + 1;
+                on_search = abs_on + handler.len() + 1;
                 continue;
             }
-            let after_on = &body[abs_on + "on(".len()..];
+            let after_on = &body[abs_on + handler.len()..];
             let (on_body, end_offset) = crate::angular_meta::util::collect_call_body(after_on);
             let arguments = crate::angular_meta::util::split_top_level(&on_body, ',');
 
@@ -298,7 +290,7 @@ fn extract_reducer(
                     state_summary: state_summary.clone(),
                 });
             }
-            on_search = abs_on + "on(".len() + end_offset;
+            on_search = abs_on + handler.len() + end_offset;
         }
 
         if !name.is_empty() {
@@ -387,11 +379,12 @@ fn extract_effects(
     // Multi-line aware: find each ` = createEffect(` and collect the
     // full call body (which may span multiple lines).
     let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find(" = createEffect(") {
+    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Effect);
+    while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + " = createEffect(".len();
+            search_from = abs_idx + pattern.len();
             continue;
         }
         let before = &source[..abs_idx];
@@ -401,20 +394,22 @@ fn extract_effects(
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
 
-        let after_start = abs_idx + " = createEffect(".len();
+        let after_start = abs_idx + pattern.len();
         let (after, end_offset) =
             crate::angular_meta::util::collect_call_body(&source[after_start..]);
 
         // Check for `{ dispatch: false }` option
-        let no_dispatch = after.contains("dispatch: false");
+        let no_dispatch = after.contains(super::factory_profile::written_dispatch_disabled());
 
         // Extract source action from `ofType(...)`.
         // Multiple actions are supported: `ofType(loadUsers, loadUsersFailed)`.
         // We take the first action as the primary source and emit one edge
         // per action via `to_graph_edges` below (`source_action` is the
         // primary; additional actions are stored in `source_actions`).
-        let source_actions: Vec<String> = if let Some(ot_idx) = after.find("ofType(") {
-            let after_ot = &after[ot_idx + "ofType(".len()..];
+        let filter =
+            super::factory_profile::written_pattern(super::factory_profile::Role::EffectActionFilter);
+        let source_actions: Vec<String> = if let Some(ot_idx) = after.find(filter) {
+            let after_ot = &after[ot_idx + filter.len()..];
             // Collect the ofType(...) body with the shared string-aware
             // primitive, then depth-split on commas (Round-8 audit).
             let (of_body, _) = crate::angular_meta::util::collect_call_body(after_ot);
@@ -545,9 +540,12 @@ fn extract_effects(
 /// variables like `u`, `users`, `result`.
 fn find_effect_map_action(effect_body: &str) -> Option<String> {
     let mut search_from = 0;
-    while let Some(idx) = effect_body[search_from..].find("map(") {
+    let transform = super::factory_profile::written_pattern(
+        super::factory_profile::Role::EffectOutputTransform,
+    );
+    while let Some(idx) = effect_body[search_from..].find(transform) {
         let abs_idx = search_from + idx;
-        let after_map = &effect_body[abs_idx + "map(".len()..];
+        let after_map = &effect_body[abs_idx + transform.len()..];
 
         // Look for `=> actionName(` or `=> actionName` in the map argument.
         if let Some(arrow_idx) = after_map.find("=> ") {
@@ -573,7 +571,7 @@ fn find_effect_map_action(effect_body: &str) -> Option<String> {
         }
 
         // Advance past this `map(` occurrence.
-        search_from = abs_idx + "map(".len() + 1;
+        search_from = abs_idx + transform.len() + 1;
     }
     None
 }

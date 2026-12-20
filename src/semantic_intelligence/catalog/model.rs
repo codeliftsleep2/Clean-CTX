@@ -95,8 +95,54 @@ pub(crate) enum Output {
     Classification,
     NativeTypeClassification,
     MemberRelationships,
+    RouteGuardMembership(RouteGuardRole),
+    JvmAnnotationClassification(crate::semantic_intelligence::JvmAnnotationTarget),
     HttpConsumerToEndpoint(HttpRelationship),
     HttpEndpoint { domain_revision: u64 },
+}
+
+/// Existing route-to-guard relation contracts. Each role owns an independent
+/// rule slot; a missing or competing recipe cannot suppress another role.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RouteGuardRole {
+    Activate,
+    Match,
+    Deactivate,
+    Load,
+    ActivateChild,
+}
+
+impl RouteGuardRole {
+    pub(crate) fn slot(self) -> &'static str {
+        match self {
+            Self::Activate => "angular:route-guard-activate",
+            Self::Match => "angular:route-guard-match",
+            Self::Deactivate => "angular:route-guard-deactivate",
+            Self::Load => "angular:route-guard-load",
+            Self::ActivateChild => "angular:route-guard-activate-child",
+        }
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) const ALL: [Self; 5] = [Self::Activate, Self::Match, Self::Deactivate, Self::Load, Self::ActivateChild];
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn relation(self) -> crate::layers::meta::semantic::SemanticRelation {
+        use crate::layers::meta::semantic::SemanticRelation;
+        match self {
+            Self::Activate => SemanticRelation::GuardedBy,
+            Self::Match => SemanticRelation::GuardedByCanMatch,
+            Self::Deactivate => SemanticRelation::GuardedByCanDeactivate,
+            Self::Load => SemanticRelation::GuardedByCanLoad,
+            Self::ActivateChild => SemanticRelation::GuardedByCanActivateChild,
+        }
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn contains_relation(relation: crate::layers::meta::semantic::SemanticRelation) -> bool {
+        Self::ALL.iter().any(|role| role.relation() == relation)
+    }
 }
 
 /// Ordered relationships emitted for an independently qualified member occurrence.
@@ -200,6 +246,7 @@ pub(crate) enum Atom {
         #[serde(default)]
         allow_default: bool,
     },
+    JvmFieldDescriptor(String),
 }
 
 impl Atom {
@@ -219,6 +266,7 @@ impl Atom {
             | Self::WrittenPresence { .. }
             | Self::JvmAnnotationBoolean { .. }
             | Self::JvmAnnotationString { .. }
+            | Self::JvmFieldDescriptor(_)
             | Self::NativeTypeIdentity
             | Self::NativeArity(_) => Evidence::Unknown,
         }
@@ -230,9 +278,23 @@ impl Atom {
         }
         match self {
             Self::NativeTypeIdentity | Self::NativeArity(_) => false,
+            Self::JvmFieldDescriptor(descriptor) => {
+                #[cfg(all(feature = "angular", feature = "spring_boot"))]
+                {
+                    matches!(output, Output::JvmAnnotationClassification(crate::semantic_intelligence::JvmAnnotationTarget::Field))
+                        && super::java_descriptor::field_descriptor_valid(descriptor)
+                }
+                #[cfg(not(all(feature = "angular", feature = "spring_boot")))]
+                {
+                    let _ = descriptor;
+                    false
+                }
+            }
             Self::JvmAnnotationBoolean { member, .. } | Self::JvmAnnotationString { member, .. } => {
-                cfg!(all(feature = "angular", feature = "csharp", feature = "java"))
+                (cfg!(all(feature = "angular", feature = "csharp", feature = "java"))
                     && matches!(output, Output::HttpEndpoint { .. })
+                    || cfg!(all(feature = "angular", feature = "spring_boot"))
+                        && matches!(output, Output::JvmAnnotationClassification(_)))
                     && !member.trim().is_empty()
             }
             Self::WrittenBoolean { .. } => output == Output::Classification,

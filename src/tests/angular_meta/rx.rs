@@ -193,6 +193,7 @@ import { Subject } from 'rxjs';
 
 export class UserService {
   refreshTrigger = new Subject<void>();
+  invalidCall = Subject<void>();
 }
 "#;
     let shape = extract_rx_shape(src, Fidelity::Medium).expect("should detect RxJS");
@@ -300,6 +301,10 @@ export class UserService {
     assert_eq!(shape.pipes[0].operators[1].operator_name, "map");
     assert_eq!(shape.pipes[0].operators[2].operator_name, "catchError");
     assert_eq!(shape.pipes[0].operators[3].operator_name, "shareReplay");
+    assert_eq!(
+        shape.pipes[0].operators.iter().map(|operator| operator.kind).collect::<Vec<_>>(),
+        [RxJsKind::Map, RxJsKind::Map, RxJsKind::Catch, RxJsKind::Share]
+    );
 }
 
 // ── Round-3 audit: pipe owner must be the bare field name, not the

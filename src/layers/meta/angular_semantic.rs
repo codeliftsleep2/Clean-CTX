@@ -217,123 +217,89 @@ pub(super) fn extract_non_testing_edges(
         );
     }
 
-    let ngrx_shape = match evidence.ngrx {
-        Some(shape) => shape.cloned(),
-        None => evidence.lexical_regions.map_or_else(
-            || crate::angular_meta::ngrx::extract_ngrx_shape(source, fidelity),
-            |regions| {
-                crate::angular_meta::ngrx::extract_ngrx_shape_with_regions(
-                    source, fidelity, regions,
-                )
-            },
-        ),
-    };
-    if meta_config.map(|value| value.ngrx.enabled).unwrap_or(true)
-        && let Some(shape) = ngrx_shape
-    {
-        edges.extend(
-            evidence
-                .ngrx_edges
-                .map_or_else(|| shape.to_ngrx_semantic_edges(), |edges| edges.to_vec()),
-        );
+    if meta_config.is_none_or(|value| value.ngrx.enabled) {
+        let extracted;
+        let shape = match evidence.ngrx {
+            Some(shape) => shape,
+            None => {
+                extracted = evidence.lexical_regions.map_or_else(
+                    || crate::angular_meta::ngrx::extract_ngrx_shape(source, fidelity),
+                    |regions| {
+                        crate::angular_meta::ngrx::extract_ngrx_shape_with_regions(
+                            source, fidelity, regions,
+                        )
+                    },
+                );
+                extracted.as_ref()
+            }
+        };
+        if let Some(shape) = shape {
+            match evidence.ngrx_edges {
+                Some(precomputed) => edges.extend_from_slice(precomputed),
+                None => edges.extend(shape.to_ngrx_semantic_edges()),
+            }
+        }
     }
-    let routing_shape = match evidence.routing {
-        Some(shape) => shape.cloned(),
-        None => evidence.lexical_regions.map_or_else(
-            || {
-                crate::angular_meta::routing::extract_route_shape_at(
-                    source,
-                    fidelity,
-                    declaring_path,
-                )
-            },
-            |regions| {
-                crate::angular_meta::routing::extract_route_shape_at_with_regions(
-                    source,
-                    fidelity,
-                    regions,
-                    declaring_path,
-                )
-            },
-        ),
+    let routing_enabled = meta_config.is_none_or(|value| value.routing.enabled);
+    let extracted_route;
+    let routing_shape = match (routing_enabled, evidence.routing) {
+        (false, _) => None,
+        (true, Some(shape)) => shape,
+        (true, None) => {
+            let local_regions;
+            let regions = match evidence.lexical_regions {
+                Some(regions) => regions,
+                None => {
+                    local_regions = crate::meta_util::LexicalRegions::new(source);
+                    &local_regions
+                }
+            };
+            extracted_route = crate::angular_meta::routing::extract_route_shape_with_tree(
+                source,
+                fidelity,
+                regions,
+                declaring_path,
+                evidence.typescript_tree,
+            );
+            extracted_route.as_ref()
+        }
     };
-    let routing_enabled = meta_config
-        .map(|value| value.routing.enabled)
-        .unwrap_or(true);
+    let guards = evidence.installed_roles.and_then(|roles| roles.guards.as_ref());
+    #[cfg(feature = "typescript")]
+    let routes = evidence.typescript_authority.map_or_else(Default::default, |authority| {
+        crate::angular_meta::route_objects::compile_routes(
+            authority,
+            routing_enabled,
+            routing_shape.is_some(),
+            guards,
+        )
+    });
     if routing_enabled && let Some(shape) = routing_shape {
         #[cfg(feature = "typescript")]
-        let owned = evidence
-            .typescript_authority
-            .map(crate::angular_meta::route_components::owned_objects)
-            .unwrap_or_default();
-        #[cfg(not(feature = "typescript"))]
-        let owned = Vec::new();
-        #[cfg(feature = "typescript")]
-        let lazy_owned = evidence
-            .typescript_authority
-            .map(crate::angular_meta::route_lazy_components::owned_objects)
-            .unwrap_or_default();
-        #[cfg(not(feature = "typescript"))]
-        let lazy_owned = Vec::new();
-        #[cfg(feature = "typescript")]
-        let children_owned = evidence
-            .typescript_authority
-            .map(crate::angular_meta::route_load_children::owned_objects)
-            .unwrap_or_default();
-        #[cfg(not(feature = "typescript"))]
-        let children_owned = Vec::new();
-        #[cfg(feature = "typescript")]
-        let guard_owned = evidence
-            .typescript_authority
-            .map(crate::angular_meta::route_guards::owned_objects)
-            .unwrap_or_default();
-        #[cfg(not(feature = "typescript"))]
-        let guard_owned = Vec::new();
-        #[cfg(feature = "typescript")]
-        let kinds_owned = evidence
-            .typescript_authority
-            .map(crate::angular_meta::route_guards::owned_kinds)
-            .unwrap_or_default();
-        #[cfg(not(feature = "typescript"))]
-        let kinds_owned = Vec::new();
-        #[cfg(feature = "typescript")]
-        let resolver_owned = evidence
-            .typescript_authority
-            .map(crate::angular_meta::route_resolvers::owned_objects)
-            .unwrap_or_default();
-        #[cfg(not(feature = "typescript"))]
-        let resolver_owned = Vec::new();
         edges.extend(shape.to_semantic_edges_resolver_ownership(
-            &owned,
-            &lazy_owned,
-            &children_owned,
-            &guard_owned,
-            &kinds_owned,
-            &resolver_owned,
-        ));
+            &routes.eager_owned,
+            &routes.lazy_owned,
+            &routes.children_owned,
+            &routes.guard_owned,
+            &routes.kinds_owned,
+            &routes.resolver_owned,
+        ).into_iter().filter(|edge| guards.is_none() || !crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)));
+        #[cfg(not(feature = "typescript"))]
+        edges.extend(shape.to_semantic_edges_resolver_ownership(&[], &[], &[], &[], &[], &[]));
     }
 
     #[cfg(feature = "typescript")]
-    if routing_enabled && let Some(authority) = evidence.typescript_authority {
-        let resolver_projection =
-            crate::angular_meta::route_resolvers::project_with_registrations(authority);
-        edges.extend(resolver_projection.edges);
+    if let Some(registrations) = routes.registrations {
+        edges.extend(routes.routing_edges);
         if let Some(output) = evidence.resolver_registrations {
-            *output = Some(resolver_projection.registrations);
+            *output = Some(registrations);
         }
-        edges.extend(crate::angular_meta::route_guards::project(authority));
-        edges.extend(crate::angular_meta::route_guards::project_kinds(authority));
-        edges.extend(crate::angular_meta::route_load_children::project(authority));
-        edges.extend(crate::angular_meta::route_components::project(authority));
-        edges.extend(crate::angular_meta::route_lazy_components::project(
-            authority,
-        ));
     }
 
     #[cfg(feature = "typescript")]
     if let Some(authority) = evidence.typescript_authority {
         edges.extend(crate::angular_meta::config_composition::project(authority));
-        edges.extend(crate::angular_meta::route_providers::project(authority));
+        edges.extend(routes.provider_edges);
         edges.extend(crate::angular_meta::bootstrap_references::project(
             authority,
         ));
@@ -349,13 +315,16 @@ pub(super) fn evaluate(
     context: &super::MetaLayerContext<'_>,
     precomputed_angular: Option<bool>,
 ) -> super::MetaLayerEvaluation {
-    evaluate_owned(layer_name, context, precomputed_angular).evaluation
+    let imports = super::angular_applicability::operation_imports(context);
+    evaluate_owned(layer_name, context, precomputed_angular, None, imports.as_ref()).evaluation
 }
 
-pub(super) fn evaluate_owned(
+pub(super) fn evaluate_owned<'a, 'operation>(
     layer_name: &'static str,
-    context: &super::MetaLayerContext<'_>,
+    context: &super::MetaLayerContext<'a>,
     precomputed_angular: Option<bool>,
+    forms: Option<crate::angular_meta::form_shapes::FormShapeEvidence<'a, 'operation>>,
+    imports: Option<&'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'a>>,
 ) -> super::MetaLayerOwnedEvaluation {
     let meta_config = context
         .config
@@ -390,9 +359,10 @@ pub(super) fn evaluate_owned(
                                 invocations,
                                 context.ngrx_selector_declarations.unwrap_or(&[]),
                                 context.angular_initializers.unwrap_or(&[]),
-                                &context.path.to_string_lossy(),
+                                invocations.source_id(),
                                 context.source,
                                 context.typescript_tree,
+                                imports,
                             )
                         },
                     );
@@ -403,6 +373,7 @@ pub(super) fn evaluate_owned(
                             context.angular_initializers.unwrap_or(&[]),
                             &context.path.to_string_lossy(),
                             context.source,
+                            context.typescript_tree,
                         );
                     }
                     semantic_shape
@@ -432,16 +403,20 @@ pub(super) fn evaluate_owned(
         .unwrap_or(true);
     let routing_shape = routing_enabled
         .then(|| {
-            crate::angular_meta::routing::extract_route_shape_at_with_regions(
+            crate::angular_meta::routing::extract_route_shape_with_tree(
                 context.source,
                 context.fidelity,
                 context.lexical_regions,
                 Some(context.path),
+                context.typescript_tree,
             )
         })
         .flatten();
     #[cfg(feature = "csharp")]
     let mut http_requests = Vec::new();
+    let (testing_shape, testing_edges) = if meta_config.map(|config| config.testing.enabled).unwrap_or(true) {
+        crate::angular_meta::testing::evaluate_with_context(context.source, context.path, context.lexical_regions, context.typescript_tree, imports)
+    } else { (None, Vec::new()) };
     let block =
         crate::angular_meta::run_meta_layer_with_config_path_regions_and_evidence(
             context.source,
@@ -459,6 +434,8 @@ pub(super) fn evaluate_owned(
                     context.lexical_regions,
                     view,
                     context.typescript_tree,
+                    imports,
+                    meta_config.is_none_or(|config| config.rxjs.enabled),
                     demand_http
                         .then_some(context.typescript_authority).flatten(),
                     |fact| {
@@ -486,10 +463,14 @@ pub(super) fn evaluate_owned(
                     },
                 )
                 }),
-                ngrx: Some(ngrx_shape.clone()),
-                routing: Some(routing_shape.clone()),
+                ngrx: Some(ngrx_shape.as_ref()),
+                routing: Some(routing_shape.as_ref()),
                 is_angular: precomputed_angular,
                 initializers: context.angular_initializers,
+                typescript_tree: context.typescript_tree,
+                imports,
+                testing: Some(testing_shape),
+                forms: Some(forms.unwrap_or_else(|| crate::angular_meta::form_shapes::FormShapeEvidence::new(context.source, context.lexical_regions, context.typescript_tree).with_imports(imports))),
             },
         );
     let output = block
@@ -531,16 +512,20 @@ pub(super) fn evaluate_owned(
     );
     if ngrx_enabled {
         semantic_edges = crate::angular_meta::ngrx::action_imports::refine_candidates(
-            &context.path.to_string_lossy(),
+            context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
             context.source,
             semantic_edges,
             context.ngrx_class_actions.unwrap_or(&[]),
+            context.typescript_tree,
+            imports,
         );
         if let Some(shape) = ngrx_shape.as_ref() {
             semantic_edges.extend(crate::angular_meta::ngrx::direct_imports::candidates(
-                &context.path.to_string_lossy(),
+                context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
                 context.source,
                 shape,
+                context.typescript_tree,
+                imports,
             ));
         }
         semantic_edges.extend(
@@ -564,23 +549,15 @@ pub(super) fn evaluate_owned(
             }
         }
         semantic_edges.extend(crate::angular_meta::ngrx::object_actions::evidence(
-            &context.path.to_string_lossy(),
+            context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
             context.source,
+            context.typescript_tree,
+            imports,
         ));
     }
-    if meta_config
-        .map(|config| config.testing.enabled)
-        .unwrap_or(true)
-    {
-        semantic_edges.extend(
-            crate::angular_meta::testing::extract_testing_semantic_edges(
-                context.source,
-                context.path,
-            ),
-        );
-    }
+    semantic_edges.extend(testing_edges);
     let mut semantic_dependencies = routing_shape
-        .map(|shape| shape.semantic_dependencies.clone())
+        .map(|shape| shape.semantic_dependencies)
         .unwrap_or_default();
     semantic_dependencies.extend(module_dependencies);
     if ngrx_enabled
@@ -591,6 +568,7 @@ pub(super) fn evaluate_owned(
         semantic_dependencies.extend(crate::angular_meta::ngrx::object_actions::dependencies(
             &context.path.to_string_lossy(),
             context.source,
+            context.typescript_tree,
         ));
     }
     #[cfg(feature = "typescript")]

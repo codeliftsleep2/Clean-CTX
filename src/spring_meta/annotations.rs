@@ -17,6 +17,8 @@ use crate::spring_meta::markers::{
 
 mod capture;
 mod fields;
+mod recipe;
+pub(crate) use recipe::{JvmProjection, JvmRoleRecipe};
 pub(crate) use capture::Capture;
 use fields::{FieldAnnotations, collect_field_annotations};
 
@@ -102,7 +104,7 @@ pub(crate) fn project_annotations(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AnnotationKind {
     RestController,
@@ -125,7 +127,7 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
     let len = bytes.len();
     let mut i = 0;
 
-    while let Some(kind) = next_written_annotation(head, &mut i) {
+    while let Some(recipe) = next_written_annotation(head, &mut i) {
         while i < len && (bytes[i] == b' ' || bytes[i] == b'\t' || bytes[i] == b'\n') {
             i += 1;
         }
@@ -140,7 +142,8 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
         }
         annotations.push(Annotation {
             arg,
-            kind,
+            kind: recipe.role,
+            projection: recipe.projection,
             request_mappings: Default::default(),
         });
     }
@@ -152,6 +155,7 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
 pub(crate) struct Annotation<'a> {
     pub(crate) arg: &'a str,
     pub(crate) kind: AnnotationKind,
+    pub(super) projection: Option<JvmProjection>,
     request_mappings: std::cell::OnceCell<Vec<RequestMappingMapping>>,
 }
 
@@ -170,7 +174,7 @@ impl Annotation<'_> {
     }
 }
 
-fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<AnnotationKind> {
+fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<JvmRoleRecipe> {
     let bytes = source.as_bytes();
     while let Some(offset) = bytes.get(*cursor..)?.iter().position(|&byte| byte == b'@') {
         let start = *cursor + offset + 1;
@@ -188,10 +192,11 @@ fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<Annotatio
     None
 }
 
-fn classify_annotation(name: &str) -> AnnotationKind {
-    annotation_profile()
-        .get(name)
-        .map_or(AnnotationKind::Other, |row| row.kind)
+fn classify_annotation(name: &str) -> JvmRoleRecipe {
+    annotation_profile().get(name).map_or(
+        JvmRoleRecipe { role: AnnotationKind::Other, projection: None },
+        |row| JvmRoleRecipe { role: row.kind, projection: row.native.as_ref().and_then(|native| native.projection) },
+    )
 }
 
 pub(super) fn annotation_patterns(strong: bool) -> impl Iterator<Item = &'static str> {
@@ -206,6 +211,36 @@ struct WrittenAnnotation<'a> {
     pattern: &'a str,
     strong: bool,
     kind: AnnotationKind,
+    #[serde(borrow)]
+    native: Option<NativeAnnotation<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeAnnotation<'a> {
+    artifact: &'a str,
+    annotation: &'a str,
+    target: crate::semantic_intelligence::JvmAnnotationTarget,
+    projection: Option<JvmProjection>,
+}
+
+#[cfg(any(feature = "typescript", feature = "csharp"))]
+pub(crate) fn native_role_slot(target: crate::semantic_intelligence::JvmAnnotationTarget) -> &'static str {
+    use crate::semantic_intelligence::JvmAnnotationTarget;
+    match target {
+        JvmAnnotationTarget::Type => "spring:annotation-type",
+        JvmAnnotationTarget::Method => "spring:annotation-method",
+        JvmAnnotationTarget::Field => "spring:annotation-field",
+    }
+}
+
+pub(crate) fn native_role_allowed(kind: AnnotationKind, target: crate::semantic_intelligence::JvmAnnotationTarget) -> bool {
+    use crate::semantic_intelligence::JvmAnnotationTarget;
+    match target {
+        JvmAnnotationTarget::Type => matches!(kind, AnnotationKind::RestController | AnnotationKind::Controller | AnnotationKind::Service | AnnotationKind::Repository | AnnotationKind::Configuration | AnnotationKind::ConfigurationProperties),
+        JvmAnnotationTarget::Method => kind == AnnotationKind::Bean,
+        JvmAnnotationTarget::Field => matches!(kind, AnnotationKind::Autowired | AnnotationKind::Value),
+    }
 }
 
 type AnnotationProfile = std::collections::BTreeMap<&'static str, WrittenAnnotation<'static>>;
@@ -217,7 +252,15 @@ fn annotation_profile() -> &'static AnnotationProfile {
             include_str!("annotations/written-reference.json"),
             |row: WrittenAnnotation<'static>| {
                 let name = row.pattern.strip_prefix('@')?;
-                Some((name.strip_suffix('(').unwrap_or(name), row))
+                let name = name.strip_suffix('(').unwrap_or(name);
+                if let Some(native) = &row.native
+                    && (native.artifact.is_empty()
+                        || native.annotation.rsplit('.').next() != Some(name)
+                        || !(JvmRoleRecipe { role: row.kind, projection: native.projection }).valid_for(native.target))
+                {
+                    return None;
+                }
+                Some((name, row))
             },
         )
         .expect("valid written Spring annotation reference profile")
@@ -225,6 +268,12 @@ fn annotation_profile() -> &'static AnnotationProfile {
         .collect()
     })
 }
+
+#[cfg(all(feature = "angular", feature = "spring_boot"))]
+#[path = "annotations/native_profile.rs"]
+mod native_profile;
+#[cfg(all(feature = "angular", feature = "spring_boot"))]
+pub(crate) use native_profile::native_role_plan;
 
 fn decode_verb_mappings(method: Method, arguments: &str) -> Vec<RequestMappingMapping> {
     let mut mappings = Vec::new();
@@ -282,7 +331,7 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
 
 fn visit_method_annotations<'a>(
     body: &'a str,
-    mut visit: impl FnMut(&'a str, AnnotationKind, &'a str),
+    mut visit: impl FnMut(&'a str, JvmRoleRecipe, &'a str),
 ) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| {
@@ -293,8 +342,8 @@ fn visit_method_annotations<'a>(
     let len = bytes.len();
     let mut i = 0;
 
-    while let Some(kind) = next_written_annotation(body, &mut i) {
-        if matches!(kind, AnnotationKind::Bean | AnnotationKind::Verb(_)) {
+    while let Some(recipe) = next_written_annotation(body, &mut i) {
+        if recipe.projects_bean() || matches!(recipe.role, AnnotationKind::Verb(_)) {
             // Extract annotation arguments
             let mut arg = "";
             if i < len && bytes[i] == b'(' {
@@ -343,7 +392,7 @@ fn visit_method_annotations<'a>(
                         }
                         let method_name = body[j..name_end].trim();
                         if !method_name.is_empty() {
-                            visit(method_name, kind, arg);
+                            visit(method_name, recipe, arg);
                         }
                         break;
                     }
@@ -392,7 +441,7 @@ pub(crate) fn find_class_body_open(raw: &str) -> Option<usize> {
     None
 }
 
-fn written_class_head(raw: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn written_class_head(raw: &str) -> Option<(&str, Option<&str>)> {
     let mut annotation_head = None;
     for (keyword, delimiter) in [("class ", '<'), ("interface ", '<'), ("record ", '(')] {
         let Some((head, after)) = raw.split_once(keyword) else {

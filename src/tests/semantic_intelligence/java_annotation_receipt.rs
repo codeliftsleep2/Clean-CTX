@@ -399,6 +399,7 @@ fn issue_192_java_annotation_receipt_requires_unique_span_and_classpath_origin()
             end: 24,
             binary_type: "Orders".into(),
             name: "service".into(),
+            descriptor: None,
         }))
     );
     assert!(Capture::decode(&format!("{version_six}{field_row}{type_row}")).is_none());

@@ -5,6 +5,79 @@ use crate::ir::typescript_resolution::Resolution;
 use crate::layers::meta::semantic::SemanticRelation;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[test]
+fn issue_192_route_consumers_share_one_native_object_selection() {
+    use crate::compression::Fidelity;
+    use crate::mcp::semantic_compilation::compile::{CompilationRequest, compile_source_artifact};
+    let (root, config) = setup("direct");
+    let path = root.path().join("one.ts");
+    let source = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace(
+            "path:'controls',component:",
+            "path:'controls',canMatch:[Gate],resolve:{data:Gate},component:",
+        );
+    std::fs::write(&path, &source).unwrap();
+    let file = path.to_str().unwrap();
+    crate::work_observations_af_perf_002::reset();
+    let artifact = compile_source_artifact(CompilationRequest {
+        file_path: file,
+        source: &source,
+        fidelity: Fidelity::High,
+        config: &config,
+        authorized_roots: &[root.path().to_path_buf()],
+        typescript_project: None,
+        focus: None,
+        skip_set: None,
+        path_alias: file,
+        previous_version: 0,
+        canonical_owner: file,
+        #[cfg(feature = "csharp")]
+        csharp_authority: None,
+    })
+    .unwrap();
+    let work = crate::work_observations_af_perf_002::snapshot();
+    let native = artifact.typescript_authority();
+    assert_eq!(work.root_facets, native.declaration_facets.len());
+    for relation in [
+        SemanticRelation::GuardedBy,
+        SemanticRelation::GuardedByCanMatch,
+        SemanticRelation::ResolvedBy,
+        SemanticRelation::RouteMapsTo,
+        SemanticRelation::LoadsChildren,
+        SemanticRelation::RegistersProvider,
+    ] {
+        assert!(
+            artifact.semantic_edges().iter().any(|edge| {
+                edge.relation == relation
+                    && edge.subject.canonical.is_some()
+                    && edge.object.canonical.is_some()
+            }),
+            "missing qualified route relationship {relation:?}"
+        );
+    }
+    let qualified_routes: Vec<_> = artifact
+        .semantic_edges()
+        .iter()
+        .filter(|edge| {
+            edge.subject.entity_type == "Route"
+                && edge.subject.canonical.is_some()
+                && edge.object.canonical.is_some()
+        })
+        .cloned()
+        .collect();
+    crate::work_observations_af_perf_002::reset();
+    assert!(native.admits_relation_evidence(&qualified_routes));
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().root_facets,
+        native.declaration_facets.len(),
+    );
+    crate::work_observations_af_perf_002::reset();
+    assert!(native.admits_relation_evidence(&[]));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().root_facets, 0);
+}
+
 type Row = (String, String, String, String);
 fn key(p: &std::path::Path) -> String {
     crate::dictionary::path::canonical_identity_key(&p.to_string_lossy())

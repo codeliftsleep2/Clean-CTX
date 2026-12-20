@@ -6,6 +6,8 @@ use crate::layers::meta::canonical_endpoint::{CanonicalEndpoint, InvocationOccur
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
+    let (package, export) = super::bootstrap_references::BootstrapApi::DynamicPlatform.identity();
+    let member = super::bootstrap_references::dynamic_platform_member();
     authority
         .declared_return_members
         .iter()
@@ -16,18 +18,18 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
             if !super::class_role_authority::public_entry_api(
                 authority,
                 &proof.factory,
-                "@angular/platform-browser-dynamic",
-                "@angular/platform-browser-dynamic",
-                "platformBrowserDynamic",
+                package,
+                package,
+                export,
                 Namespace::Value,
             ) || !super::class_role_authority::public_entry_api(
                 authority,
                 &proof.receiver,
-                "@angular/core",
-                "@angular/core",
-                "PlatformRef",
+                member.package,
+                member.package,
+                member.receiver,
                 Namespace::Type,
-            ) || proof.method.name != "bootstrapModule"
+            ) || proof.method.name != member.method
             {
                 return None;
             }
@@ -39,7 +41,7 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
             let ExpressionValue::Call(_, args) = &facet.expression.value else {
                 return None;
             };
-            let id = super::bootstrap_references::target(authority, args, 0)?;
+            let id = super::bootstrap_references::target(authority, args, member.argument)?;
             if !super::bootstrap_references::native_class(
                 authority,
                 id,
@@ -47,7 +49,7 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
             ) {
                 return None;
             }
-            let mut subject = EntityRef::new("angular", "ApplicationBootstrap", "bootstrapModule")
+            let mut subject = EntityRef::new("angular", "ApplicationBootstrap", member.method)
                 .with_file(proof.source.to_string_lossy().into_owned());
             subject.canonical = Some(CanonicalEndpoint::InvocationOccurrence {
                 invocation_occurrence: InvocationOccurrence {

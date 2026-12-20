@@ -74,6 +74,76 @@ fn render(body: &str, fidelity: Fidelity) -> String {
 }
 
 #[test]
+fn issue_192_reactive_nested_selection_reuses_written_candidate_sets() {
+    let source = r#"
+import { FormGroup, FormArray, FormControl, Validators } from '@angular/forms';
+const form = new FormGroup({
+    account: new FormGroup({name: ['', Validators.required]}),
+    tags: new FormArray([new FormGroup({label: new FormControl('', Validators.required)})]),
+    email: new FormControl('', {validators: [Validators.email]})
+});
+"#;
+    crate::work_observations_af_perf_002::reset();
+    let output = extract_reactive_form_shape(source, Fidelity::High)
+        .unwrap()
+        .render(Fidelity::High);
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert!(
+        output.contains("Φform:form ctrls=[account,tags,email]"),
+        "{output}"
+    );
+    assert!(output.contains("Φform:account ctrls=[name]"), "{output}");
+    assert!(output.contains("Φarray:tags ctrls=[label]"), "{output}");
+    assert!(output.contains("Φvalidator:name → [required]"), "{output}");
+    assert!(output.contains("Φvalidator:email → [email]"), "{output}");
+    assert_eq!(counts.reactive_form_candidate_selections, 0);
+    assert_eq!(counts.reactive_form_native_field_selections, 5);
+    assert_eq!(counts.typescript_value_import_index_builds, 1);
+    let recovery = format!("{source}\nconst incomplete = ;");
+    crate::work_observations_af_perf_002::reset();
+    assert_eq!(
+        extract_reactive_form_shape(&recovery, Fidelity::High)
+            .unwrap()
+            .render(Fidelity::High),
+        output
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().reactive_form_candidate_selections,
+        6
+    );
+}
+
+#[test]
+fn issue_192_reactive_nested_native_binding_refuses_shadow_and_reuses_receiver_proof() {
+    let source = r#"
+import { FormGroup, FormGroup as Alias, FormBuilder } from '@angular/forms';
+function local(FormGroup: any) {
+    const form = new Alias({foreign: new FormGroup({hidden: ['']}), actual: new Alias({shown: ['']})});
+}
+class Example {
+    constructor(private fb: FormBuilder) {}
+    form = this.fb.group({ group: (this.fb.group({ name: this.fb.control('') }) as any),
+      array: this.fb.array([this.fb.group({ item: this.fb.control('') })]) });
+}
+"#;
+    crate::work_observations_af_perf_002::reset();
+    let rendered = extract_reactive_form_shape(source, Fidelity::High)
+        .unwrap()
+        .render(Fidelity::High);
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert!(rendered.contains("Φcontrol:foreign"), "{rendered}");
+    assert!(!rendered.contains("hidden"), "{rendered}");
+    assert!(
+        rendered.contains("Φform:actual ctrls=[shown]"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Φform:group ctrls=[name]"), "{rendered}");
+    assert!(rendered.contains("Φarray:array ctrls=[item]"), "{rendered}");
+    assert_eq!(counts.reactive_form_candidate_selections, 0);
+    assert_eq!(counts.reactive_form_native_receiver_checks, 1);
+}
+
+#[test]
 fn red_m1_empty_initializer_merges_into_populated_form() {
     let output = render(
         "form: FormGroup = new FormGroup({});\n\

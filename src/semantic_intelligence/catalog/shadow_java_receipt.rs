@@ -97,9 +97,7 @@ fn hash_valid(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-#[path = "shadow_java_descriptor.rs"]
-mod descriptor;
-use descriptor::descriptor_valid;
+use crate::semantic_intelligence::catalog::java_descriptor::{descriptor_valid, field_descriptor_valid};
 
 fn witness(path: &str, hash: &str) -> Option<crate::layers::meta::semantic::SemanticDependency> {
     let path = decode_text(path)?;
@@ -311,7 +309,7 @@ impl Capture {
         let header = rows.next()?;
         let [
             "schema",
-            schema @ ("5" | "6"),
+            schema @ ("5" | "6" | "7"),
             compiler,
             release,
             demand_hash,
@@ -470,18 +468,25 @@ impl Capture {
                         binary_type,
                     }));
                 }
-                ["field", annotation_start, start, end, owner, name] if *schema == "6" => {
+                ["field", annotation_start, start, end, owner, name, extra @ ..]
+                    if matches!(*schema, "6" | "7") => {
                     let annotation_start = annotation_start.parse().ok()?;
                     let start = start.parse().ok()?;
                     let end = end.parse().ok()?;
                     let binary_type = decode_text(owner)?;
                     let name = decode_text(name)?;
+                    let descriptor = match (*schema, extra) {
+                        ("6", []) => None,
+                        ("7", [encoded]) => Some(decode_text(encoded)?),
+                        _ => return None,
+                    };
                     let occurrence = occurrences.last_mut()?;
                     if occurrence.span.0 != annotation_start
                         || start > annotation_start
                         || occurrence.span.1 > end
                         || binary_type.is_empty()
                         || name.is_empty()
+                        || descriptor.as_deref().is_some_and(|value| !field_descriptor_valid(value))
                         || occurrence.owner.is_some()
                     {
                         return None;
@@ -491,6 +496,7 @@ impl Capture {
                         end,
                         binary_type,
                         name,
+                        descriptor,
                     }));
                 }
                 [
@@ -519,7 +525,7 @@ impl Capture {
                     let value = match (*cardinality, values.as_slice()) {
                         ("array", _) => MemberValue::Strings(values),
                         ("scalar", [_]) => MemberValue::String(values.pop()?),
-                        ("boolean", [value]) if *schema == "6" => {
+                        ("boolean", [value]) if matches!(*schema, "6" | "7") => {
                             MemberValue::Boolean(value.parse().ok()?)
                         }
                         ("unprojected", []) if explicit => MemberValue::Unprojected,
@@ -553,7 +559,7 @@ impl Capture {
         let mut methods_by_span = HashMap::new();
         let mut methods_by_signature = HashMap::new();
         for method in occurrences.iter().filter_map(Occurrence::method_owner) {
-            if *schema == "6" && method.descriptor.is_none() {
+            if matches!(*schema, "6" | "7") && method.descriptor.is_none() {
                 return None;
             }
             let span = (method.start, method.end);
@@ -570,6 +576,7 @@ impl Capture {
                 return None;
             }
         }
+        if !super::consistent_field_owners(&occurrences) { return None; }
         (!archives.is_empty() && !demands.is_empty()).then_some(Self {
             #[cfg(feature = "csharp")]
             release,

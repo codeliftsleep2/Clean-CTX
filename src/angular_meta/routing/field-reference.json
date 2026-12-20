@@ -1,0 +1,16 @@
+{
+  "path":"path",
+  "providers":"providers",
+  "children":"children",
+  "component":"component",
+  "lazy_component":"loadComponent",
+  "lazy_children":"loadChildren",
+  "resolve":"resolve",
+  "router_package":"@angular/router",
+  "routes_type":"Routes",
+  "provide_router":"provideRouter",
+  "route_argument":0,
+  "router_module":"RouterModule",
+  "root_method":"forRoot",
+  "child_method":"forChild"
+}

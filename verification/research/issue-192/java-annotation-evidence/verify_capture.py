@@ -82,7 +82,7 @@ def main():
                "--source", str(peer)]
     rows = [line.split("\t") for line in run(output, "capture", command).splitlines()]
     header, source_row, peer_row, classpath, *evidence = rows
-    if header[:2] != ["schema", "6"] or header[3:] != ["21", sha(demands)] or not decode(header[2]):
+    if header[:2] != ["schema", "7"] or header[3:] != ["21", sha(demands)] or not decode(header[2]):
         raise RuntimeError("Unexpected compiler identity or release")
     if source_row[0] != "source" or Path(decode(source_row[1])) != source or source_row[2] != sha(source):
         raise RuntimeError("Source witness differs from fixture bytes")
@@ -160,12 +160,12 @@ def main():
             or not source_bytes[int(type_start):int(type_end)].startswith(b"@Mapping class Fixture")):
         raise RuntimeError("Type ownership did not cover the exact written annotation")
     fields = [
-        (annotation_start, decode(owner), decode(name), source_bytes[int(start):int(end)])
-        for _, annotation_start, start, end, owner, name in (
+        (annotation_start, decode(owner), decode(name), decode(descriptor), source_bytes[int(start):int(end)])
+        for _, annotation_start, start, end, owner, name, descriptor in (
             row for row in evidence if row[0] == "field"
         )
     ]
-    if fields != [(starts[3], "Fixture", "service", b'@Mapping("/field") Peer service;')]:
+    if fields != [(starts[3], "Fixture", "service", "LPeer;", b'@Mapping("/field") Peer service;')]:
         raise RuntimeError(f"Unexpected compiler field ownership: {fields!r}")
     inherited = output / "Inherited.java"
     inherited.write_text(
@@ -208,7 +208,7 @@ def main():
         "compiler": decode(header[2]), "release": header[3], "collector_sha256": collector_revision,
         "archive_sha256": sha(archive), "source_sha256": sha(source), "occurrences": spans,
         "method_owners": methods,
-        "field_owners": [(start, owner, name) for start, owner, name, _ in fields],
+        "field_owners": [(start, owner, name, descriptor) for start, owner, name, descriptor, _ in fields],
         "method_descriptors": operations,
         "inherited_method_owner": inherited_methods[0],
         "string_members": members,

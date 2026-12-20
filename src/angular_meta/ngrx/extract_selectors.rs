@@ -26,11 +26,12 @@ pub(super) fn extract_selectors(
     // Multi-line aware: find each ` = createSelector(` and collect the
     // full call body (which may span multiple lines).
     let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find(" = createSelector(") {
+    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Selector);
+    while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + " = createSelector(".len();
+            search_from = abs_idx + pattern.len();
             continue;
         }
         let before = &source[..abs_idx];
@@ -40,7 +41,7 @@ pub(super) fn extract_selectors(
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
 
-        let after_start = abs_idx + " = createSelector(".len();
+        let after_start = abs_idx + pattern.len();
         let (body, end_offset) =
             crate::angular_meta::util::collect_call_body(&source[after_start..]);
 
@@ -74,24 +75,21 @@ pub(super) fn extract_entity_adapter(
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
 ) {
+    use super::factory_profile::{Role, entity_options, written_pattern};
+
     // Multi-line aware: find each ` = createEntityAdapter<` and collect
     // the full call body (which may span multiple lines).
     let mut search_from = 0;
-    while let Some(idx) = source[search_from..].find(" = createEntityAdapter<") {
+    let adapter = written_pattern(Role::EntityAdapter);
+    let options = entity_options();
+    while let Some(idx) = source[search_from..].find(adapter) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(abs_idx) {
-            search_from = abs_idx + " = createEntityAdapter<".len();
+            search_from = abs_idx + adapter.len();
             continue;
         }
-        let before = &source[..abs_idx];
-        let _name = before
-            .split_whitespace()
-            .last()
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default();
-
-        let after_start = abs_idx + " = createEntityAdapter<".len();
+        let after_start = abs_idx + adapter.len();
         // Extract the entity type from between `<` and `>`.
         // For nested generics like `EntityState<User>`, we need to find the
         // matching `>` by tracking bracket depth, not just `split('>')`.
@@ -105,8 +103,8 @@ pub(super) fn extract_entity_adapter(
         // Extract selectId and sortComparer from the config object body.
         // The body starts with `({...})` — strip the outer parens.
         let rest = body.trim_start_matches('(').trim_end_matches(')');
-        let select_id = if let Some(sid_idx) = rest.find("selectId:") {
-            let after_sid = &rest[sid_idx + "selectId:".len()..];
+        let select_id = if let Some(sid_idx) = rest.find(options.select_id) {
+            let after_sid = &rest[sid_idx + options.select_id.len()..];
             let sid = after_sid
                 .split(',')
                 .next()
@@ -117,8 +115,8 @@ pub(super) fn extract_entity_adapter(
             None
         };
 
-        let sort_comparer = if let Some(sc_idx) = rest.find("sortComparer:") {
-            let after_sc = &rest[sc_idx + "sortComparer:".len()..];
+        let sort_comparer = if let Some(sc_idx) = rest.find(options.sort_comparer) {
+            let after_sc = &rest[sc_idx + options.sort_comparer.len()..];
             let sc = after_sc
                 .split('}')
                 .next()
@@ -129,20 +127,12 @@ pub(super) fn extract_entity_adapter(
             None
         };
 
-        // Default selectors from getSelectors()
-        let selectors = vec![
-            "selectAll".to_string(),
-            "selectEntities".to_string(),
-            "selectIds".to_string(),
-            "selectTotal".to_string(),
-        ];
-
         if !entity_type.is_empty() {
             shape.entity_adapter = Some(EntityAdapterDecl {
                 entity_type,
                 select_id,
                 sort_comparer,
-                selectors,
+                selectors: options.selectors.iter().map(|name| (*name).to_owned()).collect(),
                 data_layer: false,
             });
         }
@@ -154,14 +144,15 @@ pub(super) fn extract_entity_adapter(
     // createAction/createReducer; emit `Φentity:T (data-layer)` noting
     // auto-generated CRUD. The import gate already accepts `@ngrx/data`.
     let mut data_search = 0;
-    while let Some(idx) = source[data_search..].find("EntityCollectionServiceBase<") {
+    let collection = written_pattern(Role::EntityCollection);
+    while let Some(idx) = source[data_search..].find(collection) {
         let abs_idx = data_search + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(abs_idx) {
-            data_search = abs_idx + "EntityCollectionServiceBase<".len();
+            data_search = abs_idx + collection.len();
             continue;
         }
-        let after_start = abs_idx + "EntityCollectionServiceBase<".len();
+        let after_start = abs_idx + collection.len();
         let entity_type = crate::angular_meta::util::extract_entity_type(&source[after_start..]);
         // Capture the length before moving `entity_type` into the struct.
         let consumed = entity_type.len() + 1; // skip `>`
@@ -239,6 +230,7 @@ pub(super) fn extract_store_injections(
     // Track absolute byte offsets so matches inside trailing comments or
     // string literals are rejected (Round-11 audit).
     let mut line_start = 0usize;
+    let annotation = super::factory_profile::store_annotation();
     for line in source.split('\n') {
         let trimmed = line.trim();
         if trimmed.starts_with("//") || trimmed.starts_with('*') {
@@ -250,13 +242,13 @@ pub(super) fn extract_store_injections(
         let trimmed_abs = line_start + leading;
 
         // Pattern: `private store: Store<AppState>` or `store: Store<AppState>`
-        if let Some(idx) = trimmed.find(": Store<") {
+        if let Some(idx) = trimmed.find(annotation) {
             // Round-11 audit: reject when the match is inside a comment/string.
             if lexical_regions.contains(trimmed_abs + idx) {
                 line_start += line.len() + 1;
                 continue;
             }
-            let after = &trimmed[idx + ": Store<".len()..];
+            let after = &trimmed[idx + annotation.len()..];
             let state_type = after
                 .split('>')
                 .next()
@@ -290,14 +282,15 @@ pub(super) fn extract_call_sites(
     lexical_regions: &crate::meta_util::LexicalRegions,
 ) -> Vec<usize> {
     let mut dispatch_starts = Vec::new();
-    for (pattern, kind) in [
-        ("this.store.dispatch(", SiteKind::Dispatch),
-        ("store.dispatch(", SiteKind::Dispatch),
-        ("this.store.select(", SiteKind::Select),
-        ("store.select(", SiteKind::Select),
-        ("this.store.pipe(select(", SiteKind::PipeSelect),
-        ("store.pipe(select(", SiteKind::PipeSelect),
-    ] {
+    let patterns = super::factory_profile::store_sites().each_ref().map(String::as_str);
+    for (pattern, kind) in patterns.into_iter().zip([
+        SiteKind::Dispatch,
+        SiteKind::Dispatch,
+        SiteKind::Select,
+        SiteKind::Select,
+        SiteKind::PipeSelect,
+        SiteKind::PipeSelect,
+    ]) {
         let mut search_from = 0;
         while let Some(idx) = source[search_from..].find(pattern) {
             let abs_idx = search_from + idx;
@@ -442,13 +435,14 @@ fn object_literal_action_name(trimmed_body: &str) -> Option<String> {
         return None;
     }
     let inner = &trimmed_body[1..close];
+    let discriminant = super::factory_profile::legacy_action().discriminant;
     for part in crate::meta_util::split_top_level(inner, ',') {
         let (key, value) = match part.split_once(':') {
             Some((k, v)) => (k.trim(), v.trim()),
             None => continue,
         };
         let key = key.trim_matches(|c| c == '"' || c == '\'');
-        if key != "type" {
+        if key != discriminant {
             continue;
         }
         // The established form requires a bare identifier value.

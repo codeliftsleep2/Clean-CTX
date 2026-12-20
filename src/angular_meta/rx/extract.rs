@@ -40,6 +40,8 @@ pub(crate) fn extract_rx_shape_with_regions(
         lexical_regions,
         &view,
         Some(&tree),
+        None,
+        true,
         #[cfg(feature = "angular")]
         None,
         #[cfg(feature = "angular")]
@@ -47,11 +49,13 @@ pub(crate) fn extract_rx_shape_with_regions(
     )
 }
 
-pub(crate) fn extract_rx_shape_with_evidence(
-    source: &str,
+pub(crate) fn extract_rx_shape_with_evidence<'source, 'tree>(
+    source: &'source str,
     lexical_regions: &LexicalRegions,
     evidence: &crate::ir::invocation_evidence::InvocationEvidenceView<'_>,
-    captured_tree: Option<&tree_sitter::Tree>,
+    captured_tree: Option<&'tree tree_sitter::Tree>,
+    shared: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'tree>>,
+    presentation: bool,
     #[cfg(feature = "angular")] authority: Option<
         &crate::ir::typescript_resolution::TypeScriptAuthority,
     >,
@@ -60,7 +64,29 @@ pub(crate) fn extract_rx_shape_with_evidence(
     if !has_rx_context_imports(source) {
         return None;
     }
-    let mut shape = RxShape::default();
+    #[cfg(feature = "angular")]
+    let http_demand = authority.is_some();
+    #[cfg(not(feature = "angular"))]
+    let http_demand = false;
+    if !presentation && !http_demand {
+        return None;
+    }
+    if let (Some(tree), Some(imports)) = (captured_tree, shared)
+        && imports.matches_owner(evidence.source_id(), source, tree.root_node())
+    {
+        return project(
+            source,
+            lexical_regions,
+            evidence,
+            Some(tree),
+            Some(imports),
+            presentation,
+            #[cfg(feature = "angular")]
+            authority,
+            #[cfg(feature = "angular")]
+            observe,
+        );
+    }
     let standalone_tree = if captured_tree.is_none() {
         crate::compression::language::safe_typescript_language().and_then(|language| {
             let mut parser = tree_sitter::Parser::new();
@@ -71,8 +97,42 @@ pub(crate) fn extract_rx_shape_with_evidence(
         None
     };
     let tree = captured_tree.or(standalone_tree.as_ref());
+    let imports = tree.map(|tree| {
+        crate::ir::typescript_value_import_binding::ValueImportIndex::new(
+            evidence.source_id(),
+            source,
+            tree.root_node(),
+        )
+    });
 
-    if let Some(tree) = tree {
+    project(
+        source,
+        lexical_regions,
+        evidence,
+        tree,
+        imports.as_ref(),
+        presentation,
+        #[cfg(feature = "angular")]
+        authority,
+        #[cfg(feature = "angular")]
+        observe,
+    )
+}
+
+fn project(
+    source: &str,
+    lexical_regions: &LexicalRegions,
+    evidence: &crate::ir::invocation_evidence::InvocationEvidenceView<'_>,
+    tree: Option<&tree_sitter::Tree>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
+    presentation: bool,
+    #[cfg(feature = "angular")] authority: Option<
+        &crate::ir::typescript_resolution::TypeScriptAuthority,
+    >,
+    #[cfg(feature = "angular")] observe: impl FnMut(super::http::RequestFact),
+) -> Option<RxShape> {
+    let mut shape = RxShape::default();
+    if let (Some(tree), Some(imports)) = (tree, imports) {
         #[cfg(feature = "angular")]
         let mut native =
             authority.and_then(|authority| super::http::HttpOperation::open(authority, source));
@@ -80,7 +140,9 @@ pub(crate) fn extract_rx_shape_with_evidence(
             evidence.source_id(),
             source,
             tree.root_node(),
+            imports,
             &mut shape,
+            presentation,
             #[cfg(feature = "angular")]
             native.as_mut(),
             #[cfg(feature = "angular")]
@@ -88,16 +150,13 @@ pub(crate) fn extract_rx_shape_with_evidence(
         );
     }
 
+    if !presentation {
+        return None;
+    }
     // Extract pipe chains
-    super::pipes::extract_pipe_chains(
-        source,
-        &mut shape,
-        lexical_regions,
-        evidence,
-        tree.map(tree_sitter::Tree::root_node),
-    );
-    if let Some(tree) = tree {
-        super::pipes::extract_combinators(source, &mut shape, evidence, tree.root_node());
+    super::pipes::extract_pipe_chains(source, &mut shape, lexical_regions, evidence, imports);
+    if let Some(imports) = imports {
+        super::pipes::extract_combinators(&mut shape, evidence, imports);
     }
 
     if shape.is_empty() {

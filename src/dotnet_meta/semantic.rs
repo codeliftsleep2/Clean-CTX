@@ -82,7 +82,6 @@ pub(crate) fn is_resolved_dbcontext(
 pub(crate) fn project_resolved_dbcontext_edges(
     classes: &RoleDecisions<'_>,
     file: &str,
-    fidelity: Fidelity,
 ) -> Vec<SemanticEdge> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|s| s.csharp_role_entries[0] += 1);
@@ -99,29 +98,21 @@ pub(crate) fn project_resolved_dbcontext_edges(
                 owner == file
             })
     }) {
-        let mut role = EntityRef::new("dotnet", "DbContext", &class.native.owner);
-        role.file = Some(file.to_string());
-        edges.push(SemanticEdge {
-            relation: SemanticRelation::Defines,
-            subject: role.clone(),
-            object: role,
-            layer: crate::layers::meta::semantic::SEMANTIC_ROLE_REGISTRATION_LAYER,
-            call_evidence: None,
-        });
-        for (_, raw_class) in class.native.raw_parts.iter().filter(|(owner, _)| {
+        edges.push(dbcontext_role(&class.native.owner, Some(file)));
+        for part in class.native.raw_parts.iter().filter(|part| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[0] += 1);
-            owner == file
+            part.file == file
         }) {
-            if let Some(analysis) =
-                crate::dotnet_meta::efcore::analyze_authorized_efcore(raw_class, fidelity)
-            {
-                edges.extend(analysis.semantic_edges.into_iter().map(|mut edge| {
-                    edge.subject.file = Some(file.to_string());
-                    edge.object.file = Some(file.to_string());
-                    edge
-                }));
-            }
+            edges.extend(
+                crate::dotnet_meta::efcore::authorized_entity_edges(&class.native.owner, &part.source)
+                    .into_iter()
+                    .map(|mut edge| {
+                        edge.subject.file = Some(file.to_string());
+                        edge.object.file = Some(file.to_string());
+                        edge
+                    }),
+            );
         }
     }
     edges
@@ -268,12 +259,12 @@ pub(crate) fn project_resolved_automapper_edges(
     }) {
         let mut profile = EntityRef::new("dotnet", "MapperProfile", &class.native.owner);
         profile.file = Some(file.to_string());
-        for (_, raw_class) in class.native.raw_parts.iter().filter(|(owner, _)| {
+        for part in class.native.raw_parts.iter().filter(|part| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[1] += 1);
-            owner == file
+            part.file == file
         }) {
-            for (source, destination) in super::automapper::written_mappings(raw_class) {
+            for (source, destination) in super::automapper::written_mappings(&part.source) {
                 let mut source_entity = EntityRef::new("dotnet", "Entity", source);
                 source_entity.file = Some(file.to_string());
                 edges.push(SemanticEdge {
@@ -325,12 +316,12 @@ pub(crate) fn project_resolved_signalr_edges(
         let mut hub = EntityRef::new("dotnet", "Hub", &class.native.owner);
         hub.file = Some(file.to_string());
         let mut projected_methods = std::collections::BTreeSet::new();
-        for (_, raw_class) in class.native.raw_parts.iter().filter(|(owner, _)| {
+        for part in class.native.raw_parts.iter().filter(|part| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[2] += 1);
-            owner == file
+            part.file == file
         }) {
-            for method_name in super::signalr::written_edge_methods(raw_class) {
+            for method_name in super::signalr::written_edge_methods(&part.source) {
                 if !projected_methods.insert(method_name) {
                     continue;
                 }
@@ -393,21 +384,49 @@ pub(crate) fn has_resolved_dotnet_role(
 #[cfg(feature = "dotnet")]
 pub(super) fn resolved_dbcontext_roles<'a>(
     classes: &RoleDecisions<'a>,
-) -> (std::collections::HashSet<&'a str>, Vec<SemanticEdge>) {
-    classes
-        .iter()
-        .filter(|class| class.base() == Some(BaseRole::DbContext))
-        .map(|class| {
-            let role = EntityRef::new("dotnet", "DbContext", &class.native.owner);
-            (class.native.owner.as_str(), SemanticEdge {
-                relation: SemanticRelation::Defines,
-                subject: role.clone(),
-                object: role,
-                layer: crate::layers::meta::semantic::SEMANTIC_ROLE_REGISTRATION_LAYER,
-                call_evidence: None,
-            })
-        })
-        .unzip()
+    file: &str,
+) -> (DbContextSites<'a>, Vec<SemanticEdge>) {
+    use std::collections::hash_map::Entry;
+    let mut sites = DbContextSites::new();
+    let mut roles = Vec::new();
+    for class in classes.iter() {
+        let owner = (class.base() == Some(BaseRole::DbContext))
+            .then_some(class.native.owner.as_str());
+        if let Some(owner) = owner {
+            roles.push(dbcontext_role(owner, None));
+        }
+        for part in &class.native.raw_parts {
+            if part.file != file {
+                continue;
+            }
+            match sites.entry(part.span) {
+                Entry::Vacant(entry) => {
+                    entry.insert(owner);
+                }
+                Entry::Occupied(mut entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+    (sites, roles)
+}
+
+#[cfg(feature = "dotnet")]
+pub(super) type DbContextSites<'a> =
+    std::collections::HashMap<crate::ir::csharp_resolution::CSharpSourceSpan, Option<&'a str>>;
+
+#[cfg(feature = "csharp")]
+fn dbcontext_role(owner: &str, file: Option<&str>) -> SemanticEdge {
+    let mut role = EntityRef::new("dotnet", "DbContext", owner);
+    role.file = file.map(str::to_owned);
+    SemanticEdge {
+        relation: SemanticRelation::Defines,
+        subject: role.clone(),
+        object: role,
+        layer: crate::layers::meta::semantic::SEMANTIC_ROLE_REGISTRATION_LAYER,
+        call_evidence: None,
+    }
 }
 
 // ── Private Helpers (mirroring existing .NET extractor patterns) ──────────

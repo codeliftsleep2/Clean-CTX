@@ -67,6 +67,78 @@ fn issue_162_shared_tree_import_binding_preserves_existing_scope_decisions() {
         );
     }
 }
+
+#[test]
+fn issue_192_value_import_index_reuses_import_acquisition_with_exact_scope() {
+    let source = r#"
+import { create as factory, type Marker } from './api';
+import * as Namespace from './namespace';
+const first = factory();
+const second = Namespace.create();
+function local(factory: unknown, Namespace: unknown) {
+    factory(); Namespace.create(); Marker();
+}
+"#;
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::compression::language::safe_typescript_language().unwrap())
+        .unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    let span_at = |needle: &str| {
+        let start = source.find(needle).unwrap();
+        SourceSpan::new(start, start + needle.trim_end_matches("()").len()).unwrap()
+    };
+    crate::work_observations_af_perf_002::reset();
+    let imports = super::ValueImportIndex::new("/fixture.ts", source, tree.root_node());
+    assert!(imports.matches_owner("/fixture.ts", source, tree.root_node()));
+    assert!(!imports.matches_owner("/foreign.ts", source, tree.root_node()));
+    assert!(!imports.matches(&source.to_owned(), tree.root_node()));
+    assert_eq!(
+        imports.bind_callee(span_at("factory()"), false),
+        Some(("./api", "create"))
+    );
+    assert_eq!(
+        imports.bind_callee(span_at("Namespace.create()"), true),
+        Some(("./namespace", "create"))
+    );
+    assert_eq!(
+        imports.bind_callee(occurrence(source, "factory"), false),
+        None
+    );
+    assert_eq!(
+        imports.bind_callee(occurrence(source, "Namespace.create"), true),
+        None
+    );
+    assert_eq!(
+        imports.bind_callee(occurrence(source, "Marker"), false),
+        None
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds,
+        1
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().typescript_value_import_scope_checks,
+        4
+    );
+    let bound = imports
+        .bind_named(span_at("factory()"), true, true)
+        .unwrap();
+    assert_eq!(bound.imported_name, "create");
+    assert_eq!(bound.local_name, "factory");
+    assert_eq!(bound.source_id, "/fixture.ts");
+    assert_eq!(
+        bound.source_hash,
+        crate::cache::content_hash(source.as_bytes())
+    );
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds,
+        1
+    );
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(counts.typescript_value_import_scope_checks, 4);
+    assert_eq!(counts.typescript_value_import_scope_reuses, 1);
+}
 #[test]
 fn exact_direct_named_value_import_binds_without_framework_classification() {
     let source = "import { saveThing } from './actions';\nuseValue(saveThing);";

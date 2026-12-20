@@ -188,6 +188,11 @@ fn production_angular_evaluation_extracts_routing_shape_once() {
         1,
         "Angular evaluation must share one routing shape between markers and semantics"
     );
+    assert_eq!(
+        crate::angular_meta::routing::parse_count(),
+        0,
+        "production routing must reuse the retained TypeScript tree"
+    );
 }
 
 #[test]

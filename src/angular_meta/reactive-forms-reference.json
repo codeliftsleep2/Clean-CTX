@@ -1,0 +1,18 @@
+[
+  {"module":"@angular/forms","name":"FormBuilder","role":{"kind":"builder","written":true}},
+  {"module":"@angular/forms","name":"UntypedFormBuilder","role":{"kind":"builder","written":true}},
+  {"module":"@angular/forms","name":"NonNullableFormBuilder","role":{"kind":"builder","written":false}},
+  {"module":"@angular/forms","name":"FormGroup","role":{"kind":"constructor","shape":"group"}},
+  {"module":"@angular/forms","name":"UntypedFormGroup","role":{"kind":"constructor","shape":"group"}},
+  {"module":"@angular/forms","name":"FormControl","role":{"kind":"constructor","shape":"control"}},
+  {"module":"@angular/forms","name":"UntypedFormControl","role":{"kind":"constructor","shape":"control"}},
+  {"module":"@angular/forms","name":"FormArray","role":{"kind":"constructor","shape":"array"}},
+  {"module":"@angular/forms","name":"UntypedFormArray","role":{"kind":"constructor","shape":"array"}},
+  {"module":"@angular/forms","name":"group","role":{"kind":"method","shape":"group"}},
+  {"module":"@angular/forms","name":"control","role":{"kind":"method","shape":"control"}},
+  {"module":"@angular/forms","name":"array","role":{"kind":"method","shape":"array"}},
+  {"module":"@angular/forms","name":"nonNullable","role":{"kind":"builder_member"}},
+  {"module":"@angular/forms","name":"validators","role":{"kind":"validator_property","argument_start":1}},
+  {"module":"@angular/forms","name":"Validators","role":{"kind":"validator_owner"}},
+  {"module":"@angular/forms","name":"compose","role":{"kind":"validator_compose"}}
+]

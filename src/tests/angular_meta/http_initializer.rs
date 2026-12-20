@@ -179,6 +179,8 @@ pub(crate) fn capture_requests(
         &crate::meta_util::LexicalRegions::new(source),
         &view,
         None,
+        None,
+        false,
         Some(native),
         |fact| requests.push(fact),
     );

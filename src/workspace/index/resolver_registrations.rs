@@ -12,6 +12,8 @@ pub(crate) struct SemanticProjectionInput {
     pub dependencies: Vec<SemanticDependency>,
     #[cfg(feature = "typescript")]
     pub typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
+    #[cfg(feature = "angular")]
+    pub angular_guard_projection: Option<crate::angular_meta::class_role_authority::InstalledProjection>,
     pub resolver_registrations: Option<ResolverRegistrations>,
     pub resolver_registration_scope: Option<bool>,
 }
@@ -32,6 +34,8 @@ impl WorkspaceIndex {
             resolver_registration_scope,
             #[cfg(feature = "typescript")]
             typescript_authority,
+            #[cfg(feature = "angular")]
+            angular_guard_projection,
         } = input;
         if resolver_registrations.is_some() && resolver_registration_scope != Some(true) {
             return Err("Registration production scope is absent or inapplicable");
@@ -41,7 +45,11 @@ impl WorkspaceIndex {
         {
             return Err("Required registration projection is missing or disabled");
         }
-        if !registrations_enabled && resolver_registrations.is_none() {
+        #[cfg(feature = "angular")]
+        let guard_enrolled = angular_guard_projection.is_some();
+        #[cfg(not(feature = "angular"))]
+        let guard_enrolled = false;
+        if !registrations_enabled && resolver_registrations.is_none() && !guard_enrolled {
             return self.replace_semantic_projection_with_retained_authority(
                 file,
                 edges,
@@ -55,6 +63,16 @@ impl WorkspaceIndex {
         if !registrations_enabled && resolver_registrations.is_some() {
             return Err("Registration production is disabled");
         }
+        #[cfg(feature = "angular")]
+        if guard_enrolled && (!registrations_enabled || typescript_authority.is_none()) && edges.iter().any(|edge| {
+            crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)
+        }) {
+            return Err("Enrolled route guard membership lacks an enabled native producer");
+        }
+        #[cfg(feature = "angular")]
+        if angular_guard_projection.as_ref().is_some_and(|guards| !SemanticDependency::all_current(&guards.dependencies)) {
+            return Err("Route guard admission changed before index publication");
+        }
         #[cfg(feature = "typescript")]
         let admitted = if let Some(proof) = &typescript_authority {
             proof.source_hash == source_hash
@@ -63,10 +81,12 @@ impl WorkspaceIndex {
                 && crate::dictionary::path::canonical_identity_key(&proof.source.to_string_lossy())
                     == crate::dictionary::path::canonical_identity_key(file)
                 && crate::ir::typescript_resolution::Witness::all_current(&proof.witnesses)
-                && proof.admits_registration_projection(
+                && proof.admits_projection_with_guards(
                     &edges,
                     resolver_registrations.as_ref(),
                     resolver_registration_scope == Some(true),
+                    #[cfg(feature = "angular")]
+                    angular_guard_projection.as_ref(),
                 )
         } else {
             resolver_registrations.is_none()

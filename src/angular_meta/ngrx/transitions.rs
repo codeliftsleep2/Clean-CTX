@@ -95,6 +95,7 @@ pub(crate) fn collect(
             .push(binding);
     }
     let mut result = BTreeMap::new();
+    let action = super::factory_profile::legacy_action();
     for matched in matches.values() {
         let (
             Some(owner),
@@ -116,8 +117,8 @@ pub(crate) fn collect(
         else {
             continue;
         };
-        if parameter_type.raw_text != "Action"
-            || property.raw_text != "type"
+        if parameter_type.raw_text != action.interface
+            || property.raw_text != action.discriminant
             || receiver.raw_text != parameter.raw_text
         {
             continue;
@@ -140,7 +141,7 @@ pub(crate) fn collect(
         if parameter_bindings != [span(parameter)] {
             continue;
         }
-        if declarations.get("Action").is_some_and(|spans| {
+        if declarations.get(action.interface).is_some_and(|spans| {
             spans
                 .range(owner_window)
                 .any(|s| s.end_byte() <= owner.end_byte)

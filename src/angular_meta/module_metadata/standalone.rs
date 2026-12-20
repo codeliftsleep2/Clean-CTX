@@ -72,18 +72,15 @@ fn eligible_fields_with_version<'a>(
     if fields.iter().any(|(name, _)| name.is_empty()) {
         return None;
     }
-    let flags: Vec<_> = fields
-        .iter()
-        .filter(|(name, _)| name == "standalone")
-        .collect();
-    match flags.as_slice() {
-        [(_, value)] => boolean(authority, value, &mut BTreeSet::new()),
-        [] => {
+    let recipe = super::metadata_fields();
+    match crate::semantic_intelligence::typescript::select_field(fields, recipe.standalone) {
+        Ok(value) => boolean(authority, value, &mut BTreeSet::new()),
+        Err(crate::semantic_intelligence::Refusal::MissingProof) => {
             let ExpressionValue::Reference(Resolution::Resolved(api)) = &decorator.callee.value
             else {
                 return None;
             };
-            stable_major(version(api)?).map(|major| major >= 19)
+            stable_major(version(api)?).map(|major| major >= recipe.standalone_default_major)
         }
         _ => None,
     }
@@ -107,17 +104,17 @@ fn boolean(
 
 #[cfg(feature = "angular")]
 fn stable_major(version: &str) -> Option<u32> {
-    let parts: Vec<_> = version.split('.').collect();
-    let [major, minor, patch] = parts.as_slice() else {
+    let mut parts = version.split('.');
+    let major = stable_version_part(parts.next()?)?;
+    stable_version_part(parts.next()?)?;
+    stable_version_part(parts.next()?)?;
+    parts.next().is_none().then_some(major)
+}
+
+#[cfg(feature = "angular")]
+fn stable_version_part(part: &str) -> Option<u32> {
+    if (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
-    };
-    let mut numbers = Vec::new();
-    for part in [major, minor, patch] {
-        let number = part.parse::<u32>().ok()?;
-        if number.to_string() != *part {
-            return None;
-        }
-        numbers.push(number);
     }
-    Some(numbers[0])
+    part.parse().ok()
 }

@@ -15,6 +15,9 @@ pub(crate) struct RetainedAuthority {
     #[cfg(feature = "angular")]
     #[serde(skip)]
     pub angular_role_digest: Option<Option<[u8; 32]>>,
+    #[cfg(feature = "angular")]
+    #[serde(skip)]
+    pub(crate) angular_guard_projection: Option<crate::angular_meta::class_role_authority::InstalledProjection>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     #[serde(skip)]
     pub(crate) clr_role_digest: Option<[u8; 32]>,
@@ -66,7 +69,16 @@ impl RetainedAuthority {
     ) -> bool {
         #[cfg(feature = "typescript")]
         if let Some(authority) = &self.typescript_authority {
-            return authority.admits_relation_evidence(edges);
+            return authority.admits_projection_with_guards(edges, None, false,
+                #[cfg(feature = "angular")]
+                self.angular_guard_projection.as_ref(),
+            );
+        }
+        #[cfg(feature = "angular")]
+        if self.angular_guard_projection.is_some() && edges.iter().any(|edge| {
+            crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)
+        }) {
+            return false;
         }
         edges.iter().all(|edge| {
             !matches!(
@@ -98,6 +110,12 @@ impl RetainedAuthority {
             return false;
         }
         if !registrations_enabled {
+            #[cfg(feature = "angular")]
+            if self.angular_guard_projection.is_some() && edges.iter().any(|edge| {
+                crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)
+            }) {
+                return false;
+            }
             return self.resolver_registration_scope != Some(true)
                 && self.resolver_registrations.is_none()
                 && self.admits_relation_evidence(edges);
@@ -107,10 +125,12 @@ impl RetainedAuthority {
         }
         #[cfg(feature = "typescript")]
         if let Some(authority) = &self.typescript_authority {
-            return authority.admits_registration_projection(
+            return authority.admits_projection_with_guards(
                 edges,
                 self.resolver_registrations.as_ref(),
                 self.resolver_registration_scope == Some(true),
+                #[cfg(feature = "angular")]
+                self.angular_guard_projection.as_ref(),
             );
         }
         self.resolver_registration_scope != Some(true)
@@ -119,6 +139,12 @@ impl RetainedAuthority {
     }
 
     pub(crate) fn is_current(&self, source_hash: &str) -> bool {
+        #[cfg(feature = "angular")]
+        if self.angular_guard_projection.as_ref().is_some_and(|guards| {
+            !crate::layers::meta::semantic::SemanticDependency::all_current(&guards.dependencies)
+        }) {
+            return false;
+        }
         #[cfg(all(feature = "angular", feature = "csharp"))]
         if self.mvc_actions.is_some() && !self.mvc_actions_reproved {
             return false;

@@ -22,14 +22,15 @@ pub(crate) struct RoleDecisions<'source, 'a> {
 #[path = "class_role_embedded.rs"]
 mod embedded;
 #[cfg(feature = "angular")]
-pub(crate) use embedded::InstalledRolePlan;
+pub(crate) use embedded::{InstalledProjection, InstalledRolePlan};
 #[cfg(feature = "angular")]
-pub(crate) fn projection_digest(class: [u8; 32], member: [u8; 32]) -> [u8; 32] {
+pub(crate) fn projection_digest(class: [u8; 32], member: [u8; 32], guards: [u8; 32]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
-    digest.update(b"angular-member-projection-v1");
+    digest.update(b"angular-role-member-route-projection-v2");
     digest.update(class);
     digest.update(member);
+    digest.update(guards);
     digest.finalize().into()
 }
 pub(crate) use embedded::RoleEvidence;
@@ -219,7 +220,13 @@ pub(crate) fn embedded_role_digest() -> [u8; 32] {
     projection_digest(
         embedded_class_role_digest(),
         super::member_authority::embedded_member_digest(),
+        embedded_guard_digest(),
     )
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn embedded_guard_digest() -> [u8; 32] {
+    super::route_objects::guard_profile::embedded_digest()
 }
 
 fn embedded_endpoint(resolution: &Resolution) -> Result<&DeclarationId, Refusal> {
@@ -289,7 +296,8 @@ fn role_evidence<'a>(
             None => Evidence::Unknown,
         },
         Atom::NativeTypeIdentity | Atom::NativeArity(_)
-        | Atom::JvmAnnotationBoolean { .. } | Atom::JvmAnnotationString { .. } => Evidence::Unknown,
+        | Atom::JvmAnnotationBoolean { .. } | Atom::JvmAnnotationString { .. }
+        | Atom::JvmFieldDescriptor(_) => Evidence::Unknown,
     }
 }
 

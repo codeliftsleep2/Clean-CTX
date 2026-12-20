@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "operator_abi": 1,
+  "namespace": "angular",
+  "revision": 1,
+  "descriptors": [
+    {"name":"angular:route-guard-activate","revision":1,"output":{"route_guard_membership":"activate"},"subject":"declaration","cardinality":"unique_per_slot"},
+    {"name":"angular:route-guard-match","revision":1,"output":{"route_guard_membership":"match"},"subject":"declaration","cardinality":"unique_per_slot"},
+    {"name":"angular:route-guard-deactivate","revision":1,"output":{"route_guard_membership":"deactivate"},"subject":"declaration","cardinality":"unique_per_slot"},
+    {"name":"angular:route-guard-load","revision":1,"output":{"route_guard_membership":"load"},"subject":"declaration","cardinality":"unique_per_slot"},
+    {"name":"angular:route-guard-activate-child","revision":1,"output":{"route_guard_membership":"activate_child"},"subject":"declaration","cardinality":"unique_per_slot"}
+  ],
+  "rules": [
+    {"id":"activate","native_package":"@angular/router","export":"Routes","descriptor":"angular:route-guard-activate","descriptor_revision":1,"claim":"canActivate","recognition":[[]]},
+    {"id":"match","native_package":"@angular/router","export":"Routes","descriptor":"angular:route-guard-match","descriptor_revision":1,"claim":"canMatch","recognition":[[]]},
+    {"id":"deactivate","native_package":"@angular/router","export":"Routes","descriptor":"angular:route-guard-deactivate","descriptor_revision":1,"claim":"canDeactivate","recognition":[[]]},
+    {"id":"load","native_package":"@angular/router","export":"Routes","descriptor":"angular:route-guard-load","descriptor_revision":1,"claim":"canLoad","recognition":[[]]},
+    {"id":"activate-child","native_package":"@angular/router","export":"Routes","descriptor":"angular:route-guard-activate-child","descriptor_revision":1,"claim":"canActivateChild","recognition":[[]]}
+  ]
+}

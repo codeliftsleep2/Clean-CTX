@@ -87,8 +87,5 @@ fn value_and_type(node: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
 }
 
 fn supported(value: Node<'_>, name: &str) -> bool {
-    matches!(
-        (value.kind(), name),
-        ("object", "ApplicationConfig") | ("array", "Routes")
-    )
+    crate::angular_meta::bootstrap_references::nominates_satisfies_root(value.kind(), name)
 }

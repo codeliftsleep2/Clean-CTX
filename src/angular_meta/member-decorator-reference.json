@@ -1,0 +1,8 @@
+[
+  {"name":"ViewChild","query":true},
+  {"name":"ContentChild","query":true},
+  {"name":"ViewChildren","query":true},
+  {"name":"ContentChildren","query":true},
+  {"name":"Input","query":false},
+  {"name":"Output","query":false}
+]

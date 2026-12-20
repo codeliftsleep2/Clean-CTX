@@ -137,6 +137,7 @@ pub(crate) fn collect(
         .filter(|c| c.name == "angular.initializer.identifier_argument")
         .map(span)
         .collect();
+    let inject = super::inject_reference::identity();
     for fields in matches.values() {
         let (Some(owner), Some(field), Some(receiver), Some(value)) = (
             fields.get("angular.initializer.owner"),
@@ -153,7 +154,7 @@ pub(crate) fn collect(
         let call = calls.get(&(value.start_byte, value.end_byte)).copied();
         let is_inject = |call: &InvocationOccurrence| {
             matches!(call.callee(), WrittenCallee::Free { terminal }
-            if source.get(terminal.start_byte()..terminal.end_byte()) == Some("inject"))
+            if source.get(terminal.start_byte()..terminal.end_byte()) == Some(inject.name))
         };
         let descendant = calls
             .range((value.start_byte, 0)..=(value.end_byte, usize::MAX))

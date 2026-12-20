@@ -431,6 +431,7 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
                                 | Atom::NativeTypeIdentity
                                 | Atom::JvmAnnotationBoolean { .. }
                                 | Atom::JvmAnnotationString { .. }
+                                | Atom::JvmFieldDescriptor(_)
                                 | Atom::NativeArity(_) => Evidence::Unknown,
                             },
                         )

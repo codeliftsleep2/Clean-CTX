@@ -6,26 +6,83 @@ use crate::layers::meta::semantic::EntityRef;
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::SemanticEdge;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub(super) enum Strategy {
     Class,
     Factory,
     Existing,
+    Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyDefinition<'a> {
+    field: &'a str,
+    strategy: Option<Strategy>,
+}
+
+struct ProviderOperands {
+    token: &'static str,
+    strategies: Vec<(&'static str, Strategy)>,
+}
+
+fn provider_operands() -> &'static ProviderOperands {
+    static DEFINITIONS: std::sync::OnceLock<ProviderOperands> = std::sync::OnceLock::new();
+    DEFINITIONS.get_or_init(|| {
+        let definitions = crate::semantic_intelligence::compile_reference(
+            include_str!("provider-strategy-reference.json"),
+            |definition: StrategyDefinition<'static>| Some((definition.field, definition.strategy)),
+        )
+        .expect("valid embedded provider strategy definitions");
+        let mut tokens = definitions.iter().filter_map(|(field, strategy)| {
+            strategy.is_none().then_some(*field)
+        });
+        let token = tokens.next().expect("required provider token field");
+        assert!(tokens.next().is_none(), "unique provider token field");
+        let strategies: Vec<_> = definitions
+            .into_iter()
+            .filter_map(|(field, strategy)| Some((field, strategy?)))
+            .collect();
+        for strategy in [
+            Strategy::Class,
+            Strategy::Factory,
+            Strategy::Existing,
+            Strategy::Value,
+        ] {
+            assert_eq!(
+                strategies.iter().filter(|(_, value)| *value == strategy).count(),
+                1
+            );
+        }
+        ProviderOperands { token, strategies }
+    })
+}
+
+pub(super) fn strategy_fields() -> impl Iterator<Item = &'static str> {
+    provider_operands().strategies.iter().map(|(field, _)| *field)
+}
+
+pub(super) fn token_field() -> &'static str {
+    provider_operands().token
 }
 
 impl Strategy {
-    fn field(self) -> &'static str {
-        match self {
-            Self::Class => "useClass",
-            Self::Factory => "useFactory",
-            Self::Existing => "useExisting",
-        }
+    pub(super) fn field(self) -> &'static str {
+        provider_operands().strategies
+            .iter()
+            .find_map(|(field, strategy)| (*strategy == self).then_some(*field))
+            .expect("complete provider strategy definitions")
+    }
+    fn from_field(field: &str) -> Option<Self> {
+        provider_operands().strategies
+            .iter()
+            .find_map(|(name, strategy)| (*name == field).then_some(*strategy))
     }
     fn target_kind(self) -> Option<&'static str> {
         match self {
             Self::Class => Some("class_declaration"),
             Self::Factory => Some("function_declaration"),
-            Self::Existing => None,
+            Self::Existing | Self::Value => None,
         }
     }
     fn entity_type(self) -> &'static str {
@@ -33,8 +90,76 @@ impl Strategy {
             Self::Class => "ProviderClass",
             Self::Factory => "ProviderFactory",
             Self::Existing => "ProviderToken",
+            Self::Value => "ProviderValue",
         }
     }
+
+    pub(super) fn relation(self) -> crate::layers::meta::semantic::SemanticRelation {
+        use crate::layers::meta::semantic::SemanticRelation;
+        match self {
+            Self::Class => SemanticRelation::ProviderUsesClass,
+            Self::Factory => SemanticRelation::ProviderUsesFactory,
+            Self::Existing => SemanticRelation::ProviderUsesExisting,
+            Self::Value => SemanticRelation::ProviderUsesValue,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SelectedProvider<'a> {
+    entry: &'a ExpressionFacet,
+    pub(super) strategy: Strategy,
+    pub(super) token: &'a ExpressionFacet,
+    pub(super) target: &'a ExpressionFacet,
+}
+
+impl SelectedProvider<'_> {
+    pub(super) fn belongs_to(self, entry: &ExpressionFacet) -> bool {
+        std::ptr::eq(self.entry, entry)
+    }
+}
+
+/// Select the written token and exactly one strategy in one pass. Native
+/// reference and literal qualification remains independent of this selection.
+pub(super) fn select_provider(entry: &ExpressionFacet) -> Option<SelectedProvider<'_>> {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|work| {
+        work.angular_provider_operand_selections += 1;
+    });
+    let (strategy, token, target) = match &entry.value {
+        ExpressionValue::Reference(_) => (Strategy::Class, entry, entry),
+        ExpressionValue::Object(fields) => {
+            let token_field = token_field();
+            let mut token = None;
+            let mut selected = None;
+            for (key, value) in fields {
+                if key.is_empty() {
+                    return None;
+                }
+                if key == token_field && token.replace(value).is_some() {
+                    return None;
+                }
+                if let Some(strategy) = Strategy::from_field(key)
+                    && selected.replace((strategy, value)).is_some()
+                {
+                    return None;
+                }
+            }
+            let (strategy, target) = selected?;
+            let token = token?;
+            if token.start < target.end && target.start < token.end {
+                return None;
+            }
+            (strategy, token, target)
+        }
+        _ => return None,
+    };
+    (contains(entry, token) && contains(entry, target)).then_some(SelectedProvider {
+        entry,
+        strategy,
+        token,
+        target,
+    })
 }
 
 pub(super) fn pair_at(
@@ -80,36 +205,32 @@ pub(super) fn pair_entry(
     occurrence: super::provider_composition::Entry<'_>,
     strategy: Strategy,
 ) -> Option<(EntityRef, EntityRef)> {
-    let entry = occurrence.facet;
-    let (token, target) = match &entry.value {
-        ExpressionValue::Reference(_) if matches!(strategy, Strategy::Class) => (entry, entry),
-        ExpressionValue::Object(fields) => {
-            if fields.iter().any(|(key, _)| {
-                key.is_empty()
-                    || (matches!(
-                        key.as_str(),
-                        "useClass" | "useFactory" | "useValue" | "useExisting"
-                    ) && key != strategy.field())
-            }) {
-                return None;
-            }
-            use crate::semantic_intelligence::typescript::select_field;
-            (
-                select_field(fields, "provide").ok()?,
-                select_field(fields, strategy.field()).ok()?,
-            )
-        }
-        _ => return None,
-    };
-    if !contains(entry, token) || !contains(entry, target) {
+    let selected = select_provider(occurrence.facet)?;
+    if selected.strategy != strategy {
         return None;
     }
-    if matches!(entry.value, ExpressionValue::Object(_))
-        && token.start < target.end
-        && target.start < token.end
-    {
+    pair_selected(authority, owner, occurrence, selected)
+}
+
+pub(super) fn pair_selected(
+    authority: &TypeScriptAuthority,
+    owner: (&std::path::Path, &str),
+    occurrence: super::provider_composition::Entry<'_>,
+    selected: SelectedProvider<'_>,
+) -> Option<(EntityRef, EntityRef)> {
+    if !selected.belongs_to(occurrence.facet) || selected.strategy == Strategy::Value {
         return None;
     }
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|work| {
+        work.angular_provider_pair_qualifications += 1;
+    });
+    let SelectedProvider {
+        strategy,
+        token,
+        target,
+        ..
+    } = selected;
     if matches!(strategy, Strategy::Existing) {
         return Some((
             canonical_token_in(authority, owner, occurrence, token)?,
@@ -199,6 +320,7 @@ fn declaration_entity(
 pub(crate) fn admits(
     authority: &TypeScriptAuthority,
     edge: &SemanticEdge,
+    route_replay: &super::route_objects::RouteReplay<'_>,
     route_projection: &mut Option<Vec<SemanticEdge>>,
     bootstrap_projection: &mut Option<Vec<SemanticEdge>>,
     config_projection: &mut Option<Vec<SemanticEdge>>,
@@ -229,7 +351,7 @@ pub(crate) fn admits(
             .get_or_insert_with(|| super::application_config_providers::project(authority)),
         edge,
     ) || super::route_providers::admits_projected(
-        route_projection.get_or_insert_with(|| super::route_providers::project(authority)),
+        route_projection.get_or_insert_with(|| route_replay.providers()),
         edge,
     ) || super::provider_imported::admits_projected(
         imported_projection

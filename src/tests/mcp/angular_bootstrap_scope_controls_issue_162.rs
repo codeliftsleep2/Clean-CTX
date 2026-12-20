@@ -30,7 +30,7 @@ fn issue_162_bootstrap_scope_controls_demanded_imports_and_ordinary_policy() {
         source,
         &roots,
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
+        crate::angular_meta::module_metadata::declaration_fields(),
     );
     assert!(ordinary.capture_current && ordinary.disposition.is_none());
     assert!(ordinary.invocation_facets.is_empty());
@@ -39,8 +39,8 @@ fn issue_162_bootstrap_scope_controls_demanded_imports_and_ordinary_policy() {
         source,
         &roots,
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
-        crate::angular_meta::bootstrap_references::DEMANDED_APIS,
+        crate::angular_meta::module_metadata::declaration_fields(),
+        crate::angular_meta::bootstrap_references::demanded_apis(),
     );
     assert!(demanded.capture_current && demanded.disposition.is_none());
     assert_eq!(

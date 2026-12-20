@@ -1,6 +1,9 @@
 //! Import and local `FormBuilder` alias detection for Reactive Forms.
 
-use super::is_identifier;
+use super::{
+    ConstructionKind, is_identifier,
+    profile::{Role, profile},
+};
 use crate::angular_meta::util::{consume_call_expression, extract_decl_name, split_top_level};
 
 #[derive(Debug, Default)]
@@ -17,7 +20,8 @@ pub(super) fn extract_forms_imports(
 ) -> ImportedForms {
     let mut imports = ImportedForms::default();
     let mut search_from = 0usize;
-    while let Some(relative) = source[search_from..].find("@angular/forms") {
+    let package = profile().module;
+    while let Some(relative) = source[search_from..].find(package) {
         let package_pos = search_from + relative;
         let Some(import_pos) = source[..package_pos].rfind("import") else {
             search_from = package_pos + 1;
@@ -39,7 +43,7 @@ pub(super) fn extract_forms_imports(
                 }
             }
         }
-        search_from = package_pos + "@angular/forms".len();
+        search_from = package_pos + package.len();
     }
     imports
 }
@@ -54,11 +58,17 @@ fn collect_import(item: &str, imports: &mut ImportedForms) {
     } else {
         imported
     };
-    match imported {
-        "FormBuilder" | "UntypedFormBuilder" => push_unique(&mut imports.builders, local),
-        "FormGroup" | "UntypedFormGroup" => push_unique(&mut imports.groups, local),
-        "FormControl" | "UntypedFormControl" => push_unique(&mut imports.controls, local),
-        "FormArray" | "UntypedFormArray" => push_unique(&mut imports.arrays, local),
+    match profile().role(imported) {
+        Some(Role::Builder { written: true }) => push_unique(&mut imports.builders, local),
+        Some(Role::Constructor {
+            shape: ConstructionKind::Group,
+        }) => push_unique(&mut imports.groups, local),
+        Some(Role::Constructor {
+            shape: ConstructionKind::Control,
+        }) => push_unique(&mut imports.controls, local),
+        Some(Role::Constructor {
+            shape: ConstructionKind::Array,
+        }) => push_unique(&mut imports.arrays, local),
         _ => {}
     }
 }
@@ -75,10 +85,11 @@ pub(super) fn extract_builder_aliases(
     lexical_regions: &crate::meta_util::LexicalRegions,
 ) -> Vec<String> {
     let mut aliases = constructor_aliases(source, builder_types, lexical_regions);
+    let inject = super::inject_reference::identity().name;
     let mut search_from = 0usize;
-    while let Some(relative) = source[search_from..].find("inject") {
+    while let Some(relative) = source[search_from..].find(inject) {
         let pos = search_from + relative;
-        search_from = pos + "inject".len();
+        search_from = pos + inject.len();
         if lexical_regions.contains(pos) {
             continue;
         }

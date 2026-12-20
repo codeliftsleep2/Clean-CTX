@@ -53,6 +53,27 @@ pub(crate) mod typescript {
         crate::semantic_intelligence::select_unique(fields.iter().filter(|(key, _)| key == name))
             .map(|(_, value)| value)
     }
+
+    /// Independently select a bounded set of written fields in one pass.
+    /// Competing occurrences cannot satisfy a slot, including when equivalent.
+    #[cfg(feature = "angular")]
+    pub(crate) fn select_fields<'a, const N: usize>(
+        fields: &'a [(String, ExpressionFacet)],
+        names: [&str; N],
+    ) -> [Result<&'a ExpressionFacet, Refusal>; N] {
+        let mut selected = [Err(Refusal::MissingProof); N];
+        for (field, value) in fields {
+            for (name, slot) in names.iter().zip(&mut selected) {
+                if field == *name {
+                    *slot = match slot {
+                        Err(Refusal::MissingProof) => Ok(value),
+                        _ => Err(Refusal::CompetingProof),
+                    };
+                }
+            }
+        }
+        selected
+    }
     use crate::ir::typescript_resolution::{
         DeclarationId, Resolution, TypeScriptAuthority, Witness,
     };

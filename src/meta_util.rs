@@ -32,7 +32,7 @@ pub use scanner::{
     find_first_top_level, find_matching_brace, is_inside_comment_or_string, skip_string,
     skip_template, split_top_level,
 };
-pub(crate) use scanner::borrow_call_expression;
+pub(crate) use scanner::{borrow_call_expression, split_top_level_borrowed};
 
 #[cfg(test)]
 #[path = "tests/meta_util.rs"]

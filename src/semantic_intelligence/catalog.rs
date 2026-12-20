@@ -2,6 +2,9 @@
 //! evidence and never opens the durable store.
 mod compile;
 mod model;
+#[cfg(all(feature = "angular", feature = "java"))]
+#[path = "catalog/shadow_java_descriptor.rs"]
+mod java_descriptor;
 #[cfg(feature = "angular")]
 mod receipt;
 #[cfg(feature = "angular")]
@@ -15,12 +18,12 @@ use crate::semantic_intelligence::{
     recognition::Evidence,
 };
 pub(crate) use model::{Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, MEMBER_RELATIONSHIP_SLOT, MemberRecipe, Output, Package};
+#[cfg(feature = "angular")]
+pub(crate) use model::RouteGuardRole;
 #[cfg(feature = "csharp")]
 pub(crate) use model::{AttributeRole, BaseRole, CLR_TYPE_AUTHORITY};
-#[cfg(test)]
-pub(crate) use model::Endpoint;
-#[cfg(test)]
-use model::{Cardinality, Definition, Descriptor};
+#[cfg(any(test, all(feature = "angular", feature = "spring_boot")))]
+pub(crate) use model::{Cardinality, Definition, Descriptor, Endpoint};
 use compile::{compile_package, index_definition_revisions};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -57,6 +60,8 @@ struct ProjectionDefinitions {
     recipes: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     targets: BTreeMap<String, crate::layers::meta::http::EndpointRecipeTarget>,
     members: BTreeMap<String, MemberRecipe>,
+    guard_fields: BTreeSet<String>,
+    jvm_roles: BTreeMap<String, crate::spring_meta::annotations::JvmRoleRecipe>,
 }
 
 pub(crate) struct Plan<Claim> {
@@ -65,8 +70,12 @@ pub(crate) struct Plan<Claim> {
     definition_revisions: BTreeMap<String, ClassificationRevision>,
     #[cfg(any(feature = "typescript", test))]
     member_recipes: BTreeMap<String, MemberRecipe>,
+    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    jvm_roles: BTreeMap<String, crate::spring_meta::annotations::JvmRoleRecipe>,
     #[cfg(feature = "angular")]
     pub(crate) role_fields: BTreeSet<String>,
+    #[cfg(feature = "angular")]
+    pub(crate) guard_fields: BTreeSet<String>,
     #[cfg(feature = "angular")]
     http_recipes: BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
     #[cfg(feature = "angular")]
@@ -106,6 +115,14 @@ fn identifier(value: &str) -> bool {
 }
 
 impl<Claim: Eq> Plan<Claim> {
+    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    pub(crate) fn has_jvm_annotation_roles(&self) -> bool {
+        self.outputs.values().any(|output| matches!(output, Output::JvmAnnotationClassification(_)))
+    }
+    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    pub(crate) fn jvm_role_recipe(&self, claim: &str) -> Option<&crate::spring_meta::annotations::JvmRoleRecipe> {
+        self.jvm_roles.get(claim)
+    }
     #[cfg(feature = "angular")]
     pub(crate) fn has_http_slots(&self) -> bool {
         !self.http_consumers.is_empty()
@@ -161,7 +178,7 @@ impl<Claim: Eq> Plan<Claim> {
             )?;
         }
         if outputs.values().any(|output| match output {
-            Output::Classification | Output::NativeTypeClassification | Output::MemberRelationships => false,
+            Output::Classification | Output::NativeTypeClassification | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) => false,
             Output::HttpConsumerToEndpoint(http) => {
                 !http_domains.contains_key(&http.domain_revision)
             }
@@ -218,8 +235,12 @@ impl<Claim: Eq> Plan<Claim> {
             definition_revisions,
             #[cfg(any(feature = "typescript", test))]
             member_recipes: endpoints.members,
+            #[cfg(all(feature = "angular", feature = "spring_boot"))]
+            jvm_roles: endpoints.jvm_roles,
             #[cfg(feature = "angular")]
             role_fields,
+            #[cfg(feature = "angular")]
+            guard_fields: endpoints.guard_fields,
             #[cfg(feature = "angular")]
             http_recipes,
             #[cfg(feature = "angular")]
@@ -339,6 +360,31 @@ impl<Claim: Eq> Plan<Claim> {
         (self.outputs.get(slot) == Some(&Output::MemberRelationships))
             .then(|| self.definition_revisions.get(slot).copied())
             .flatten()
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn route_guard_revision(&self, role: RouteGuardRole) -> Option<ClassificationRevision> {
+        let slot = role.slot();
+        (self.outputs.get(slot) == Some(&Output::RouteGuardMembership(role)))
+            .then(|| self.definition_revisions.get(slot).copied())
+            .flatten()
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn route_guard_digest(&self) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        let mut present = false;
+        for role in RouteGuardRole::ALL {
+            if let Some(revision) = self.route_guard_revision(role) {
+                present = true;
+                digest.update([1]);
+                digest.update(revision.digest);
+            } else {
+                digest.update([0]);
+            }
+        }
+        present.then(|| digest.finalize().into())
     }
 
     #[cfg(feature = "csharp")]

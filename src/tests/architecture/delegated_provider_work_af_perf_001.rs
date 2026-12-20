@@ -46,8 +46,8 @@ fn fixture() -> (tempfile::TempDir, TypeScriptAuthority) {
         SOURCE,
         &[p.to_path_buf()],
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
-        crate::angular_meta::bootstrap_references::DEMANDED_APIS,
+        crate::angular_meta::module_metadata::declaration_fields(),
+        crate::angular_meta::bootstrap_references::demanded_apis(),
     );
     assert!(
         authority.capture_current,
@@ -73,6 +73,28 @@ fn imported(a: &TypeScriptAuthority) -> Vec<SemanticEdge> {
         }
     }
     edges
+}
+
+#[test]
+fn issue_192_imported_provider_registration_reuses_qualified_pair() {
+    let (_root, authority) = fixture();
+    crate::work_observations_af_perf_002::reset();
+    let edges = provider_imported::project(&authority, "Host", Position::Ordinary);
+    let work = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(work.angular_provider_operand_selections, 2);
+    assert_eq!(work.angular_provider_pair_qualifications, 2);
+    assert_eq!(
+        edges.iter().map(|edge| edge.relation).collect::<Vec<_>>(),
+        [
+            SemanticRelation::RegistersProvider,
+            SemanticRelation::ProviderUsesClass,
+            SemanticRelation::RegistersProvider,
+            SemanticRelation::ProviderUsesClass,
+        ]
+    );
+    assert!(edges.iter().all(|edge| edge.object.canonical.is_some()));
+    assert_eq!(edges[1].object.name, "Token");
+    assert_eq!(edges[3].object.name, "Target");
 }
 fn selected(a: &TypeScriptAuthority, index: usize) -> Vec<SemanticEdge> {
     match index {
@@ -194,8 +216,8 @@ fn af_delegated_001_mixed_fresh_calls_and_mutation() {
         SOURCE,
         &[root.path().to_path_buf()],
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
-        crate::angular_meta::bootstrap_references::DEMANDED_APIS,
+        crate::angular_meta::module_metadata::declaration_fields(),
+        crate::angular_meta::bootstrap_references::demanded_apis(),
     );
     assert!(
         changed.capture_current,

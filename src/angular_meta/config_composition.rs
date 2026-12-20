@@ -18,11 +18,12 @@ pub(super) fn result_args<'a>(
 ) -> Option<&'a [ExpressionFacet]> {
     let initializer = facet.initializer.as_ref()?;
     let id = &facet.declaration;
+    let operands = super::bootstrap_references::application_operands();
     if !super::typed_provider_root::admits_qualified(
         authority,
         facet,
-        "@angular/core",
-        "ApplicationConfig",
+        operands.config_package,
+        operands.config_type,
     ) && !(facet.type_annotation.is_none()
         && id.kind == "variable_declarator"
         && id.start <= initializer.start
@@ -47,14 +48,15 @@ pub(super) fn result_args<'a>(
     let ExpressionValue::Reference(Resolution::Resolved(api)) = &callee.value else {
         return None;
     };
+    let (package, export) = super::bootstrap_references::BootstrapApi::MergeConfig.identity();
     if authority.demanded_reference_at(&id.source, &id.source_hash, callee.start, callee.end)
         != Some(api)
         || !super::class_role_authority::public_entry_api(
             authority,
             api,
-            "@angular/core",
-            "@angular/core",
-            "mergeApplicationConfig",
+            package,
+            package,
+            export,
             Namespace::Value,
         )
     {

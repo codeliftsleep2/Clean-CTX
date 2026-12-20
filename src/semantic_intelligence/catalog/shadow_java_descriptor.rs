@@ -12,6 +12,10 @@ fn descriptor_field(input: &str) -> Option<&str> {
     }
 }
 
+pub(super) fn field_descriptor_valid(descriptor: &str) -> bool {
+    descriptor_field(descriptor) == Some("")
+}
+
 fn descriptor_parameter_matches(mut field: &str, mut erased: &str) -> bool {
     while let Some(element) = field.strip_prefix('[') {
         let Some(erased_element) = erased.strip_suffix("[]") else {

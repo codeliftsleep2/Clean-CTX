@@ -217,15 +217,15 @@ fn functional_inject(
     evidence: &InvocationEvidenceView<'_>,
     call: &InvocationOccurrence,
 ) -> Option<(&'static str, String, String)> {
+    let inject = super::inject_reference::identity();
     let terminal = match call.callee() {
-        WrittenCallee::Free { terminal } if slice(source, *terminal)? == "inject" => *terminal,
+        WrittenCallee::Free { terminal } if slice(source, *terminal)? == inject.name => *terminal,
         _ => return None,
     };
     let inject_import = crate::ir::typescript_value_import_binding::bind_named_value_import(
         source_id, source, terminal,
     )?;
-    if inject_import.module_specifier != "@angular/core" || inject_import.imported_name != "inject"
-    {
+    if inject_import.module_specifier != inject.module || inject_import.imported_name != inject.name {
         return None;
     }
     let context = call.declaration_context()?;

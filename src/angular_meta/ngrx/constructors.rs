@@ -74,21 +74,26 @@ pub(crate) fn collect(
             ))
         })
         .collect();
+    let store = super::factory_profile::store_receiver();
     let imports: Vec<_> = matches
         .values()
         .filter_map(|m| {
             let name = m.get("ngrx.legacy.import_name")?;
-            (name.raw_text == "Store")
+            (name.raw_text == store)
                 .then(|| m.get("ngrx.legacy.import_source").copied())
                 .flatten()
         })
         .collect();
     let store_import = imports.len() == 1
-        && imports[0].raw_text == "@ngrx/store"
-        && names.get("Store").is_some_and(|s| s.len() == 1)
+        && super::factory_profile::matches(
+            &imports[0].raw_text,
+            store,
+            super::factory_profile::Role::StoreReceiver,
+        )
+        && names.get(store).is_some_and(|s| s.len() == 1)
         && !captures
             .iter()
-            .any(|c| c.name == "ngrx.legacy.local_binding" && c.raw_text == "Store");
+            .any(|c| c.name == "ngrx.legacy.local_binding" && c.raw_text == store);
     let mut stores: BTreeMap<SourceSpan, BTreeSet<(&str, SourceSpan)>> = BTreeMap::new();
     for m in matches.values() {
         if let (Some(owner), Some(ctor), Some(field), Some(ty)) = (
@@ -97,7 +102,7 @@ pub(crate) fn collect(
             m.get("ngrx.ctor.store_field"),
             m.get("ngrx.ctor.store_type"),
         ) && ctor.raw_text == "constructor"
-            && ty.raw_text == "Store"
+            && ty.raw_text == store
             && program.contains(&span(owner))
         {
             stores
@@ -125,7 +130,7 @@ pub(crate) fn collect(
             let owner = m.get("ngrx.ctor.owner")?;
             let receiver = m.get("ngrx.ctor.receiver")?;
             let terminal = m.get("ngrx.ctor.terminal")?;
-            (terminal.raw_text == "dispatch")
+            (terminal.raw_text == super::factory_profile::dispatch_method())
                 .then_some((span(call), (span(owner), receiver.raw_text.as_str())))
         })
         .collect();
@@ -138,7 +143,7 @@ pub(crate) fn collect(
         ) else {
             continue;
         };
-        if terminal.raw_text != "dispatch" {
+        if terminal.raw_text != super::factory_profile::dispatch_method() {
             continue;
         }
         // Every syntactically direct constructor is recorded, even if authority

@@ -44,16 +44,24 @@ pub(crate) fn project_selected(
     // A declaration may appear in both declarations and exports. Its exact
     // role evidence is shared, while each written relationship is retained.
     let mut target_roles = BTreeMap::new();
-    for (field, relation) in [
-        ("declarations", SemanticRelation::DeclaresInModule),
-        ("imports", SemanticRelation::ImportsModule),
-        ("exports", SemanticRelation::ExportsFromModule),
-    ] {
-        if component && field != "imports" {
-            continue;
-        }
-        let values: Vec<_> = fields.iter().filter(|(name, _)| name == field).collect();
-        let [(_, value)] = values.as_slice() else {
+    let recipe = super::metadata_fields();
+    let router = crate::angular_meta::routing::fields::fields();
+    use crate::semantic_intelligence::{Refusal, typescript};
+    let selections = if component {
+        [
+            Err(Refusal::MissingProof),
+            typescript::select_field(fields, recipe.imports),
+            Err(Refusal::MissingProof),
+        ]
+    } else {
+        typescript::select_fields(fields, [recipe.declarations, recipe.imports, recipe.exports])
+    };
+    for (selection, relation) in selections.into_iter().zip([
+        SemanticRelation::DeclaresInModule,
+        SemanticRelation::ImportsModule,
+        SemanticRelation::ExportsFromModule,
+    ]) {
+        let Ok(value) = selection else {
             continue;
         };
         let mut leaves = BTreeSet::new();
@@ -75,7 +83,7 @@ pub(crate) fn project_selected(
                     _ => target_role(&id),
                 };
                 role.or_else(|| {
-                    roles::public_api(authority, &id, "@angular/router", "RouterModule")
+                    roles::public_api(authority, &id, router.router_package, router.router_module)
                         .then_some(ClassKind::Module)
                 })
             });
@@ -123,16 +131,17 @@ pub(crate) fn project_selected(
 #[cfg(feature = "angular")]
 pub(super) fn object<'a>(
     authority: &'a TypeScriptAuthority,
-    expression: &'a ExpressionFacet,
+    mut expression: &'a ExpressionFacet,
     active: &mut BTreeSet<DeclarationId>,
 ) -> Option<&'a [(String, ExpressionFacet)]> {
-    match &expression.value {
-        ExpressionValue::Object(fields) => Some(fields),
-        ExpressionValue::Reference(Resolution::Resolved(id)) if active.insert(id.clone()) => {
-            let facet = authority.declaration_facet(id)?;
-            object(authority, facet.initializer.as_ref()?, active)
+    loop {
+        match &expression.value {
+            ExpressionValue::Object(fields) => return Some(fields),
+            ExpressionValue::Reference(Resolution::Resolved(id)) if active.insert(id.clone()) => {
+                expression = authority.declaration_facet(id)?.initializer.as_ref()?;
+            }
+            _ => return None,
         }
-        _ => None,
     }
 }
 
@@ -169,10 +178,11 @@ fn collect(
         // Preserve the established router module factory forms, using actual
         // RouterModule package/export identity rather than written import text.
         ExpressionValue::Call(function, _) => {
+            let router = crate::angular_meta::routing::fields::fields();
             if let ExpressionValue::Member(object, member) = &function.value
-                && matches!(member.as_str(), "forRoot" | "forChild")
+                && crate::angular_meta::routing::fields::is_registration_method(member)
                 && let ExpressionValue::Reference(Resolution::Resolved(id)) = &object.value
-                && roles::public_api(authority, id, "@angular/router", "RouterModule")
+                && roles::public_api(authority, id, router.router_package, router.router_module)
             {
                 leaves.insert(id.clone());
             }

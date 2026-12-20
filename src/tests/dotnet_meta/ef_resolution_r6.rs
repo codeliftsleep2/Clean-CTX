@@ -52,6 +52,34 @@ namespace Application
         public class FakeEntity {}
     }
 }
+
+#[test]
+fn issue_192_ef_membership_requires_the_exact_dbcontext_class_site() {
+    let edges = compile_edges(
+        r#"
+using Microsoft.EntityFrameworkCore;
+namespace Persistence {
+    public class SharedContext : DbContext {
+        public DbSet<StoredEntity> Entities { get; set; }
+    }
+}
+namespace Unrelated {
+    public class SharedContext {
+        public DbSet<ForeignEntity> Entities { get; set; }
+    }
+}
+"#,
+    );
+    let targets: Vec<_> = edges
+        .iter()
+        .filter(|edge| {
+            edge.relation == SemanticRelation::HasEntity
+                && edge.subject.name == "SharedContext"
+        })
+        .map(|edge| edge.object.name.as_str())
+        .collect();
+    assert_eq!(targets, ["StoredEntity"]);
+}
 "#,
     );
 

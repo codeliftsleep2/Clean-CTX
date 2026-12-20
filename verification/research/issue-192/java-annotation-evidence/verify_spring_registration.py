@@ -17,8 +17,8 @@ def decode(value):
 
 def compiler_operations(capture, source):
     rows = [line.split("\t") for line in capture.read_text(encoding="utf-8").splitlines()]
-    if rows[0][:2] != ["schema", "6"]:
-        raise ValueError("Expected a schema 6 annotation capture")
+    if rows[0][:2] not in (["schema", "6"], ["schema", "7"]):
+        raise ValueError("Expected a schema 6 or 7 annotation capture")
     witness, = [row for row in rows if row[0] == "source"]
     source_bytes = source.read_bytes()
     if (Path(decode(witness[1])).resolve(strict=True) != source

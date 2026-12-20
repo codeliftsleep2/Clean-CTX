@@ -145,6 +145,14 @@ pub(crate) fn reprove_current_context(
     let loaded = crate::mcp::semantic_compilation::dependencies::reprove_mvc_snapshot(
         loaded, source, path, state,
     )?;
+    #[cfg(feature = "angular")]
+    let loaded = {
+        let mut loaded = loaded;
+        crate::semantic_intelligence::catalog::shadow::reprove_guard_snapshot(
+            &mut loaded, path, state.pcg.documents.as_ref(),
+        )?;
+        loaded
+    };
     validate_current_context(loaded, source, path, &state.config, required_fidelity)
 }
 
@@ -333,6 +341,12 @@ fn validate_semantic_with_registration_config(
         return Err(CompatibilityFailure::SemanticProducerIncompatible);
     }
     let authority = loaded.authority.clone();
+    #[cfg(feature = "angular")]
+    if persisted_config.angular.is_some() && authority.typescript_authority.as_ref().is_some_and(|native| {
+        native.source.to_str().is_some_and(crate::semantic_intelligence::catalog::shadow::is_guard_enrolled)
+    }) && authority.angular_guard_projection.is_none() {
+        return Err(CompatibilityFailure::SemanticDependencyStale);
+    }
     #[cfg(all(feature = "angular", feature = "csharp"))]
     {
         use super::identity::MvcActionPlanIdentity;

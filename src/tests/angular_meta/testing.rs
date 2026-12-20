@@ -187,7 +187,7 @@ import { TestBed as bed } from '@angular/core/testing';
 import * as testing from '@angular/core/testing';
 bed.configureTestingModule({
   metadata: { providers: [Nested] },
-  providers: [Actual, { provide: Token, useValue: 1 }, { otherProvide: Wrong }],
+  providers: [Actual, { provide: Token, useValue: 1 }, { otherProvide: Wrong }, { ...unknown, provide: SpreadToken }, { provide: FirstToken, provide: SecondToken }],
   imports: [First], imports: [Second],
   declarations: [ProbeComponent],
 });
@@ -200,7 +200,14 @@ function shadow(bed: any) { bed.createComponent(WrongComponent); }
         output.contains("providers=[Actual,Token] declarations=[ProbeComponent]"),
         "{output}"
     );
-    for withheld in ["Nested", "Wrong", "imports="] {
+    for withheld in [
+        "Nested",
+        "Wrong",
+        "imports=",
+        "SpreadToken",
+        "FirstToken",
+        "SecondToken",
+    ] {
         assert!(!output.contains(withheld), "{output}");
     }
     let edges = extract_testing_semantic_edges(source, Path::new("custom.spec.ts"));

@@ -5,7 +5,7 @@ use super::{
 };
 #[cfg(feature = "angular")]
 use crate::ir::invocation_evidence::{
-    ArgumentQualifier, InvocationEvidenceView, SourceSpan, WrittenCallee,
+    ArgumentQualifier, InvocationEvidenceView,
 };
 use crate::ir::typescript_resolution::DeclarationId;
 #[cfg(feature = "angular")]
@@ -68,31 +68,19 @@ pub(crate) fn project_with_roles(
             {
                 continue;
             }
-            let calls: Vec<_> = invocations
-                .occurrences()
-                .iter()
-                .filter(|call| call.span() == field.initializer_span)
-                .collect();
-            let [call] = calls.as_slice() else {
+            let Some(call) = invocations.unique_occurrence_at_span(field.initializer_span) else {
                 continue;
             };
-            let callee_span = match call.callee() {
-                WrittenCallee::Free { terminal } => *terminal,
-                WrittenCallee::Member { receiver, terminal } => {
-                    let Ok(span) = SourceSpan::new(receiver.start_byte(), terminal.end_byte())
-                    else {
-                        continue;
-                    };
-                    span
-                }
-                WrittenCallee::Unsupported { .. } => continue,
+            let Some(callee_span) = call.callee().reference_span() else {
+                continue;
             };
             // Resolve the entire qualification. A member named inject on an
             // unrelated receiver cannot borrow the Angular export's role.
             let Some(api) = authority.value_reference_at(callee_span) else {
                 continue;
             };
-            if !roles::public_api(authority, api, "@angular/core", "inject") {
+            let inject = super::inject_reference::identity();
+            if !roles::public_api(authority, api, inject.module, inject.name) {
                 continue;
             }
             let Some(argument) = call.arguments().first() else {
@@ -104,15 +92,7 @@ pub(crate) fn project_with_roles(
                 continue;
             }
             let Some(token) = authority.value_reference_at(argument.span()) else {
-                if let Some((_, _, name)) =
-                    authority
-                        .unbound_value_sites
-                        .iter()
-                        .find(|(start, end, _)| {
-                            *start == argument.span().start_byte()
-                                && *end == argument.span().end_byte()
-                        })
-                {
+                if let Some(name) = authority.unbound_value_at(argument.span()) {
                     // Preserve the established symbolic relationship, without
                     // inventing a declaration endpoint or canonical annotation.
                     edges.push(SemanticEdge {

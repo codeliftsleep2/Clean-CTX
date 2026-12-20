@@ -58,11 +58,20 @@ pub(crate) fn bind_this_property(
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
     let tree = parser.parse(source, None)?;
-    if tree.root_node().has_error() {
+    bind_this_property_in_tree(source_id, source, occurrence_span, tree.root_node())
+}
+
+pub(crate) fn bind_this_property_in_tree(
+    source_id: &str,
+    source: &str,
+    occurrence_span: SourceSpan,
+    root: tree_sitter::Node<'_>,
+) -> Option<ThisPropertyBinding> {
+    if root.has_error() {
         return None;
     }
 
-    let occurrence = tree.root_node().named_descendant_for_byte_range(
+    let occurrence = root.named_descendant_for_byte_range(
         occurrence_span.start_byte(),
         occurrence_span.end_byte(),
     )?;

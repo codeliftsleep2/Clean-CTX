@@ -55,7 +55,7 @@ class CollectAnnotations {
     record MethodOwner(int start, int end, String binaryType, String name, boolean directType,
                        List<String> parameters, String descriptor) {}
     record TypeOwner(int start, int end, String binaryType) {}
-    record FieldOwner(int start, int end, String binaryType, String name) {}
+    record FieldOwner(int start, int end, String binaryType, String name, String descriptor) {}
     record AnnotationMember(String name, boolean explicit, String kind, List<String> values) {}
     record Occurrence(int start, int end, String type, ArchiveClass origin, MethodOwner method, TypeOwner typeOwner,
                       FieldOwner field, List<AnnotationMember> members) {}
@@ -201,7 +201,7 @@ class CollectAnnotations {
         }
         requireCurrent(demandFile.witness());
         // Text fields are base64 UTF-8 so paths and identity cannot split records.
-        System.out.printf("schema\t6\t%s\t%s\t%s%n", encode(Runtime.version().toString()), args[2], demandFile.witness().hash());
+        System.out.printf("schema\t7\t%s\t%s\t%s%n", encode(Runtime.version().toString()), args[2], demandFile.witness().hash());
         System.out.printf("source\t%s\t%s%n", encode(source.path().toString()), source.hash());
         for (var snapshot : sources.values()) {
             var peer = snapshot.witness();
@@ -238,8 +238,9 @@ class CollectAnnotations {
             }
             if (occurrence.field() != null) {
                 var field = occurrence.field();
-                System.out.printf("field\t%d\t%d\t%d\t%s\t%s%n", occurrence.start(),
-                    field.start(), field.end(), encode(field.binaryType()), encode(field.name()));
+                System.out.printf("field\t%d\t%d\t%d\t%s\t%s\t%s%n", occurrence.start(),
+                    field.start(), field.end(), encode(field.binaryType()), encode(field.name()),
+                    encode(field.descriptor()));
             }
             for (var member : occurrence.members()) {
                 System.out.printf("member\t%d\t%s\t%s\t%s", occurrence.start(),
@@ -396,7 +397,8 @@ class CollectAnnotations {
             throw new IllegalArgumentException("Missing byte span for demanded annotation field owner");
         }
         return new FieldOwner(offsets[start], offsets[end],
-            task.getElements().getBinaryName(type).toString(), field.getSimpleName().toString());
+            task.getElements().getBinaryName(type).toString(), field.getSimpleName().toString(),
+            jvmType(task, task.getTypes().erasure(field.asType())));
     }
 
     private static boolean hasByteSpan(int[] offsets, int start, int end) {

@@ -3,6 +3,7 @@ use super::{canonical, standalone};
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
+use crate::semantic_intelligence::{Refusal, typescript::select_field};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Visibility<'a> {
@@ -19,6 +20,7 @@ impl<'a> Visibility<'a> {
         admits: impl Fn(&DeclarationId) -> bool,
         mut metadata_current: impl FnMut(&DeclarationId, &ExpressionFacet) -> bool,
     ) -> Self {
+        let recipe = super::metadata_fields();
         let mut result = Self {
             declarations: BTreeSet::new(),
             complete: true,
@@ -37,7 +39,7 @@ impl<'a> Visibility<'a> {
             })
         };
         if module {
-            let declarations = result.field(root, "declarations", &mut metadata_current);
+            let declarations = result.field(root, recipe.declarations, &mut metadata_current);
             for id in declarations {
                 if standalone(&id) == Some(false) {
                     result.declarations.insert(id);
@@ -49,7 +51,7 @@ impl<'a> Visibility<'a> {
             result.declarations.insert(root.clone());
         }
         let mut pending = Vec::new();
-        for id in result.field(root, "imports", &mut metadata_current) {
+        for id in result.field(root, recipe.imports, &mut metadata_current) {
             if is_module(&id) {
                 pending.push((id, false));
             } else if standalone(&id) == Some(true) {
@@ -78,7 +80,7 @@ impl<'a> Visibility<'a> {
                 result.complete = false;
                 continue;
             }
-            let exports = result.field(&module, "exports", &mut metadata_current);
+            let exports = result.field(&module, recipe.exports, &mut metadata_current);
             let mut declarations = None;
             let mut imports = None;
             for id in exports {
@@ -89,12 +91,12 @@ impl<'a> Visibility<'a> {
                 let eligible = match standalone(&id) {
                     Some(true) => imports
                         .get_or_insert_with(|| {
-                            result.field(&module, "imports", &mut metadata_current)
+                            result.field(&module, recipe.imports, &mut metadata_current)
                         })
                         .contains(&id),
                     Some(false) => declarations
                         .get_or_insert_with(|| {
-                            result.field(&module, "declarations", &mut metadata_current)
+                            result.field(&module, recipe.declarations, &mut metadata_current)
                         })
                         .contains(&id),
                     None => false,
@@ -139,14 +141,17 @@ impl<'a> Visibility<'a> {
             self.complete = false;
             return leaves;
         };
-        let mut selected = fields.iter().filter(|(name, _)| name == key);
-        let selected_value = selected.next();
-        if selected.next().is_some() || fields.iter().any(|(name, _)| name.is_empty()) {
+        if fields.iter().any(|(name, _)| name.is_empty()) {
             self.complete = false;
             return leaves;
         }
-        let Some((_, value)) = selected_value else {
-            return leaves;
+        let value = match select_field(fields, key) {
+            Ok(value) => value,
+            Err(Refusal::MissingProof) => return leaves,
+            Err(_) => {
+                self.complete = false;
+                return leaves;
+            }
         };
         let mut pending = vec![(value, None, true)];
         let mut active = BTreeSet::new();

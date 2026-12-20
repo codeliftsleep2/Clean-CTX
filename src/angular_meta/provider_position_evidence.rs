@@ -4,13 +4,13 @@ use super::Position;
 use crate::angular_meta::{
     application_config_providers, bootstrap_inline_providers, bootstrap_references,
     provider_composition::{Entry, proved_entries, qualified_entries},
-    provider_pair_authority::{Strategy, pair_entry},
+    provider_pair_authority::{SelectedProvider, Strategy, select_provider},
     route_providers,
     string_token_authority::{owner, provider_array_at},
 };
 use crate::ir::typescript_resolution::{
     TypeScriptAuthority,
-    declaration_facets::{ExpressionFacet, ExpressionValue},
+    declaration_facets::ExpressionFacet,
 };
 use crate::layers::meta::{
     canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
@@ -168,8 +168,16 @@ fn collect<'a>(
         {
             continue;
         }
+        let Some(selected) = select_provider(entry.facet) else {
+            continue;
+        };
+        let Some((registration, canonical_target)) =
+            super::registration_selected(authority, revision, entry, selected)
+        else {
+            continue;
+        };
         if let Some((token, strategy, kind, target)) =
-            written_strategy(authority, scope, revision, entry)
+            written_strategy(authority, scope, entry, selected, &registration)
             && observed.insert((
                 entry.source,
                 entry.hash,
@@ -185,15 +193,9 @@ fn collect<'a>(
                 "expression_span": {"start_byte": target.start, "end_byte": target.end},
             }));
         }
-        for (written, strategy) in [
-            ("useClass", Strategy::Class),
-            ("useFactory", Strategy::Factory),
-            ("useExisting", Strategy::Existing),
-        ] {
-            let Some((token, target)) = pair_entry(authority, revision, entry, strategy) else {
-                continue;
-            };
-            let Some(token) = Token::from_entity(&token) else {
+        if let Some(target) = canonical_target {
+            let written = selected.strategy.field();
+            let Some(token) = Token::from_entity(&registration) else {
                 continue;
             };
             if scope.is_some_and(|scope| {
@@ -227,16 +229,15 @@ fn collect<'a>(
 fn written_strategy<'a>(
     authority: &TypeScriptAuthority,
     scope: Option<&WorkspaceScope>,
-    revision: SourceRevision<'_>,
     entry: Entry<'a>,
+    selected: SelectedProvider<'a>,
+    registration: &EntityRef,
 ) -> Option<(Token, &'static str, &'static str, &'a ExpressionFacet)> {
-    let ExpressionValue::Object(fields) = &entry.facet.value else {
+    if !matches!(selected.strategy, Strategy::Value | Strategy::Factory) {
         return None;
-    };
-    let (field, expression) = fields
-        .iter()
-        .find(|(key, _)| matches!(key.as_str(), "useValue" | "useFactory"))?;
-    let (strategy, kind) = if let Some(reference) = entry.reference(authority, expression) {
+    }
+    let expression = selected.target;
+    let kind = if let Some(reference) = entry.reference(authority, expression) {
         if scope.is_some_and(|scope| {
             !reference
                 .source
@@ -245,22 +246,21 @@ fn written_strategy<'a>(
         }) {
             return None;
         }
-        match field.as_str() {
-            "useValue" => ("useValue", "reference"),
-            "useFactory" if reference.kind == "variable_declarator" => {
-                ("useFactory", "variable_reference")
-            }
+        match selected.strategy {
+            Strategy::Value => "reference",
+            Strategy::Factory if reference.kind == "variable_declarator" => "variable_reference",
             _ => return None,
         }
-    } else if field == "useValue" && entry.literal(authority, expression).is_some() {
-        ("useValue", "literal")
+    } else if selected.strategy == Strategy::Value
+        && entry.literal(authority, expression).is_some()
+    {
+        "literal"
     } else {
         return None;
     };
-    let registration = super::registration_entry(authority, revision, entry)?;
     Some((
-        Token::from_entity(&registration)?,
-        strategy,
+        Token::from_entity(registration)?,
+        selected.strategy.field(),
         kind,
         expression,
     ))

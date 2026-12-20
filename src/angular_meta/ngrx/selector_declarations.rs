@@ -44,6 +44,8 @@ pub(crate) fn collect(
         return Vec::new();
     };
     let root = tree.root_node();
+    let imports =
+        crate::ir::typescript_value_import_binding::ValueImportIndex::new(file, source, root);
     let source_hash = crate::cache::content_hash(source.as_bytes());
     matches
         .values()
@@ -55,13 +57,8 @@ pub(crate) fn collect(
             let factory_span = span(factory);
             let callee =
                 root.named_descendant_for_byte_range(factory.start_byte, factory.end_byte)?;
-            let import_span = factory_import_span(
-                file,
-                source,
-                root,
-                callee,
-                &["createSelector", "createFeatureSelector"],
-            )?;
+            let import_span =
+                factory_import_span(&imports, callee, super::factory_profile::Role::Selector)?;
             Some(SelectorDeclarationEvidence {
                 file: file.into(),
                 source_hash: source_hash.clone(),
@@ -77,15 +74,10 @@ pub(crate) fn collect(
 }
 
 pub(super) fn factory_import_span(
-    file: &str,
-    source: &str,
-    root: tree_sitter::Node<'_>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     callee: tree_sitter::Node<'_>,
-    factory_names: &[&str],
+    role: super::factory_profile::Role,
 ) -> Option<SourceSpan> {
-    use crate::ir::typescript_value_import_binding::{
-        bind_named_value_import_in_tree, bind_namespace_value_import_in_tree,
-    };
     let call = callee.parent()?;
     if call
         .children(&mut call.walk())
@@ -94,26 +86,13 @@ pub(super) fn factory_import_span(
         return None;
     }
     let span = SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?;
-    let (module, name, import_span) = match callee.kind() {
-        "identifier" => {
-            let binding = bind_named_value_import_in_tree(file, source, span, false, true, root)?;
-            (
-                binding.module_specifier,
-                binding.imported_name,
-                binding.import_span,
-            )
-        }
-        "member_expression" => {
-            let binding = bind_namespace_value_import_in_tree(file, source, span, false, root)?;
-            (
-                binding.module_specifier,
-                binding.imported_name,
-                binding.import_span,
-            )
-        }
+    let member = match callee.kind() {
+        "identifier" => false,
+        "member_expression" => true,
         _ => return None,
     };
-    (module == "@ngrx/store" && factory_names.contains(&name.as_str())).then_some(import_span)
+    let (module, name, import_span) = imports.callee_import(span, member)?;
+    super::factory_profile::matches(module, name, role).then_some(import_span)
 }
 
 impl SelectorDeclarationEvidence {

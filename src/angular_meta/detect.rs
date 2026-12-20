@@ -22,6 +22,9 @@ use tree_sitter::{Parser, Query, QueryCursor};
 
 use crate::compression::language::safe_typescript_language;
 
+#[path = "member_decorator_reference.rs"]
+pub(super) mod member_decorator_reference;
+
 /// Angular-specific decorator names that we treat as a strong signal
 /// of an Angular file. A single match anywhere in the source is enough
 /// to consider the file Angular.
@@ -33,10 +36,6 @@ const STRONG_DECORATORS: &[&str] = &[
     "@Pipe(",
     "@HostListener(",
     "@HostBinding(",
-    "@ViewChild(",
-    "@ViewChildren(",
-    "@ContentChild(",
-    "@ContentChildren(",
 ];
 
 /// Tree-sitter query to find decorator nodes in TypeScript AST.
@@ -49,15 +48,9 @@ static COMPILED_ANGULAR_DECORATOR_QUERY: std::sync::OnceLock<
     Result<Query, tree_sitter::QueryError>,
 > = std::sync::OnceLock::new();
 
-/// Angular-specific decorator names that are NOT unique to Angular
-/// (e.g. `@Input` is also used by MobX, `@Output` by Vue). These count
-/// as weak signals and must be paired with a strong signal to trigger
-/// Meta-Layer output.
-const WEAK_DECORATORS: &[&str] = &["@Input(", "@Input ", "@Output(", "@Output "];
-
 /// Detects the presence of the Angular `core` import. Almost every
 /// Angular file imports something from `@angular/core`.
-const ANGULAR_CORE_IMPORT: &str = "@angular/core";
+const ANGULAR_CORE_IMPORT: &str = super::class_role_reference::CORE;
 
 /// Decide whether the given source code is from an Angular file.
 ///
@@ -158,14 +151,14 @@ fn ast_based_angular_detect(source: &str) -> bool {
                     }
                 }
 
-                // Check for weak decorators (need @angular/core import too)
-                for weak_deco in WEAK_DECORATORS {
-                    if decorator_text.starts_with(weak_deco) {
-                        // Weak decorator found — check if @angular/core is imported
-                        if source.contains(ANGULAR_CORE_IMPORT) {
-                            return true;
-                        }
-                    }
+                if member_decorator_reference::written_prefixes()
+                    .iter()
+                    .any(|(prefix, strong)| {
+                        decorator_text.starts_with(prefix.as_str())
+                            && (*strong || source.contains(ANGULAR_CORE_IMPORT))
+                    })
+                {
+                    return true;
                 }
             }
         }
@@ -184,16 +177,10 @@ fn string_based_angular_detect(source: &str) -> bool {
         }
     }
 
-    // Tier 2: `@angular/core` import + weak decorator pair?
-    if source.contains(ANGULAR_CORE_IMPORT) {
-        for weak in WEAK_DECORATORS {
-            if source.contains(weak) {
-                return true;
-            }
-        }
-    }
-
-    false
+    let imports_core = source.contains(ANGULAR_CORE_IMPORT);
+    member_decorator_reference::written_prefixes()
+        .iter()
+        .any(|(prefix, strong)| (*strong || imports_core) && source.contains(prefix.as_str()))
 }
 
 #[cfg(test)]

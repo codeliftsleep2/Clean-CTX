@@ -23,7 +23,7 @@ pub(crate) struct EfCoreAnalysis {
 ///
 /// Returns `None` when the class is not an EF Core construct.
 pub fn extract_efcore(class_source: &str, fidelity: Fidelity) -> Option<MetaBlock> {
-    analyze_efcore(class_source, fidelity, has_written_dbcontext(class_source), false)
+    analyze_efcore(class_source, fidelity, has_written_dbcontext(class_source), None)
         .map(|analysis| analysis.block)
 }
 
@@ -31,15 +31,15 @@ pub(super) fn analyze_efcore(
     class_source: &str,
     fidelity: Fidelity,
     markers: bool,
-    relationships: bool,
+    relationship_owner: Option<&str>,
 ) -> Option<EfCoreAnalysis> {
     #[cfg(test)]
     super::efcore_analysis_metrics::record_analysis();
 
-    if !markers && !relationships {
+    if !markers && relationship_owner.is_none() {
         return None;
     }
-    project_efcore(class_source, fidelity, markers, relationships)
+    project_efcore(class_source, fidelity, markers, relationship_owner)
 }
 
 pub(super) fn has_written_dbcontext(class_source: &str) -> bool {
@@ -49,11 +49,8 @@ pub(super) fn has_written_dbcontext(class_source: &str) -> bool {
 /// Extract relationships after a structured caller has independently proven
 /// that this exact class is an EF Core DbContext.
 #[cfg(any(feature = "csharp", test))]
-pub(crate) fn analyze_authorized_efcore(
-    class_source: &str,
-    fidelity: Fidelity,
-) -> Option<EfCoreAnalysis> {
-    project_efcore(class_source, fidelity, false, true)
+pub(crate) fn authorized_entity_edges(owner: &str, class_source: &str) -> Vec<SemanticEdge> {
+    entity_edges(owner, &extract_dbsets(class_source))
 }
 
 fn render_efcore(
@@ -91,33 +88,36 @@ fn project_efcore(
     class_source: &str,
     fidelity: Fidelity,
     markers: bool,
-    relationships: bool,
+    relationship_owner: Option<&str>,
 ) -> Option<EfCoreAnalysis> {
-    let class_name = super::written_operands::class_name(class_source)?;
     let dbsets = extract_dbsets(class_source);
     let block = if markers {
+        let class_name = super::written_operands::class_name(class_source)?;
         render_efcore(class_source, class_name, fidelity, &dbsets)
     } else {
         MetaBlock::default()
     };
-    let semantic_edges = if relationships {
-        let dbcontext = EntityRef::new("dotnet", "DbContext", class_name);
-        let mut entities = std::collections::HashSet::new();
-        dbsets
-            .into_iter()
-            .filter(|(entity, _)| entities.insert(*entity))
-            .map(|(entity, _)| SemanticEdge {
-                relation: SemanticRelation::HasEntity,
-                subject: dbcontext.clone(),
-                object: EntityRef::new("dotnet", "Entity", entity),
-                layer: "dotnet",
-                call_evidence: None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let semantic_edges = relationship_owner
+        .map(|owner| entity_edges(owner, &dbsets))
+        .unwrap_or_default();
     Some(EfCoreAnalysis { block, semantic_edges })
+}
+
+fn entity_edges(owner: &str, dbsets: &[(&str, &str)]) -> Vec<SemanticEdge> {
+    let dbcontext = EntityRef::new("dotnet", "DbContext", owner);
+    let mut entities = std::collections::HashSet::new();
+    dbsets
+        .iter()
+        .map(|(entity, _)| *entity)
+        .filter(|entity| entities.insert(*entity))
+        .map(|entity| SemanticEdge {
+            relation: SemanticRelation::HasEntity,
+            subject: dbcontext.clone(),
+            object: EntityRef::new("dotnet", "Entity", entity),
+            layer: "dotnet",
+            call_evidence: None,
+        })
+        .collect()
 }
 
 /// Extract DbSet<T> properties.

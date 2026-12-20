@@ -151,7 +151,7 @@ fn af002_a2_ownership_partial_role_oracles() {
             let class = &classes[0];
             assert_eq!(class.files, files, "deterministic physical part order");
             assert_eq!(
-                class.raw_parts.iter().map(|(f, _)| f).collect::<Vec<_>>(),
+                class.raw_parts.iter().map(|part| &part.file).collect::<Vec<_>>(),
                 files.iter().collect::<Vec<_>>()
             );
             assert_eq!(

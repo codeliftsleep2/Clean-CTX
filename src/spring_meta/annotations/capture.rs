@@ -1,6 +1,6 @@
 //! Operation-local written annotations shared by Spring marker and edge projection.
 use super::{
-    Annotation, AnnotationKind, FieldAnnotations, collect_annotations, collect_field_annotations,
+    Annotation, AnnotationKind, FieldAnnotations, JvmProjection, collect_annotations, collect_field_annotations,
     decode_verb_mappings, find_class_body_open, visit_method_annotations, written_class_head,
 };
 use crate::layers::meta::http::Method;
@@ -78,7 +78,9 @@ impl<'a> ClassAnnotations<'a> {
                     class.markers.push(annotation.kind);
                 }
                 AnnotationKind::Bean => class.beans.push(annotation.arg),
-                AnnotationKind::ConfigurationProperties => class.configuration_properties = true,
+                AnnotationKind::ConfigurationProperties => {
+                    class.configuration_properties = matches!(annotation.projection, Some(JvmProjection::SameDeclaration { relation: crate::layers::meta::semantic::SemanticRelation::ConfigurationProperties }));
+                }
                 _ => {}
             }
         }
@@ -131,8 +133,8 @@ impl<'a> Capture<'a> {
         self.methods.get_or_init(|| {
             let mut methods = MethodAnnotations::default();
             if let Some(body) = self.body() {
-                visit_method_annotations(body, |name, kind, arguments| match kind {
-                    AnnotationKind::Bean => methods.beans.push(name),
+                visit_method_annotations(body, |name, recipe, arguments| match recipe.role {
+                    _ if recipe.projects_bean() => methods.beans.push(name),
                     AnnotationKind::Verb(method) => methods.mappings.push(MethodMapping {
                         method,
                         arguments,

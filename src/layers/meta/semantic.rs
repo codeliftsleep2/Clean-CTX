@@ -72,7 +72,7 @@ impl SemanticDependency {
 
     /// Confirm that every required revision was recorded before consulting
     /// the filesystem. Unrelated historical witnesses do not enter this check.
-    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[cfg(feature = "angular")]
     pub(crate) fn recorded_current(recorded: &[Self], required: &[Self]) -> bool {
         if required.is_empty() {
             return true;

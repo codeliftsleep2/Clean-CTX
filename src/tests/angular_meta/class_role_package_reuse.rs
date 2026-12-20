@@ -35,7 +35,7 @@ export class Duplicate {}
         source,
         &[root.to_owned()],
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
+        crate::angular_meta::module_metadata::declaration_fields(),
         &[],
     );
     let operation = Operation::open(
@@ -61,6 +61,7 @@ export class Duplicate {}
         class_enrolled: true,
         member_plan: None,
         member_dependencies: Vec::new(),
+        guards: None,
         scope: WorkspaceScope::new(enrolled.to_str(), &[]).unwrap(),
         dependencies: Vec::new(),
     };

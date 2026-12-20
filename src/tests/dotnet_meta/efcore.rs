@@ -22,12 +22,8 @@ mod tests {
                 }
             }
         "#;
-        let analysis =
-            crate::dotnet_meta::efcore::analyze_authorized_efcore(source, Fidelity::Medium)
-                .unwrap();
-        assert!(analysis.block.is_empty());
-        let targets: Vec<_> = analysis
-            .semantic_edges
+        let edges = crate::dotnet_meta::efcore::authorized_entity_edges("AppDbContext", source);
+        let targets: Vec<_> = edges
             .iter()
             .map(|edge| {
                 assert_eq!(
@@ -39,6 +35,14 @@ mod tests {
             })
             .collect();
         assert_eq!(targets, vec!["User", "Order"]);
+        let misleading = format!("// public class OtherContext {{}}\n{source}");
+        let retained =
+            crate::dotnet_meta::efcore::authorized_entity_edges("AppDbContext", &misleading);
+        assert_eq!(
+            serde_json::to_value(&retained).unwrap(),
+            serde_json::to_value(&edges).unwrap(),
+            "written class spelling cannot replace the native owner"
+        );
         let result = extract_efcore(source, Fidelity::Medium);
         assert!(result.is_some());
         let block = result.unwrap();

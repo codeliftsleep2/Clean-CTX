@@ -1,6 +1,6 @@
 //! Explicit Angular metadata positions sharing the established provider lifecycle.
 use super::decorators::ClassKind;
-use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
+use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 use crate::ir::typescript_resolution::{Resolution, TypeScriptAuthority};
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::SemanticEdge;
@@ -16,12 +16,47 @@ pub(super) enum Position {
     View,
 }
 
+#[derive(PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OwnerRole {
+    Component,
+    Directive,
+    Module,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PositionDefinition {
+    field: &'static str,
+    owners: Vec<OwnerRole>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Positions {
+    ordinary: PositionDefinition,
+    view: PositionDefinition,
+}
+
 impl Position {
-    pub(super) fn field(self) -> &'static str {
+    fn definition(self) -> &'static PositionDefinition {
+        static POSITIONS: std::sync::OnceLock<Positions> = std::sync::OnceLock::new();
+        let positions = POSITIONS.get_or_init(|| {
+            let positions: Positions =
+                serde_json::from_str(include_str!("provider-position-reference.json"))
+                    .expect("valid Angular provider position definitions");
+            assert!(!positions.ordinary.field.is_empty() && !positions.view.field.is_empty());
+            assert_ne!(positions.ordinary.field, positions.view.field);
+            positions
+        });
         match self {
-            Self::Ordinary => "providers",
-            Self::View => "viewProviders",
+            Self::Ordinary => &positions.ordinary,
+            Self::View => &positions.view,
         }
+    }
+
+    pub(super) fn field(self) -> &'static str {
+        self.definition().field
     }
     pub(super) fn relation(self) -> SemanticRelation {
         match self {
@@ -51,18 +86,14 @@ impl Position {
     }
 
     pub(super) fn admits(self, kind: ClassKind) -> bool {
-        match self {
-            Self::Ordinary => matches!(
-                kind,
-                ClassKind::Component | ClassKind::Directive | ClassKind::Module
-            ),
-            Self::View => kind == ClassKind::Component,
-        }
+        let role = match kind {
+            ClassKind::Component => OwnerRole::Component,
+            ClassKind::Directive => OwnerRole::Directive,
+            ClassKind::Module => OwnerRole::Module,
+            ClassKind::Service | ClassKind::Pipe => return false,
+        };
+        self.definition().owners.contains(&role)
     }
-}
-
-fn contains(container: &ExpressionFacet, value: &ExpressionFacet) -> bool {
-    container.start <= value.start && value.start < value.end && value.end <= container.end
 }
 
 /// Replay one exact position/terminal path, never an endpoint cross-product.
@@ -105,54 +136,38 @@ pub(super) fn registration_entry(
     owner: (&std::path::Path, &str),
     occurrence: super::provider_composition::Entry<'_>,
 ) -> Option<EntityRef> {
-    use super::provider_pair_authority::{Strategy, canonical_token_in, pair_entry};
-    let entry = occurrence.facet;
-    if matches!(entry.value, ExpressionValue::Reference(_)) {
-        return pair_entry(authority, owner, occurrence, Strategy::Class).map(|(token, _)| token);
-    }
-    let ExpressionValue::Object(fields) = &entry.value else {
-        return None;
-    };
-    if fields.iter().any(|(key, _)| key.is_empty()) {
-        return None;
-    }
-    let token = crate::semantic_intelligence::typescript::select_field(fields, "provide").ok()?;
-    let strategies: Vec<_> = fields
-        .iter()
-        .filter(|(key, _)| {
-            matches!(
-                key.as_str(),
-                "useClass" | "useFactory" | "useExisting" | "useValue"
-            )
-        })
-        .collect();
-    let [(field, target)] = strategies.as_slice() else {
-        return None;
-    };
-    if !contains(entry, token)
-        || !contains(entry, target)
-        || (token.start < target.end && target.start < token.end)
-    {
+    let selected = super::provider_pair_authority::select_provider(occurrence.facet)?;
+    registration_selected(authority, owner, occurrence, selected).map(|(token, _)| token)
+}
+
+/// Preserve the independently qualified registration and, when established,
+/// the canonical strategy endpoint for consumers of both facts.
+pub(super) fn registration_selected(
+    authority: &TypeScriptAuthority,
+    owner: (&std::path::Path, &str),
+    occurrence: super::provider_composition::Entry<'_>,
+    selected: super::provider_pair_authority::SelectedProvider<'_>,
+) -> Option<(EntityRef, Option<EntityRef>)> {
+    use super::provider_pair_authority::{Strategy, canonical_token_in, pair_selected};
+    if !selected.belongs_to(occurrence.facet) {
         return None;
     }
-    let strategy = match field.as_str() {
-        "useClass" => Some(Strategy::Class),
-        "useFactory" => Some(Strategy::Factory),
-        "useExisting" => Some(Strategy::Existing),
-        _ => None,
-    };
-    if let Some(strategy) = strategy {
+    let token = selected.token;
+    let target = selected.target;
+    if selected.strategy != Strategy::Value {
         // Existing callable-variable compatibility proves registration only;
         // it does not acquire canonical factory-target or result identity.
-        if field == "useFactory"
+        if selected.strategy == Strategy::Factory
             && let ExpressionValue::Reference(Resolution::Resolved(id)) = &target.value
             && id.kind == "variable_declarator"
         {
             return (occurrence.reference(authority, target) == Some(id))
                 .then(|| canonical_token_in(authority, owner, occurrence, token))
-                .flatten();
+                .flatten()
+                .map(|token| (token, None));
         }
-        return pair_entry(authority, owner, occurrence, strategy).map(|(token, _)| token);
+        return pair_selected(authority, owner, occurrence, selected)
+            .map(|(token, target)| (token, Some(target)));
     }
     match &target.value {
         ExpressionValue::Reference(Resolution::Resolved(id)) => {
@@ -169,7 +184,7 @@ pub(super) fn registration_entry(
         }
         _ => return None,
     }
-    canonical_token_in(authority, owner, occurrence, token)
+    canonical_token_in(authority, owner, occurrence, token).map(|token| (token, None))
 }
 
 #[cfg(feature = "angular")]

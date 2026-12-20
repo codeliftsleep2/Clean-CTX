@@ -25,6 +25,7 @@ pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActio
     if !super::has_ngrx_imports(source) {
         return Vec::new();
     }
+    let action = super::factory_profile::legacy_action();
     let mut matches: BTreeMap<usize, BTreeMap<&str, &CapturedNode>> = BTreeMap::new();
     for capture in captures
         .iter()
@@ -39,7 +40,7 @@ pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActio
         matches!(
             capture.name.as_str(),
             "ngrx.legacy.local_binding" | "ngrx.legacy.alias_binding"
-        ) && capture.raw_text == "Action"
+        ) && capture.raw_text == action.interface
     }) {
         return Vec::new();
     }
@@ -47,7 +48,7 @@ pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActio
         .values()
         .filter_map(|matched| {
             let name = matched.get("ngrx.legacy.import_name")?;
-            (name.raw_text == "Action").then(|| {
+            (name.raw_text == action.interface).then(|| {
                 (
                     matched.get("ngrx.legacy.import_source").copied(),
                     matched.get("ngrx.legacy.import").copied(),
@@ -58,7 +59,7 @@ pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActio
     let [(Some(module), Some(import))] = imports.as_slice() else {
         return Vec::new();
     };
-    if module.raw_text != "@ngrx/store" {
+    if module.raw_text != action.module {
         return Vec::new();
     }
     let owners: BTreeMap<_, _> = captures
@@ -71,7 +72,7 @@ pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActio
         .filter_map(|matched| {
             let parameter = matched.get("ngrx.legacy.shadow")?;
             let owner = matched.get("ngrx.legacy.shadow_owner")?;
-            (parameter.raw_text == "Action").then_some((owner.start_byte, owner.end_byte))
+            (parameter.raw_text == action.interface).then_some((owner.start_byte, owner.end_byte))
         })
         .collect();
     let mut declarations = BTreeMap::new();
@@ -83,7 +84,7 @@ pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActio
             continue;
         };
         let key = (owner.start_byte, owner.end_byte);
-        if interface.raw_text != "Action" || shadowed.contains(&key) {
+        if interface.raw_text != action.interface || shadowed.contains(&key) {
             continue;
         }
         let Some(name) = owners.get(&key) else {

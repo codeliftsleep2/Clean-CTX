@@ -1,0 +1,11 @@
+{
+  "module": "@angular/core/testing",
+  "receiver": "TestBed",
+  "configuration_method": "configureTestingModule",
+  "component_method": "createComponent",
+  "fields": [
+    {"name":"providers","object_member":"provide"},
+    {"name":"imports"},
+    {"name":"declarations"}
+  ]
+}

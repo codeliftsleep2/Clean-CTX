@@ -15,7 +15,7 @@ fn fixture() -> (tempfile::TempDir, TypeScriptAuthority) {
         &source,
         &[root.path().to_path_buf()],
         None,
-        crate::angular_meta::module_metadata::DECLARATION_FIELDS,
+        crate::angular_meta::module_metadata::declaration_fields(),
     );
     assert!(
         a.capture_current,
@@ -29,7 +29,7 @@ fn selected(a: &TypeScriptAuthority, index: usize) -> Vec<SemanticEdge> {
         0 => route_guards::project(a),
         1..=4 => route_guards::project_kinds(a)
             .into_iter()
-            .filter(|e| e.relation == route_guards::KINDS[index - 1].1)
+            .filter(|e| e.relation == route_guards::kind_relation(index - 1))
             .collect(),
         5 => route_components::project(a),
         6 => route_lazy_components::project(a),

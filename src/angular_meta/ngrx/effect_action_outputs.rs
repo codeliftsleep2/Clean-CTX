@@ -1,8 +1,7 @@
 //! Written direct RxJS map returns within an exact NgRx effect initializer.
+use super::super::factory_profile::{self, EffectOption, Role};
 use crate::ir::invocation_evidence::SourceSpan;
-use crate::ir::typescript_value_import_binding::{
-    bind_named_value_import_in_tree, bind_namespace_value_import_in_tree,
-};
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
@@ -11,6 +10,7 @@ pub(super) fn project(
     file: &str,
     source: &str,
     root: Node<'_>,
+    imports: &ValueImportIndex<'_, '_>,
     local_actions: &[String],
 ) -> Vec<SemanticEdge> {
     let mut effects = BTreeMap::new();
@@ -26,7 +26,7 @@ pub(super) fn project(
         if !is_source_owned(node, root) {
             continue;
         }
-        if let Some((owner, operators)) = effect_pipe(file, source, root, node) {
+        if let Some((owner, operators)) = effect_pipe(source, imports, node) {
             effects
                 .entry(owner)
                 .and_modify(|entry| *entry = None)
@@ -39,10 +39,11 @@ pub(super) fn project(
             continue;
         };
         for operator in operators.named_children(&mut operators.walk()) {
-            let Some(callee) = returned_action(file, source, root, operator) else {
+            let Some(callee) = returned_action(imports, operator) else {
                 continue;
             };
-            let Some((action, layer)) = target(file, source, root, callee, local_actions) else {
+            let Some((action, layer)) = target(file, source, root, imports, callee, local_actions)
+            else {
                 continue;
             };
             result.push(SemanticEdge {
@@ -85,9 +86,8 @@ fn is_source_owned(node: Node<'_>, root: Node<'_>) -> bool {
 }
 
 fn effect_pipe<'tree, 'source>(
-    file: &str,
     source: &'source str,
-    root: Node<'tree>,
+    imports: &ValueImportIndex<'_, '_>,
     declaration: Node<'tree>,
 ) -> Option<(&'source str, Node<'tree>)> {
     let owner = declaration.child_by_field_name("name")?;
@@ -96,40 +96,26 @@ fn effect_pipe<'tree, 'source>(
     }
     let effect = declaration.child_by_field_name("value")?;
     let (callee, arguments) = call(effect)?;
-    if !is_import(
-        file,
-        source,
-        root,
+    super::super::selector_declarations::factory_import_span(
+        imports,
         callee,
-        &["@ngrx/effects"],
-        "createEffect",
-    ) {
-        return None;
-    }
+        super::super::factory_profile::Role::Effect,
+    )?;
     let callback = effect_callback(arguments, source)?;
     let (pipe, operators) = call(arrow_body(callback)?)?;
     let member = pipe.child_by_field_name("property")?;
     (pipe.kind() == "member_expression"
         && !has_optional_chain(pipe)
-        && member.utf8_text(source.as_bytes()).ok()? == "pipe")
+        && member.utf8_text(source.as_bytes()).ok()? == crate::angular_meta::rx::reference::pipe())
         .then_some((owner.utf8_text(source.as_bytes()).ok()?, operators))
 }
 
 fn returned_action<'tree>(
-    file: &str,
-    source: &str,
-    root: Node<'tree>,
+    imports: &ValueImportIndex<'_, '_>,
     operator: Node<'tree>,
 ) -> Option<Node<'tree>> {
     let (callee, arguments) = call(operator)?;
-    if !is_import(
-        file,
-        source,
-        root,
-        callee,
-        &["rxjs", "rxjs/operators"],
-        "map",
-    ) {
+    if !has_import_role(imports, callee, Role::EffectOutputTransform) {
         return None;
     }
     let (action, _) = call(arrow_body(single_argument(arguments)?)?)?;
@@ -140,21 +126,19 @@ fn target(
     file: &str,
     source: &str,
     root: Node<'_>,
+    imports: &ValueImportIndex<'_, '_>,
     callee: Node<'_>,
     local_actions: &[String],
 ) -> Option<(EntityRef, &'static str)> {
     let reference = span(callee)?;
-    if let Some(binding) =
-        bind_named_value_import_in_tree(file, source, reference, true, true, root)
-    {
+    if let Some(binding) = imports.bind_named(reference, true, true) {
         return Some((
             EntityRef::new("ngrx", "Action", binding.imported_name)
                 .with_file(binding.module_specifier),
             super::super::direct_imports::REFINEMENT_LAYER,
         ));
     }
-    if let Some(binding) = bind_namespace_value_import_in_tree(file, source, reference, true, root)
-    {
+    if let Some(binding) = imports.bind_namespace(reference, true) {
         return Some((
             EntityRef::new("ngrx", "Action", binding.imported_name)
                 .with_file(binding.module_specifier),
@@ -199,25 +183,17 @@ fn arrow_body(node: Node<'_>) -> Option<Node<'_>> {
     single_argument(statement)
 }
 
-pub(super) fn is_import(
-    file: &str,
-    source: &str,
-    root: Node<'_>,
+pub(super) fn has_import_role(
+    imports: &ValueImportIndex<'_, '_>,
     callee: Node<'_>,
-    modules: &[&str],
-    name: &str,
+    role: Role,
 ) -> bool {
     let Some(reference) = span(callee) else {
         return false;
     };
-    let binding = if callee.kind() == "member_expression" {
-        bind_namespace_value_import_in_tree(file, source, reference, false, root)
-            .map(|binding| (binding.module_specifier, binding.imported_name))
-    } else {
-        bind_named_value_import_in_tree(file, source, reference, false, true, root)
-            .map(|binding| (binding.module_specifier, binding.imported_name))
-    };
-    binding.is_some_and(|(module, imported)| modules.contains(&module.as_str()) && imported == name)
+    imports
+        .bind_callee(reference, callee.kind() == "member_expression")
+        .is_some_and(|(module, imported)| factory_profile::matches(module, imported, role))
 }
 
 fn effect_callback<'tree>(arguments: Node<'tree>, source: &str) -> Option<Node<'tree>> {
@@ -239,12 +215,10 @@ fn effect_callback<'tree>(arguments: Node<'tree>, source: &str) -> Option<Node<'
             let value = option.child_by_field_name("value")?;
             let key = key.utf8_text(source.as_bytes()).ok()?;
             if !keys.insert(key)
-                || !match key {
-                    "dispatch" => value.kind() == "true",
-                    "functional" | "useEffectsErrorHandler" => {
-                        matches!(value.kind(), "true" | "false")
-                    }
-                    _ => false,
+                || !match factory_profile::effect_option(key) {
+                    Some(EffectOption::DispatchEnabled) => value.kind() == "true",
+                    Some(EffectOption::Boolean) => matches!(value.kind(), "true" | "false"),
+                    None => false,
                 }
             {
                 return None;

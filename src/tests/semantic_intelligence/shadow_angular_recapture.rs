@@ -64,6 +64,7 @@ pub(super) fn check_field_recapture(
         class_enrolled: true,
         member_plan: None,
         member_dependencies: Vec::new(),
+        guards: None,
         scope: shadow.scope.clone(),
         dependencies: Vec::new(),
     };
@@ -76,6 +77,14 @@ pub(super) fn check_field_recapture(
         ..plan.clone()
     };
     assert!(unenrolled.uncovered_fields(authority, source).is_empty());
+    let stale = InstalledRolePlan {
+        dependencies: vec![crate::layers::meta::semantic::SemanticDependency {
+            file_path: artifact.canonical_owner().to_owned(),
+            source_hash: Some("stale".to_owned()),
+        }],
+        ..plan.clone()
+    };
+    assert!(stale.uncovered_fields(authority, source).is_empty());
     let installed = compile_source_artifact_in_operation(
         CompilationRequest {
             file_path: artifact.canonical_owner(),

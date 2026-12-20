@@ -1,5 +1,6 @@
 //! Existing syntax and compatibility provider interpretation.
 use super::super::string_token_authority::ProviderFields;
+use super::super::provider_pair_authority::Strategy;
 use super::{ProviderBinding, ProviderStrategy};
 use crate::ir::invocation_evidence::SourceSpan;
 pub(super) fn find_named_class<'tree>(
@@ -51,7 +52,8 @@ pub(super) fn provider_array<'tree>(
         }
         let arguments = call.child_by_field_name("arguments")?;
         let object = first_descendant_kind(arguments, "object")?;
-        if let Some(value) = pair_value(object, "providers", source.as_bytes())
+        let field = super::super::provider_position::Position::Ordinary.field();
+        if let Some(value) = pair_value(object, field, source.as_bytes())
             && value.kind() == "array"
         {
             return Some(value);
@@ -101,13 +103,14 @@ pub(super) fn parse_provider(
     if entry.kind() != "object" {
         return None;
     }
-    let token_node = pair_value(entry, "provide", source.as_bytes())?;
+    let token_field = super::super::provider_pair_authority::token_field();
+    let token_node = pair_value(entry, token_field, source.as_bytes())?;
     let token =
         proved_token_label.or_else(|| token_identity(source_id, source, root, token_node))?;
     let strategies = [
-        ("useClass", ProviderStrategy::Class),
-        ("useFactory", ProviderStrategy::Factory),
-        ("useValue", ProviderStrategy::Value),
+        (Strategy::Class.field(), ProviderStrategy::Class),
+        (Strategy::Factory.field(), ProviderStrategy::Factory),
+        (Strategy::Value.field(), ProviderStrategy::Value),
     ];
     let mut selected = strategies.into_iter().filter_map(|(key, strategy)| {
         pair_value(entry, key, source.as_bytes()).map(|node| (strategy, node))
@@ -121,9 +124,9 @@ pub(super) fn parse_provider(
         ProviderStrategy::Class | ProviderStrategy::Factory => {
             if let Some((authority, fields)) = retained_fields {
                 let field = if matches!(strategy, ProviderStrategy::Class) {
-                    "useClass"
+                    Strategy::Class.field()
                 } else {
-                    "useFactory"
+                    Strategy::Factory.field()
                 };
                 let declaration = proved_field_reference(
                     authority,
@@ -145,7 +148,7 @@ pub(super) fn parse_provider(
                 proved_field_reference(
                     authority,
                     fields,
-                    "useValue",
+                    Strategy::Value.field(),
                     SourceSpan::new(endpoint_node.start_byte(), endpoint_node.end_byte()).ok()?,
                 )?
                 .name

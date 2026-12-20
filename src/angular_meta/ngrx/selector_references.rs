@@ -6,10 +6,7 @@ use crate::ir::invocation_evidence::{
     ArgumentQualifier, InvocationEvidenceView, ParentSite, SourceSpan, WrittenCallee,
 };
 #[cfg(feature = "angular")]
-use crate::ir::typescript_value_import_binding::{
-    bind_direct_named_value_import_allow_alias, bind_direct_namespace_value_import,
-    bind_named_value_import_allow_alias, bind_namespace_value_import,
-};
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
 
 /// Project direct `store.select(selector)` and `store.pipe(select(selector))`
 /// invocations whose receiver is an exact NgRx Store binding and whose direct
@@ -23,11 +20,24 @@ pub(crate) fn admit(
     source_id: &str,
     source: &str,
     tree: Option<&tree_sitter::Tree>,
+    shared: Option<&ValueImportIndex<'_, '_>>,
 ) -> NgRxShape {
-    let source_hash = crate::cache::content_hash(source.as_bytes());
     shape.select_sites.clear();
+    let fallback = if tree.is_none() { parse(source) } else { None };
+    let Some(root) = tree
+        .or(fallback.as_ref())
+        .map(tree_sitter::Tree::root_node)
+        .filter(|root| !root.has_error())
+    else {
+        return shape;
+    };
+    let local = ValueImportIndex::new(source_id, source, root);
+    let imports = shared
+        .filter(|imports| imports.matches_owner(source_id, source, root))
+        .unwrap_or(&local);
+    let source_hash = evidence.source_hash();
     for call in evidence.occurrences() {
-        let Some(receiver) = store_receiver(call, evidence, source_id, source) else {
+        let Some(receiver) = store_receiver(call, evidence, imports) else {
             continue;
         };
         let [argument] = call.arguments() else {
@@ -37,8 +47,8 @@ pub(crate) fn admit(
             continue;
         }
         let (type_reference, service_owner) = if let Some(member) =
-            crate::ir::typescript_this_property_binding::bind_this_property(
-                source_id, source, receiver,
+            crate::ir::typescript_this_property_binding::bind_this_property_in_tree(
+                source_id, source, receiver, root,
             ) {
             if member.source_id() != source_id || member.source_hash() != source_hash {
                 continue;
@@ -64,32 +74,38 @@ pub(crate) fn admit(
                 classes,
                 shape.component_name.as_deref(),
                 source,
+                root,
             ) else {
                 continue;
             };
             (authority.type_reference, authority.service_owner)
         };
         let Some(import) =
-            crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import(
+            crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree(
                 source_id,
                 source,
                 type_reference,
+                root,
             )
         else {
             continue;
         };
         if import.source_id() != source_id
             || import.source_hash() != source_hash
-            || import.imported_symbol_name() != "Store"
-            || import.module_specifier() != "@ngrx/store"
+            || !super::factory_profile::matches(
+                import.module_specifier(),
+                import.imported_symbol_name(),
+                super::factory_profile::Role::StoreReceiver,
+            )
         {
             continue;
         }
         let (selector_name, module_specifier) = if let Some(binding) =
-            crate::ir::typescript_identifier_binding::bind_direct_value_identifier(
+            crate::ir::typescript_identifier_binding::bind_direct_value_identifier_in_tree(
                 source_id,
                 source,
                 argument.span(),
+                root,
             ) {
             let Some(declaration) = declarations.iter().find(|declaration| {
                 declaration.file == binding.source_id()
@@ -99,13 +115,9 @@ pub(crate) fn admit(
                 continue;
             };
             (declaration.name.clone(), None)
-        } else if let Some(import) =
-            bind_direct_named_value_import_allow_alias(source_id, source, argument.span())
-        {
+        } else if let Some(import) = imports.bind_named(argument.span(), true, true) {
             (import.imported_name, Some(import.module_specifier))
-        } else if let Some(import) =
-            bind_direct_namespace_value_import(source_id, source, argument.span())
-        {
+        } else if let Some(import) = imports.bind_namespace(argument.span(), true) {
             (import.imported_name, Some(import.module_specifier))
         } else {
             continue;
@@ -125,12 +137,21 @@ pub(crate) struct InitializerStoreAuthority {
 }
 
 #[cfg(feature = "angular")]
+pub(super) fn parse(source: &str) -> Option<tree_sitter::Tree> {
+    let language = crate::compression::language::safe_typescript_language()?;
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).ok()?;
+    parser.parse(source, None)
+}
+
+#[cfg(feature = "angular")]
 pub(crate) fn initializer_store_authority(
     call: &crate::ir::invocation_evidence::InvocationOccurrence,
     receiver_span: SourceSpan,
     classes: &[ClassInitializerEvidence],
     component_owner: Option<&str>,
     source: &str,
+    root: tree_sitter::Node<'_>,
 ) -> Option<InitializerStoreAuthority> {
     use crate::ir::invocation_evidence::DeclarationContextKind;
 
@@ -141,16 +162,11 @@ pub(crate) fn initializer_store_authority(
     ) {
         return None;
     }
-    let language = crate::compression::language::safe_typescript_language()?;
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).ok()?;
-    let tree = parser.parse(source, None)?;
-    if tree.root_node().has_error() {
+    if root.has_error() {
         return None;
     }
-    let receiver = tree
-        .root_node()
-        .named_descendant_for_byte_range(receiver_span.start_byte(), receiver_span.end_byte())?;
+    let receiver =
+        root.named_descendant_for_byte_range(receiver_span.start_byte(), receiver_span.end_byte())?;
     if receiver.kind() != "member_expression"
         || receiver.start_byte() != receiver_span.start_byte()
         || receiver.end_byte() != receiver_span.end_byte()
@@ -168,9 +184,8 @@ pub(crate) fn initializer_store_authority(
         return None;
     }
     let declaration = context.declaration();
-    let field = tree
-        .root_node()
-        .named_descendant_for_byte_range(declaration.start_byte(), declaration.end_byte())?;
+    let field =
+        root.named_descendant_for_byte_range(declaration.start_byte(), declaration.end_byte())?;
     if field.kind() != "public_field_definition"
         || field.start_byte() != declaration.start_byte()
         || field.end_byte() != declaration.end_byte()
@@ -217,7 +232,11 @@ pub(crate) fn initializer_store_authority(
         _ => return None,
     };
     let property_name = property.utf8_text(source.as_bytes()).ok()?;
-    let candidates = parameter_properties(class, property_name, source.as_bytes());
+    let candidates = crate::ir::typescript_this_property_binding::parameter_properties(
+        class,
+        property_name,
+        source.as_bytes(),
+    );
     let [(_declaration_name, type_reference)] = candidates.as_slice() else {
         return None;
     };
@@ -228,74 +247,14 @@ pub(crate) fn initializer_store_authority(
 }
 
 #[cfg(feature = "angular")]
-fn parameter_properties(
-    class: tree_sitter::Node<'_>,
-    name: &str,
-    source: &[u8],
-) -> Vec<(SourceSpan, Option<SourceSpan>)> {
-    let Some(body) = class.child_by_field_name("body") else {
-        return Vec::new();
-    };
-    let mut result = Vec::new();
-    let mut cursor = body.walk();
-    for constructor in body
-        .named_children(&mut cursor)
-        .filter(|node| node.kind() == "method_definition")
-        .filter(|node| {
-            node.child_by_field_name("name")
-                .and_then(|name| name.utf8_text(source).ok())
-                == Some("constructor")
-        })
-    {
-        let Some(parameters) = constructor.child_by_field_name("parameters") else {
-            continue;
-        };
-        let mut parameter_cursor = parameters.walk();
-        for parameter in parameters
-            .named_children(&mut parameter_cursor)
-            .filter(|node| matches!(node.kind(), "required_parameter" | "optional_parameter"))
-        {
-            if !parameter
-                .children(&mut parameter.walk())
-                .any(|child| matches!(child.kind(), "accessibility_modifier" | "readonly"))
-            {
-                continue;
-            }
-            let Some(identifier) = parameter
-                .child_by_field_name("pattern")
-                .or_else(|| parameter.child_by_field_name("name"))
-                .filter(|node| node.kind() == "identifier")
-            else {
-                continue;
-            };
-            if identifier.utf8_text(source).ok() != Some(name) {
-                continue;
-            }
-            let Some(declaration) =
-                SourceSpan::new(identifier.start_byte(), identifier.end_byte()).ok()
-            else {
-                continue;
-            };
-            let type_reference = parameter
-                .child_by_field_name("type")
-                .and_then(|annotation| annotation.named_child(0))
-                .and_then(|ty| SourceSpan::new(ty.start_byte(), ty.end_byte()).ok());
-            result.push((declaration, type_reference));
-        }
-    }
-    result
-}
-
-#[cfg(feature = "angular")]
 fn store_receiver(
     call: &crate::ir::invocation_evidence::InvocationOccurrence,
     evidence: &InvocationEvidenceView<'_>,
-    source_id: &str,
-    source: &str,
+    imports: &ValueImportIndex<'_, '_>,
 ) -> Option<SourceSpan> {
     let is_operator = match call.callee() {
         WrittenCallee::Member { receiver, terminal }
-            if evidence.slice(*terminal).ok() == Some("select") =>
+            if evidence.slice(*terminal).ok() == Some(super::factory_profile::selector_operator()) =>
         {
             if !call
                 .parent()
@@ -304,19 +263,31 @@ fn store_receiver(
                 return Some(*receiver);
             }
             let span = SourceSpan::new(receiver.start_byte(), terminal.end_byte()).ok()?;
-            if !bind_namespace_value_import(source_id, source, span).is_some_and(|binding| {
-                binding.module_specifier == "@ngrx/store" && binding.imported_name == "select"
-            }) {
+            if !imports
+                .bind_callee(span, true)
+                .is_some_and(|(module, name)| {
+                    super::factory_profile::matches(
+                        module,
+                        name,
+                        super::factory_profile::Role::SelectorOperator,
+                    )
+                })
+            {
                 return Some(*receiver);
             }
             true
         }
-        WrittenCallee::Free { terminal } => bind_named_value_import_allow_alias(
-            source_id, source, *terminal,
-        )
-        .is_some_and(|binding| {
-            binding.module_specifier == "@ngrx/store" && binding.imported_name == "select"
-        }),
+        WrittenCallee::Free { terminal } => {
+            imports
+                .bind_callee(*terminal, false)
+                .is_some_and(|(module, name)| {
+                    super::factory_profile::matches(
+                        module,
+                        name,
+                        super::factory_profile::Role::SelectorOperator,
+                    )
+                })
+        }
         _ => false,
     };
     if !is_operator {
@@ -326,12 +297,10 @@ fn store_receiver(
     if parent.site() != (ParentSite::Argument { index: 0 }) {
         return None;
     }
-    let outer = evidence
-        .occurrences()
-        .iter()
-        .find(|candidate| candidate.span() == parent.invocation())?;
+    let outer = evidence.occurrence_at_span(parent.invocation())?;
     let WrittenCallee::Member { receiver, terminal } = outer.callee() else {
         return None;
     };
-    (evidence.slice(*terminal).ok() == Some("pipe")).then_some(*receiver)
+    (evidence.slice(*terminal).ok() == Some(super::super::rx::reference::pipe()))
+        .then_some(*receiver)
 }

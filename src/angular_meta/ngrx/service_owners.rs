@@ -68,23 +68,32 @@ pub(crate) fn admit_modern_initializer_dispatches(
     classes: &[ClassInitializerEvidence],
     source_id: &str,
     source: &str,
+    tree: Option<&tree_sitter::Tree>,
 ) {
-    let source_hash = crate::cache::content_hash(source.as_bytes());
+    let fallback = if tree.is_none() {
+        super::selector_references::parse(source)
+    } else {
+        None
+    };
+    let Some(root) = tree
+        .or(fallback.as_ref())
+        .map(tree_sitter::Tree::root_node)
+        .filter(|root| !root.has_error())
+    else {
+        return;
+    };
+    let source_hash = evidence.source_hash();
     for site in &mut shape.dispatch_sites {
         if site.object_literal {
             continue;
         }
-        let Some(call) = evidence
-            .occurrences()
-            .iter()
-            .find(|call| call.span().start_byte() == site.call_start)
-        else {
+        let Some(call) = evidence.outermost_at_start(site.call_start) else {
             continue;
         };
         let WrittenCallee::Member { receiver, terminal } = call.callee() else {
             continue;
         };
-        if evidence.slice(*terminal).ok() != Some("dispatch") {
+        if evidence.slice(*terminal).ok() != Some(super::factory_profile::dispatch_method()) {
             continue;
         }
         let [argument] = call.arguments() else {
@@ -94,7 +103,7 @@ pub(crate) fn admit_modern_initializer_dispatches(
             continue;
         }
         let Some(authority) = super::selector_references::initializer_store_authority(
-            call, *receiver, classes, None, source,
+            call, *receiver, classes, None, source, root,
         ) else {
             continue;
         };
@@ -102,18 +111,22 @@ pub(crate) fn admit_modern_initializer_dispatches(
             continue;
         };
         let Some(store_import) =
-            crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import(
+            crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree(
                 source_id,
                 source,
                 authority.type_reference,
+                root,
             )
         else {
             continue;
         };
         if store_import.source_id() == source_id
             && store_import.source_hash() == source_hash
-            && store_import.imported_symbol_name() == "Store"
-            && store_import.module_specifier() == "@ngrx/store"
+            && super::factory_profile::matches(
+                store_import.module_specifier(),
+                store_import.imported_symbol_name(),
+                super::factory_profile::Role::StoreReceiver,
+            )
         {
             site.service_owner = Some(service);
         }

@@ -1,0 +1,20 @@
+[
+  {"name":"createAction","module":"@ngrx/store","role":"action","written":"assignment","detect_call":true},
+  {"name":"Action","module":"@ngrx/store","role":"legacy_action","discriminant":"type"},
+  {"name":"createSelector","module":"@ngrx/store","role":"selector","written":"assigned_call","detect_call":true},
+  {"name":"createFeatureSelector","module":"@ngrx/store","role":"selector"},
+  {"name":"createReducer","module":"@ngrx/store","role":"reducer","written":"call","detect_call":true},
+  {"name":"createFeature","module":"@ngrx/store","role":"feature","written":"object_call","detect_call":true,"feature_name_property":"name"},
+  {"name":"createEffect","module":"@ngrx/effects","role":"effect","written":"assigned_call","detect_call":true,"effect_options":{"dispatch":"dispatch_enabled","functional":"boolean","useEffectsErrorHandler":"boolean"}},
+  {"name":"createEntityAdapter","module":"@ngrx/entity","role":"entity_adapter","written":"assigned_generic","detect_call":true,"entity_options":{"select_id":"selectId:","sort_comparer":"sortComparer:","selectors":["selectAll","selectEntities","selectIds","selectTotal"]}},
+  {"name":"EntityCollectionServiceBase","module":"@ngrx/data","role":"entity_collection","written":"generic"},
+  {"name":"ofType","module":"@ngrx/effects","role":"effect_action_filter","written":"call"},
+  {"name":"on","module":"@ngrx/store","role":"reducer_handler","written":"call"},
+  {"name":"map","role":"effect_output_transform","written":"call"},
+  {"name":"Store","module":"@ngrx/store","role":"store_receiver"},
+  {"name":"StoreModule","module":"@ngrx/store","role":"store_registration"},
+  {"name":"select","module":"@ngrx/store","role":"selector_operator"},
+  {"name":"dispatch","module":"@ngrx/store","role":"dispatch_method"},
+  {"name":"forRoot","module":"@ngrx/store","role":"registration_method","registration":{"argument":0,"project_reducer":false}},
+  {"name":"forFeature","module":"@ngrx/store","role":"registration_method","written":"registration_call","registration":{"argument":1,"project_reducer":true}}
+]

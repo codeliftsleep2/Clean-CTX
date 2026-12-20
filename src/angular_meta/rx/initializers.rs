@@ -1,5 +1,5 @@
 //! Written RxJS creation and constructor initializers for context presentation.
-use super::{ObservableDecl, RxShape, SubjectDecl, SubjectKind};
+use super::{ObservableDecl, RxShape, SubjectDecl};
 use crate::ir::invocation_evidence::SourceSpan;
 use tree_sitter::Node;
 
@@ -7,7 +7,9 @@ pub(super) fn extract(
     file: &str,
     source: &str,
     root: Node<'_>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     shape: &mut RxShape,
+    presentation: bool,
     #[cfg(feature = "angular")] mut native: Option<&mut super::http::HttpOperation<'_>>,
     #[cfg(feature = "angular")] mut observe: impl FnMut(super::http::RequestFact),
 ) {
@@ -20,6 +22,9 @@ pub(super) fn extract(
             && let Some(fact) = native.request(source, node)
         {
             observe(fact);
+        }
+        if !presentation {
+            continue;
         }
         let Some(name) = declaration_name(node, source.as_bytes()) else {
             continue;
@@ -41,7 +46,8 @@ pub(super) fn extract(
         };
         let constructor = initializer.kind() == "new_expression";
         if !constructor
-            && let Some(origin) = super::http::origin(file, source, root, node, initializer)
+            && let Some(origin) =
+                super::http::origin(file, source, root, node, initializer, imports)
         {
             add_observable(shape, name, annotated, origin, None);
             continue;
@@ -58,17 +64,17 @@ pub(super) fn extract(
             continue;
         };
         let Some((module, imported)) =
-            crate::ir::typescript_value_import_binding::bind_value_callee_in_tree(
-                file,
-                source,
-                root,
-                span,
-                callee.kind() == "member_expression",
-            )
+            imports.bind_callee(span, callee.kind() == "member_expression")
         else {
             continue;
         };
-        if module != "rxjs" && !(module == "rxjs/ajax" && !constructor && imported == "ajax") {
+        let Some(definition) = super::reference::get(imported).filter(|row| row.initializer) else {
+            continue;
+        };
+        if constructor != definition.subject.is_some()
+            || !(super::packages::root(module)
+                || (definition.ajax_package && super::packages::ajax(module)))
+        {
             continue;
         }
         let type_param = initializer
@@ -77,14 +83,7 @@ pub(super) fn extract(
             .and_then(|node| node.utf8_text(source.as_bytes()).ok())
             .and_then(|text| text.strip_prefix('<')?.strip_suffix('>'))
             .map(|text| text.trim().to_owned());
-        if constructor {
-            let kind = match imported.as_str() {
-                "Subject" => SubjectKind::Subject,
-                "BehaviorSubject" => SubjectKind::BehaviorSubject,
-                "ReplaySubject" => SubjectKind::ReplaySubject,
-                "AsyncSubject" => SubjectKind::AsyncSubject,
-                _ => continue,
-            };
+        if let Some(kind) = definition.subject {
             let initial_value = initializer
                 .child_by_field_name("arguments")
                 .and_then(|args| {
@@ -99,24 +98,8 @@ pub(super) fn extract(
                 initial_value,
                 type_param,
             });
-        } else if matches!(
-            imported.as_str(),
-            "of" | "from"
-                | "interval"
-                | "timer"
-                | "fromEvent"
-                | "defer"
-                | "empty"
-                | "never"
-                | "throwError"
-                | "iif"
-                | "merge"
-                | "concat"
-                | "race"
-                | "zip"
-                | "ajax"
-        ) {
-            add_observable(shape, name, annotated, imported, type_param);
+        } else {
+            add_observable(shape, name, annotated, imported.to_owned(), type_param);
         }
     }
 }
@@ -167,7 +150,9 @@ fn observable_type(
     let ty = declaration.child_by_field_name("type")?.named_child(0)?;
     let span = SourceSpan::new(ty.start_byte(), ty.end_byte()).ok()?;
     let binding = bind_written_type_import_in_tree(file, source, span, root)?;
-    if binding.module_specifier() != "rxjs" || binding.imported_symbol_name() != "Observable" {
+    if !super::packages::root(binding.module_specifier())
+        || binding.imported_symbol_name() != super::reference::observable()
+    {
         return None;
     }
     Some(
@@ -192,7 +177,7 @@ fn initializer_origin<'tree>(mut value: Node<'tree>, source: &[u8]) -> Option<No
             && callee
                 .child_by_field_name("property")
                 .and_then(|property| property.utf8_text(source).ok())
-                == Some("pipe");
+                == Some(super::reference::pipe());
         if !is_pipe {
             return Some(value);
         }

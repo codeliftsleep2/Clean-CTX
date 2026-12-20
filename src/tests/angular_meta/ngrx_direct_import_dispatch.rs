@@ -14,7 +14,7 @@ export class DispatchProbe {
 
 fn candidates(source: &str) -> Vec<crate::layers::meta::semantic::SemanticEdge> {
     let shape = extract_ngrx_shape(source, Fidelity::High).expect("NgRx shape");
-    direct_imports::candidates("/fixture/dispatch.component.ts", source, &shape)
+    direct_imports::candidates("/fixture/dispatch.component.ts", source, &shape, None, None)
 }
 
 #[test]
@@ -39,6 +39,8 @@ fn shadow_alias_namespace_and_nonrelative_imports_refuse_local_authority() {
             .replace("type: SET_AUDIT", "type: Actions.SET_AUDIT"),
         SOURCE.replace("'./legacy.actions'", "'@app/legacy.actions'"),
         SOURCE.replace("import { SET_AUDIT }", "import type { SET_AUDIT }"),
+        SOURCE.replace("  send() {", "  send(SET_AUDIT: string) {"),
+        SOURCE.replace("import { SET_AUDIT }", "import { type SET_AUDIT }"),
     ] {
         assert!(candidates(&source).is_empty(), "{source}");
     }

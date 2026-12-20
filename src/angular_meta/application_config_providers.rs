@@ -61,43 +61,42 @@ pub(super) fn registration_roots(
         let Some(object) = &facet.initializer else {
             continue;
         };
-        let ExpressionValue::Object(fields) = &object.value else {
+        let Some(provider) = provider_field(object) else {
             continue;
         };
-        if fields.iter().any(|(key, _)| key.is_empty()) {
-            continue;
-        }
-        let mut providers = fields.iter().filter(|(key, _)| key == "providers");
-        let Some((_, provider)) = providers.next() else {
-            continue;
-        };
-        if providers.next().is_some()
-            || provider.start < object.start
-            || provider.start >= provider.end
-            || provider.end > object.end
-        {
-            continue;
-        }
         roots.push((&facet.declaration, provider));
     }
     roots
 }
 
+pub(super) fn provider_field(object: &ExpressionFacet) -> Option<&ExpressionFacet> {
+    let ExpressionValue::Object(fields) = &object.value else {
+        return None;
+    };
+    if fields.iter().any(|(key, _)| key.is_empty()) {
+        return None;
+    }
+    let name = super::bootstrap_references::application_operands().providers_field;
+    let provider = crate::semantic_intelligence::typescript::select_field(fields, name).ok()?;
+    super::route_objects::contains(object, provider).then_some(provider)
+}
+
 fn source_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
     let id = &facet.declaration;
+    let operands = super::bootstrap_references::application_operands();
     id.source == authority.source
         && id.source_hash == authority.source_hash
         && authority.declarations.contains(id)
         && (super::typed_provider_root::admits(
             authority,
             facet,
-            "@angular/core",
-            "ApplicationConfig",
+            operands.config_package,
+            operands.config_type,
         ) || super::typed_provider_root::admits_satisfies(
             authority,
             facet,
-            "@angular/core",
-            "ApplicationConfig",
+            operands.config_package,
+            operands.config_type,
         ))
         && facet
             .initializer
@@ -106,6 +105,7 @@ fn source_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> b
 }
 
 pub(super) fn qualified_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
+    let operands = super::bootstrap_references::application_operands();
     facet
         .initializer
         .as_ref()
@@ -113,13 +113,13 @@ pub(super) fn qualified_object(authority: &TypeScriptAuthority, facet: &Declarat
         && (super::typed_provider_root::admits_qualified(
             authority,
             facet,
-            "@angular/core",
-            "ApplicationConfig",
+            operands.config_package,
+            operands.config_type,
         ) || super::typed_provider_root::admits_satisfies(
             authority,
             facet,
-            "@angular/core",
-            "ApplicationConfig",
+            operands.config_package,
+            operands.config_type,
         ))
 }
 

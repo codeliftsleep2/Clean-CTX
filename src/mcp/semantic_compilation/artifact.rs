@@ -5,6 +5,8 @@ use crate::mcp::compatibility::identity::ProducerKey;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod generation;
+
 #[cfg(feature = "csharp")]
 #[derive(Debug)]
 pub(crate) struct CSharpSemanticArtifact {
@@ -33,6 +35,8 @@ pub(crate) struct SemanticCompilationArtifact {
     resolver_registration_scope: Option<bool>,
     #[cfg(feature = "angular")]
     angular_role_digest: Option<Option<[u8; 32]>>,
+    #[cfg(feature = "angular")]
+    angular_guard_projection: Option<crate::angular_meta::class_role_authority::InstalledProjection>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     clr_role_digest: Option<[u8; 32]>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -61,6 +65,8 @@ impl SemanticCompilationArtifact {
             mvc_actions_reproved: false,
             #[cfg(feature = "angular")]
             angular_role_digest: self.angular_role_digest.take(),
+            #[cfg(feature = "angular")]
+            angular_guard_projection: self.angular_guard_projection.take(),
             #[cfg(all(feature = "angular", feature = "csharp"))]
             clr_role_digest: self.clr_role_digest,
             resolver_registration_scope: self.resolver_registration_scope,
@@ -130,6 +136,8 @@ impl SemanticCompilationArtifact {
                 &canonical_owner,
                 &source_hash,
                 source,
+                #[cfg(feature = "spring_boot")]
+                &semantic_edges,
             );
         }
 
@@ -139,6 +147,8 @@ impl SemanticCompilationArtifact {
             resolver_registration_scope,
             #[cfg(feature = "angular")]
             angular_role_digest: compiler.angular_role_digest.take(),
+            #[cfg(feature = "angular")]
+            angular_guard_projection: compiler.angular_guard_projection.take(),
             #[cfg(all(feature = "angular", feature = "csharp"))]
             clr_role_digest: compiler.clr_role_digest.take(),
             #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -177,6 +187,8 @@ impl SemanticCompilationArtifact {
             resolver_registration_scope: _,
             #[cfg(feature = "angular")]
                 angular_role_digest: _,
+            #[cfg(feature = "angular")]
+            angular_guard_projection: _,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             clr_role_digest: _,
             #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -491,7 +503,6 @@ impl SemanticCompilationArtifact {
             crate::dotnet_meta::semantic::project_resolved_dbcontext_edges(
                 roles,
                 self.canonical_owner(),
-                fidelity,
             ),
         );
         edges.extend(
@@ -592,19 +603,5 @@ impl SemanticCompilationArtifact {
     ))]
     pub(crate) fn invocation_evidence(&self) -> Option<&InvocationEvidenceSet> {
         self.invocation_evidence.as_ref()
-    }
-}
-
-impl ProducerGenerationFingerprint {
-    pub(crate) fn current(
-        source: &str,
-        path: &std::path::Path,
-        config: &crate::config::CleanCtxConfig,
-    ) -> Result<Self, crate::mcp::compatibility::IdentityDerivationError> {
-        let identities = crate::mcp::compatibility::derive_identities(source, path, config)?;
-        Ok(Self {
-            canonical: identities.canonical_producers.relevant_producers,
-            semantic: identities.semantic_producers.relevant_producers,
-        })
     }
 }

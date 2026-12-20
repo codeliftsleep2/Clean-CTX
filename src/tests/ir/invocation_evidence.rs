@@ -33,6 +33,31 @@ fn evidence_set_sorts_by_start_then_containing_span_first() {
         .collect::<Vec<_>>();
 
     assert_eq!(spans, [span(0, 5), span(0, 2), span(2, 3)]);
+    assert_eq!(
+        view.outermost_at_start(0).map(InvocationOccurrence::span),
+        Some(span(0, 5))
+    );
+    assert_eq!(
+        view.occurrence_at_span(span(0, 2))
+            .map(InvocationOccurrence::span),
+        Some(span(0, 2))
+    );
+    assert!(view.outermost_at_start(1).is_none());
+    assert!(view.occurrence_at_span(span(0, 3)).is_none());
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn unique_invocation_lookup_refuses_duplicate_exact_spans() {
+    let set = InvocationEvidenceSet::new(
+        "Example.ts".into(),
+        "abcdef",
+        vec![occurrence(0, 3), occurrence(0, 3), occurrence(0, 5)],
+    );
+    let view = set.view("Example.ts", "abcdef").expect("matching source");
+    assert!(view.unique_occurrence_at_span(span(0, 3)).is_none());
+    assert!(view.unique_occurrence_at_span(span(0, 5)).is_some());
+    assert!(view.unique_occurrence_at_span(span(0, 4)).is_none());
 }
 
 #[test]

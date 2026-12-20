@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 pub(super) fn extract(
     source: &str,
     declaring_path: Option<&Path>,
+    tree: Option<&tree_sitter::Tree>,
 ) -> (
     Vec<RouteDecl>,
     Vec<crate::layers::meta::semantic::SemanticDependency>,
@@ -12,12 +13,22 @@ pub(super) fn extract(
     let Some(language) = crate::compression::language::safe_typescript_language() else {
         return (Vec::new(), Vec::new());
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return (Vec::new(), Vec::new());
-    }
-    let Some(tree) = parser.parse(source, None) else {
-        return (Vec::new(), Vec::new());
+    let parsed;
+    let tree = match tree.filter(|tree| *tree.language() == language) {
+        Some(tree) => tree,
+        None => {
+            let mut parser = tree_sitter::Parser::new();
+            if parser.set_language(&language).is_err() {
+                return (Vec::new(), Vec::new());
+            }
+            #[cfg(test)]
+            super::extraction_metrics::record_parse();
+            let Some(tree) = parser.parse(source, None) else {
+                return (Vec::new(), Vec::new());
+            };
+            parsed = tree;
+            &parsed
+        }
     };
     if tree.root_node().has_error() {
         return (Vec::new(), Vec::new());
@@ -68,9 +79,7 @@ fn is_route_root(array: tree_sitter::Node<'_>, source: &[u8]) -> bool {
             "lexical_declaration" | "export_statement" | "expression_statement"
         ) {
             let text = node.utf8_text(source).unwrap_or_default();
-            return text.contains("Routes")
-                || text.contains("RouterModule.forRoot")
-                || text.contains("RouterModule.forChild");
+            return super::fields::nominates_root(text);
         }
         if node.kind() == "pair" {
             return false;
@@ -113,24 +122,26 @@ fn parse_object(
     dependencies: &mut Vec<crate::layers::meta::semantic::SemanticDependency>,
 ) {
     let bytes = source.as_bytes();
-    let segment = pair_value(object, "path", bytes)
+    let recipe = super::fields::fields();
+    let segment = pair_value(object, recipe.path, bytes)
         .and_then(|node| quoted(node, bytes))
         .unwrap_or_default();
     let path = join_path(parent_path, &segment);
-    let component = pair_value(object, "component", bytes).and_then(|node| identifier(node, bytes));
+    let component =
+        pair_value(object, recipe.component, bytes).and_then(|node| identifier(node, bytes));
     let mut guards = Vec::new();
-    let guard_counts = super::LEGACY_GUARD_FIELDS.map(|field| {
+    let guard_counts = super::written_guard_fields().map(|field| {
         let names = array_identifiers(pair_value(object, field, bytes), bytes);
         let count = names.len();
         guards.extend(names);
         count
     });
-    let resolvers = resolve_identifiers(pair_value(object, "resolve", bytes), bytes);
+    let resolvers = resolve_identifiers(pair_value(object, recipe.resolve, bytes), bytes);
 
     let load_component_evidence =
-        pair_value(object, "loadComponent", bytes).and_then(|node| lazy_evidence(node, bytes));
+        pair_value(object, recipe.lazy_component, bytes).and_then(|node| lazy_evidence(node, bytes));
     let load_children_evidence =
-        pair_value(object, "loadChildren", bytes).and_then(|node| lazy_evidence(node, bytes));
+        pair_value(object, recipe.lazy_children, bytes).and_then(|node| lazy_evidence(node, bytes));
     let load_component = load_component_evidence
         .as_ref()
         .map(|(module, _)| module.clone());
@@ -159,7 +170,7 @@ fn parse_object(
         resolvers,
     });
 
-    if let Some(children) = pair_value(object, "children", bytes)
+    if let Some(children) = pair_value(object, recipe.children, bytes)
         && children.kind() == "array"
     {
         parse_array(

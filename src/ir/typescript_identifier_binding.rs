@@ -70,19 +70,26 @@ pub(crate) fn bind_direct_value_identifier(
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;
     let tree = parser.parse(source, None)?;
+    bind_direct_value_identifier_in_tree(source_id, source, reference_span, tree.root_node())
+}
+
+pub(crate) fn bind_direct_value_identifier_in_tree(
+    source_id: &str,
+    source: &str,
+    reference_span: SourceSpan,
+    root: tree_sitter::Node<'_>,
+) -> Option<ReferenceBinding> {
     // Preserve this bounded adapter's const/let/parameter contract. The
     // canonical tree-taking binder retains broader declaration evidence;
     // legacy consumers must not silently gain a new declaration role.
-    bind_value_identifier_in_tree(source_id, source, reference_span, tree.root_node()).filter(
-        |binding| {
-            matches!(
-                binding.declaration_kind(),
-                ValueDeclarationKind::LexicalConst
-                    | ValueDeclarationKind::LexicalLet
-                    | ValueDeclarationKind::Parameter
-            )
-        },
-    )
+    bind_value_identifier_in_tree(source_id, source, reference_span, root).filter(|binding| {
+        matches!(
+            binding.declaration_kind(),
+            ValueDeclarationKind::LexicalConst
+                | ValueDeclarationKind::LexicalLet
+                | ValueDeclarationKind::Parameter
+        )
+    })
 }
 
 pub(crate) fn bind_value_identifier_in_tree(

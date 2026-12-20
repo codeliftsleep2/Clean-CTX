@@ -62,6 +62,8 @@ pub struct MetaLayerContext<'a> {
     /// Class-role decisions borrow the current C# compilation and its plan.
     #[cfg(feature = "dotnet")]
     pub(crate) csharp_roles: Option<&'a crate::dotnet_meta::semantic::RoleDecisions<'a>>,
+    #[cfg(feature = "dotnet")]
+    pub(crate) csharp_class_sites: Option<&'a [Option<crate::ir::csharp_resolution::CSharpSourceSpan>]>,
     pub fidelity: Fidelity,
     pub config: Option<&'a CleanCtxConfig>,
     pub lexical_regions: &'a LexicalRegions,
@@ -119,6 +121,8 @@ impl<'a> MetaLayerContext<'a> {
             structured_class_bases: None,
             #[cfg(feature = "dotnet")]
             csharp_roles: None,
+            #[cfg(feature = "dotnet")]
+            csharp_class_sites: None,
             fidelity,
             config,
             lexical_regions,

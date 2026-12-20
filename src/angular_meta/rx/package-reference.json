@@ -1,0 +1,6 @@
+[
+  {"name":"rxjs","role":"root"},
+  {"name":"rxjs/operators","role":"operators"},
+  {"name":"rxjs/internal","role":"written_context"},
+  {"name":"rxjs/ajax","role":"ajax"}
+]

@@ -14,24 +14,52 @@ pub(crate) const SWITCH_LAYER: &str = "ngrx-object-switch-evidence";
 pub(crate) const SWITCH_VALUE_LAYER: &str = "ngrx-object-switch-value-evidence";
 
 #[cfg(feature = "angular")]
-pub(crate) fn evidence(source_id: &str, source: &str) -> Vec<SemanticEdge> {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return Vec::new();
+pub(crate) fn evidence(
+    source_id: &str,
+    source: &str,
+    tree: Option<&tree_sitter::Tree>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
+) -> Vec<SemanticEdge> {
+    let fallback = if tree.is_none() {
+        parse_evidence_tree(source)
+    } else {
+        None
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
+    let Some(root) = tree
+        .or(fallback.as_ref())
+        .map(tree_sitter::Tree::root_node)
+        .filter(|root| !root.has_error())
     else {
         return Vec::new();
     };
     let mut output = Vec::new();
-    walk(tree.root_node(), source_id, source, &mut output);
-    output.extend(super::object_registration::evidence(source_id, source));
+    let local =
+        crate::ir::typescript_value_import_binding::ValueImportIndex::new(source_id, source, root);
+    let imports = imports
+        .filter(|index| index.matches_owner(source_id, source, root))
+        .unwrap_or(&local);
+    let evidence = ObjectEvidence {
+        source_id,
+        source,
+        root,
+        imports,
+    };
+    walk(root, &evidence, &mut output);
+    output.extend(super::object_registration::evidence_in_tree(
+        source_id,
+        source,
+        root,
+        Some(imports),
+    ));
     output
+}
+
+#[cfg(feature = "angular")]
+fn parse_evidence_tree(source: &str) -> Option<tree_sitter::Tree> {
+    let language = crate::compression::language::safe_typescript_language()?;
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).ok()?;
+    parser.parse(source, None)
 }
 
 /// Current direct-relative imports are semantic dependencies for the
@@ -40,22 +68,22 @@ pub(crate) fn evidence(source_id: &str, source: &str) -> Vec<SemanticEdge> {
 pub(crate) fn dependencies(
     source_id: &str,
     source: &str,
+    tree: Option<&tree_sitter::Tree>,
 ) -> Vec<crate::layers::meta::semantic::SemanticDependency> {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return Vec::new();
+    let fallback = if tree.is_none() {
+        parse_evidence_tree(source)
+    } else {
+        None
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
+    let Some(root) = tree
+        .or(fallback.as_ref())
+        .map(tree_sitter::Tree::root_node)
+        .filter(|root| !root.has_error())
     else {
         return Vec::new();
     };
     let mut paths = Vec::new();
-    collect_import_paths(tree.root_node(), source_id, source.as_bytes(), &mut paths);
+    collect_import_paths(root, source_id, source.as_bytes(), &mut paths);
     paths.sort();
     paths.dedup();
     paths
@@ -189,22 +217,43 @@ fn collect_hydration_terms(
 }
 
 #[cfg(feature = "angular")]
-fn walk(node: tree_sitter::Node<'_>, source_id: &str, source: &str, out: &mut Vec<SemanticEdge>) {
+struct ObjectEvidence<'a, 'tree, 'operation> {
+    source_id: &'a str,
+    source: &'a str,
+    root: tree_sitter::Node<'tree>,
+    imports: &'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'tree>,
+}
+
+#[cfg(feature = "angular")]
+fn walk(
+    node: tree_sitter::Node<'_>,
+    evidence: &ObjectEvidence<'_, '_, '_>,
+    out: &mut Vec<SemanticEdge>,
+) {
     if node.kind() == "call_expression" {
-        dispatch(node, source_id, source)
+        dispatch(node, evidence)
             .into_iter()
             .for_each(|edge| out.push(edge));
     } else if node.kind() == "function_declaration" {
-        switches(node, source_id, source, out);
+        switches(node, evidence, out);
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        walk(child, source_id, source, out);
+        walk(child, evidence, out);
     }
 }
 
 #[cfg(feature = "angular")]
-fn dispatch(node: tree_sitter::Node<'_>, source_id: &str, source: &str) -> Option<SemanticEdge> {
+fn dispatch(
+    node: tree_sitter::Node<'_>,
+    evidence: &ObjectEvidence<'_, '_, '_>,
+) -> Option<SemanticEdge> {
+    let ObjectEvidence {
+        source_id,
+        source,
+        root,
+        ..
+    } = *evidence;
     let function = node.child_by_field_name("function")?;
     let receiver = function
         .child_by_field_name("object")
@@ -213,21 +262,27 @@ fn dispatch(node: tree_sitter::Node<'_>, source_id: &str, source: &str) -> Optio
         .child_by_field_name("property")?
         .utf8_text(source.as_bytes())
         .ok()?
-        != "dispatch"
+        != super::factory_profile::dispatch_method()
     {
         return None;
     }
     let receiver_span = SourceSpan::new(receiver.start_byte(), receiver.end_byte()).ok()?;
-    let property = crate::ir::typescript_this_property_binding::bind_this_property(
+    let property = crate::ir::typescript_this_property_binding::bind_this_property_in_tree(
         source_id,
         source,
         receiver_span,
+        root,
     )?;
     let type_span = property.type_reference_span()?;
-    let store = crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import(
-        source_id, source, type_span,
-    )?;
-    if store.imported_symbol_name() != "Store" || store.module_specifier() != "@ngrx/store" {
+    let store =
+        crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree(
+            source_id, source, type_span, root,
+        )?;
+    if !super::factory_profile::matches(
+        store.module_specifier(),
+        store.imported_symbol_name(),
+        super::factory_profile::Role::StoreReceiver,
+    ) {
         return None;
     }
     let arguments = node.child_by_field_name("arguments")?;
@@ -235,9 +290,10 @@ fn dispatch(node: tree_sitter::Node<'_>, source_id: &str, source: &str) -> Optio
     if arguments.named_child_count() != 1 {
         return None;
     }
+    let discriminant = super::factory_profile::legacy_action().discriminant;
     let member =
-        pair_value(argument, "type", source.as_bytes())?.filter_kind("member_expression")?;
-    let resolved = resolve_member(source_id, source, member)?;
+        pair_value(argument, discriminant, source.as_bytes())?.filter_kind("member_expression")?;
+    let resolved = resolve_member(evidence, member)?;
     Some(carrier(
         SemanticRelation::Dispatches,
         EntityRef::new("typescript", "DispatchSite", owner_name(node, source)?),
@@ -249,13 +305,12 @@ fn dispatch(node: tree_sitter::Node<'_>, source_id: &str, source: &str) -> Optio
 #[cfg(feature = "angular")]
 fn switches(
     function: tree_sitter::Node<'_>,
-    source_id: &str,
-    source: &str,
+    evidence: &ObjectEvidence<'_, '_, '_>,
     out: &mut Vec<SemanticEdge>,
 ) {
     let Some(name) = function
         .child_by_field_name("name")
-        .and_then(|n| n.utf8_text(source.as_bytes()).ok())
+        .and_then(|n| n.utf8_text(evidence.source.as_bytes()).ok())
     else {
         return;
     };
@@ -274,7 +329,7 @@ fn switches(
     else {
         return;
     };
-    collect_switches(function, action, name, source_id, source, out);
+    collect_switches(function, action, name, evidence, out);
 }
 
 #[cfg(feature = "angular")]
@@ -282,13 +337,12 @@ fn collect_switches(
     node: tree_sitter::Node<'_>,
     action: tree_sitter::Node<'_>,
     reducer: &str,
-    source_id: &str,
-    source: &str,
+    evidence: &ObjectEvidence<'_, '_, '_>,
     out: &mut Vec<SemanticEdge>,
 ) {
     if node.kind() == "switch_statement"
         && let Some(value) = node.child_by_field_name("value")
-        && discriminant_binds(value, action, source_id, source)
+        && discriminant_binds(value, action, evidence)
     {
         let Some(body) = node
             .named_children(&mut node.walk())
@@ -305,12 +359,12 @@ fn collect_switches(
                 continue;
             };
             let (subject, layer) = if value.kind() == "member_expression" {
-                let Some(member) = resolve_member(source_id, source, value) else {
+                let Some(member) = resolve_member(evidence, value) else {
                     continue;
                 };
                 (member_entity(&member), SWITCH_LAYER)
             } else if value.kind() == "identifier" {
-                let Some(resolved) = resolve_value(source_id, source, value) else {
+                let Some(resolved) = resolve_value(evidence, value) else {
                     continue;
                 };
                 (
@@ -327,7 +381,7 @@ fn collect_switches(
             out.push(carrier(
                 SemanticRelation::TriggersReducer,
                 subject,
-                EntityRef::new("ngrx", "Reducer", reducer).with_file(source_id.to_owned()),
+                EntityRef::new("ngrx", "Reducer", reducer).with_file(evidence.source_id.to_owned()),
                 layer,
             ));
         }
@@ -335,7 +389,7 @@ fn collect_switches(
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_switches(child, action, reducer, source_id, source, out);
+        collect_switches(child, action, reducer, evidence, out);
     }
 }
 
@@ -343,8 +397,7 @@ fn collect_switches(
 fn discriminant_binds(
     value: tree_sitter::Node<'_>,
     action: tree_sitter::Node<'_>,
-    source_id: &str,
-    source: &str,
+    evidence: &ObjectEvidence<'_, '_, '_>,
 ) -> bool {
     let value = if value.kind() == "parenthesized_expression" {
         value.named_child(0).unwrap_or(value)
@@ -359,20 +412,24 @@ fn discriminant_binds(
     };
     if value
         .child_by_field_name("property")
-        .and_then(|p| p.utf8_text(source.as_bytes()).ok())
-        != Some("type")
+        .and_then(|p| p.utf8_text(evidence.source.as_bytes()).ok())
+        != Some(super::factory_profile::legacy_action().discriminant)
     {
         return false;
     }
     let Ok(span) = SourceSpan::new(object.start_byte(), object.end_byte()) else {
         return false;
     };
-    crate::ir::typescript_identifier_binding::bind_direct_value_identifier(source_id, source, span)
-        .is_some_and(|binding| {
-            binding.declaration_span()
-                == SourceSpan::new(action.start_byte(), action.end_byte())
-                    .expect("ordered parser span")
-        })
+    crate::ir::typescript_identifier_binding::bind_direct_value_identifier_in_tree(
+        evidence.source_id,
+        evidence.source,
+        span,
+        evidence.root,
+    )
+    .is_some_and(|binding| {
+        binding.declaration_span()
+            == SourceSpan::new(action.start_byte(), action.end_byte()).expect("ordered parser span")
+    })
 }
 
 #[cfg(feature = "angular")]
@@ -383,30 +440,16 @@ struct Resolved {
 }
 
 #[cfg(feature = "angular")]
-fn resolve_member(source_id: &str, source: &str, node: tree_sitter::Node<'_>) -> Option<Resolved> {
-    let span = SourceSpan::new(node.start_byte(), node.end_byte()).ok()?;
-    if let Some(binding) =
-        crate::ir::typescript_value_import_binding::bind_direct_named_object_member_import(
-            source_id, source, span,
-        )
-    {
-        let written_object = node
-            .child_by_field_name("object")?
-            .utf8_text(source.as_bytes())
-            .ok()?;
-        if binding.source_id != source_id
-            || binding.source_hash != crate::cache::content_hash(source.as_bytes())
-            || binding.reference_span != span
-            || binding.local_object != written_object
-        {
-            return None;
-        }
-        return Some(Resolved {
-            owner: binding.imported_object,
-            member: Some(binding.member_name),
-            module: Some(binding.module_specifier),
-        });
-    }
+fn resolve_member(
+    evidence: &ObjectEvidence<'_, '_, '_>,
+    node: tree_sitter::Node<'_>,
+) -> Option<Resolved> {
+    let ObjectEvidence {
+        source_id,
+        source,
+        root,
+        imports,
+    } = *evidence;
     let owner = node
         .child_by_field_name("object")?
         .filter_kind("identifier")?;
@@ -414,35 +457,48 @@ fn resolve_member(source_id: &str, source: &str, node: tree_sitter::Node<'_>) ->
         .child_by_field_name("property")?
         .filter_kind("property_identifier")?;
     let owner_span = SourceSpan::new(owner.start_byte(), owner.end_byte()).ok()?;
-    let binding = crate::ir::typescript_identifier_binding::bind_direct_value_identifier(
-        source_id, source, owner_span,
+    let member = member.utf8_text(source.as_bytes()).ok()?.to_owned();
+    if let Some(binding) = imports.bind_named(owner_span, true, true) {
+        return Some(Resolved {
+            owner: binding.imported_name,
+            member: Some(member),
+            module: Some(binding.module_specifier),
+        });
+    }
+    let binding = crate::ir::typescript_identifier_binding::bind_direct_value_identifier_in_tree(
+        source_id, source, owner_span, root,
     )?;
-    if !is_exported_object_declaration(source, binding.declaration_span()) {
+    if object_declaration_exported_in_tree(root, binding.declaration_span()) != Some(true) {
         return None;
     }
     Some(Resolved {
         owner: owner.utf8_text(source.as_bytes()).ok()?.to_owned(),
-        member: Some(member.utf8_text(source.as_bytes()).ok()?.to_owned()),
+        member: Some(member),
         module: Some(source_id.to_owned()),
     })
 }
 
 #[cfg(feature = "angular")]
-fn resolve_value(source_id: &str, source: &str, node: tree_sitter::Node<'_>) -> Option<Resolved> {
+fn resolve_value(
+    evidence: &ObjectEvidence<'_, '_, '_>,
+    node: tree_sitter::Node<'_>,
+) -> Option<Resolved> {
+    let ObjectEvidence {
+        source_id,
+        source,
+        root,
+        imports,
+    } = *evidence;
     let span = SourceSpan::new(node.start_byte(), node.end_byte()).ok()?;
-    if let Some(binding) =
-        crate::ir::typescript_value_import_binding::bind_direct_named_value_import_allow_alias(
-            source_id, source, span,
-        )
-    {
+    if let Some(binding) = imports.bind_named(span, true, true) {
         return Some(Resolved {
             owner: binding.imported_name,
             member: None,
             module: Some(binding.module_specifier),
         });
     }
-    let _binding = crate::ir::typescript_identifier_binding::bind_direct_value_identifier(
-        source_id, source, span,
+    crate::ir::typescript_identifier_binding::bind_direct_value_identifier_in_tree(
+        source_id, source, span, root,
     )?;
     Some(Resolved {
         owner: node.utf8_text(source.as_bytes()).ok()?.to_owned(),
@@ -512,27 +568,12 @@ fn owner_name<'a>(mut node: tree_sitter::Node<'a>, source: &'a str) -> Option<&'
         node = node.parent()?;
     }
 }
-#[cfg(feature = "angular")]
-fn is_exported_object_declaration(source: &str, declaration: SourceSpan) -> bool {
-    object_declaration_exported(source, declaration) == Some(true)
-}
-
-pub(crate) fn is_object_declaration(source: &str, declaration: SourceSpan) -> bool {
-    object_declaration_exported(source, declaration).is_some()
-}
-
-fn object_declaration_exported(source: &str, declaration: SourceSpan) -> Option<bool> {
-    let language = crate::compression::language::safe_typescript_language()?;
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return None;
-    }
-    let tree = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())?;
-    let name = tree
-        .root_node()
-        .named_descendant_for_byte_range(declaration.start_byte(), declaration.end_byte())?;
+pub(super) fn object_declaration_exported_in_tree(
+    root: tree_sitter::Node<'_>,
+    declaration: SourceSpan,
+) -> Option<bool> {
+    let name =
+        root.named_descendant_for_byte_range(declaration.start_byte(), declaration.end_byte())?;
     let declarator = name
         .parent()
         .filter(|node| node.kind() == "variable_declarator")?;

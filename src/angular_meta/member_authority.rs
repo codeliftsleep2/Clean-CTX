@@ -1,7 +1,7 @@
 //! Admission for existing signal-member projections using retained authority.
 //! The invocation recipe is independently qualified from the member and owner identities.
 use super::{class_role_authority as roles, decorators::ClassKind};
-use crate::ir::invocation_evidence::{InvocationOccurrence, SourceSpan, WrittenCallee};
+use crate::ir::invocation_evidence::{InvocationOccurrence, WrittenCallee};
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::semantic_intelligence::{
     catalog::{Atom, MemberRecipe, Output, Package, Plan},
@@ -52,17 +52,12 @@ pub(super) fn api<'a>(
 ) -> Option<&'a MemberRecipe> {
     let (span, required) = match call.callee() {
         WrittenCallee::Free { terminal } => (*terminal, false),
-        WrittenCallee::Member { receiver, terminal } => {
-            if source.get(terminal.start_byte()..terminal.end_byte())? == "required" {
-                (*receiver, true)
-            } else {
-                (
-                    SourceSpan::new(receiver.start_byte(), terminal.end_byte()).ok()?,
-                    false,
-                )
-            }
+        WrittenCallee::Member { receiver, terminal }
+            if source.get(terminal.start_byte()..terminal.end_byte())? == "required" =>
+        {
+            (*receiver, true)
         }
-        _ => return None,
+        callee => (callee.reference_span()?, false),
     };
     let id = authority.value_reference_at(span)?;
     let api = (*recipes.entry(id).or_insert_with(|| {

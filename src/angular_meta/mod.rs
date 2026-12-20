@@ -35,11 +35,13 @@ pub(crate) mod detect;
 #[cfg(test)]
 pub(crate) mod detect_metrics;
 pub mod formly;
+pub(crate) mod form_shapes;
 #[cfg(feature = "typescript")]
 pub(crate) mod functional_authority;
 #[cfg(feature = "typescript")]
 pub(crate) mod inject_authority;
 pub(crate) mod inject_evidence;
+mod inject_reference;
 pub(crate) mod markers;
 #[cfg(feature = "typescript")]
 pub(crate) mod member_authority;
@@ -68,8 +70,8 @@ pub(crate) mod route_lazy_components;
 #[cfg(feature = "angular")]
 pub(crate) mod route_load_children;
 #[cfg(feature = "typescript")]
-mod route_objects;
-#[cfg(feature = "typescript")]
+pub(crate) mod route_objects;
+#[cfg(feature = "angular")]
 pub(crate) mod route_providers;
 #[cfg(feature = "angular")]
 pub(crate) mod route_resolvers;
@@ -278,22 +280,26 @@ pub(crate) fn run_meta_layer_with_config_path_and_regions(
 }
 
 #[derive(Default)]
-pub(crate) struct PrecomputedAngularEvidence<'a> {
+pub(crate) struct PrecomputedAngularEvidence<'a, 'operation> {
     pub rx: Option<Option<rx::RxShape>>,
-    pub ngrx: Option<Option<ngrx::NgRxShape>>,
-    pub routing: Option<Option<routing::RouteShape>>,
+    pub ngrx: Option<Option<&'operation ngrx::NgRxShape>>,
+    pub routing: Option<Option<&'operation routing::RouteShape>>,
     pub is_angular: Option<bool>,
     pub initializers: Option<&'a [inject_evidence::ClassInitializerEvidence]>,
+    pub forms: Option<form_shapes::FormShapeEvidence<'a, 'operation>>,
+    pub typescript_tree: Option<&'a tree_sitter::Tree>,
+    pub imports: Option<&'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'a>>,
+    pub testing: Option<Option<testing::TestingShape>>,
 }
 
-pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence(
-    source_code: &str,
+pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence<'a, 'operation>(
+    source_code: &'a str,
     class_captures: &[String],
     fidelity: Fidelity,
     config: Option<&crate::config::MetaLayerConfig>,
     path: &std::path::Path,
-    lexical_regions: &crate::meta_util::LexicalRegions,
-    precomputed: PrecomputedAngularEvidence<'_>,
+    lexical_regions: &'a crate::meta_util::LexicalRegions,
+    precomputed: PrecomputedAngularEvidence<'a, 'operation>,
 ) -> Option<MetaBlock> {
     // Tier 0 (detection): is this an Angular file at all?
     let is_angular = precomputed
@@ -321,56 +327,52 @@ pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence(
 
     // Detect NgRx independently — NgRx files are typically Angular
     // but may not have decorators (e.g. actions/selectors files).
-    let ngrx_shape = if ngrx_enabled {
-        precomputed.ngrx.unwrap_or_else(|| {
-            ngrx::extract_ngrx_shape_with_regions(source_code, fidelity, lexical_regions)
-        })
-    } else {
-        None
+    let extracted_ngrx;
+    let ngrx_shape = match (ngrx_enabled, precomputed.ngrx) {
+        (false, _) => None,
+        (true, Some(shape)) => shape,
+        (true, None) => {
+            extracted_ngrx =
+                ngrx::extract_ngrx_shape_with_regions(source_code, fidelity, lexical_regions);
+            extracted_ngrx.as_ref()
+        }
     };
 
     // Detect Signals independently — modern Angular components use
     // signal()/computed()/effect() without decorators.
     let signal_shape = if signals_enabled {
-        signals::extract_signal_shape(source_code, fidelity)
+        signals::extract_signal_shape_with_tree(source_code, precomputed.typescript_tree, precomputed.imports)
     } else {
         None
     };
 
-    // Detect Routing independently — route config files may not have
-    // decorators (e.g. `app.routes.ts`).
-    let route_shape = if routing_enabled {
-        precomputed.routing.unwrap_or_else(|| {
-            routing::extract_route_shape_with_regions(source_code, fidelity, lexical_regions)
-        })
-    } else {
-        None
+    let extracted_route;
+    let route_shape = match (routing_enabled, precomputed.routing) {
+        (false, _) => None,
+        (true, Some(shape)) => shape,
+        (true, None) => {
+            extracted_route = routing::extract_route_shape_with_tree(
+                source_code, fidelity, lexical_regions, None, precomputed.typescript_tree,
+            );
+            extracted_route.as_ref()
+        }
     };
 
     // Detect Reactive Forms independently. Source construction plus the
     // `@angular/forms` import is sufficient; decorators are not required.
-    let reactive_form_shape = if reactive_forms_enabled {
-        reactive_forms::extract_reactive_form_shape_with_regions(
-            source_code,
-            fidelity,
-            lexical_regions,
-        )
-    } else {
-        None
-    };
+    let mut forms = precomputed.forms.unwrap_or_else(|| {
+        form_shapes::FormShapeEvidence::new(source_code, lexical_regions, precomputed.typescript_tree).with_imports(precomputed.imports)
+    });
+    let reactive_form_shape = reactive_forms_enabled.then(|| forms.take_reactive()).flatten();
 
     // Detect ngx-formly independently. Formly configuration frequently
     // appears in undecorated files and remains separate from Reactive Forms.
-    let formly_shape = if formly_enabled {
-        formly::extract_formly_shape_with_regions(source_code, fidelity, lexical_regions)
-    } else {
-        None
-    };
+    let formly_shape = formly_enabled.then(|| forms.take_formly()).flatten();
 
     // Detect testing independently — Vitest specs and TestBed setup do not
     // require Angular decorators. Path evidence is used only for `.spec.ts`.
     let testing_shape = if testing_enabled && testing::is_testing_source(source_code, path) {
-        testing::extract_testing_shape_with_regions(source_code, fidelity, lexical_regions)
+        precomputed.testing.unwrap_or_else(|| testing::extract_testing_shape_with_regions(source_code, fidelity, lexical_regions))
     } else {
         None
     };
@@ -501,13 +503,10 @@ pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence(
         }
     }
 
-    // Tier 5 (Routing) owns its existing presentation section.
     if let Some(shape) = route_shape {
         shape.append_meta_section(&mut block, fidelity);
     }
 
-    // Reactive Forms remains a distinct source-meta section and never emits
-    // template binding markers owned by `template.rs`.
     if let Some(shape) = reactive_form_shape {
         let forms_block = shape.render(fidelity);
         if !forms_block.is_empty() {

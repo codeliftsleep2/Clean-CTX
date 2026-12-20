@@ -205,14 +205,16 @@ fn visit<'a>(
             let Some(api) = entry.reference(authority, callee) else {
                 return;
             };
+            let (package, export) =
+                super::bootstrap_references::BootstrapApi::EnvironmentProviders.identity();
             if authority.demanded_reference_at(entry.source, entry.hash, callee.start, callee.end)
                 != Some(api)
                 || !super::class_role_authority::public_entry_api(
                     authority,
                     api,
-                    "@angular/core",
-                    "@angular/core",
-                    "makeEnvironmentProviders",
+                    package,
+                    package,
+                    export,
                     crate::ir::typescript_resolution::Namespace::Value,
                 )
             {

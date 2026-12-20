@@ -121,6 +121,7 @@ fn phase5_source_only_collector_parses_once_and_keeps_legacy_shape() {
     use crate::compression::capture_pipeline::{parse_count, reset_parse_count};
     let source = "import { map, tap } from 'rxjs/operators';\nconst value$ = source.pipe(map(x => x), tap(log));";
     reset_parse_count();
+    crate::work_observations_af_perf_002::reset();
     let shape = extract_rx_shape(source, Fidelity::High).unwrap();
     assert_eq!(
         parse_count(),
@@ -129,6 +130,10 @@ fn phase5_source_only_collector_parses_once_and_keeps_legacy_shape() {
     );
     assert_eq!(shape.pipes[0].owner, "value$");
     assert_eq!(shape.pipes[0].operators.len(), 2);
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(counts.typescript_value_import_index_builds, 1);
+    assert_eq!(counts.typescript_value_import_scope_checks, 2);
+    assert!(counts.typescript_value_import_scope_reuses >= 2);
 }
 
 #[test]
@@ -158,6 +163,103 @@ fn phase5_production_meta_reuses_compiler_parse_for_structural_pipe() {
             .any(|op| matches!(op, CoreOp::TypeAlias(name, _) if name == "@pipeRx")),
         "structural pipe must reach production markers"
     );
+}
+
+#[test]
+fn issue_192_disabled_rx_presentation_without_http_demand_skips_import_work() {
+    let source = "import { of } from 'rxjs'; const stream = of(1);";
+    let (evidence, tree) =
+        crate::ir::invocation_evidence::collect_typescript_source_with_tree(source).unwrap();
+    let view = evidence.view("standalone-typescript", source).unwrap();
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    crate::work_observations_af_perf_002::reset();
+    let shape = super::extract_rx_shape_with_evidence(
+        source,
+        &regions,
+        &view,
+        Some(&tree),
+        None,
+        false,
+        #[cfg(feature = "angular")]
+        None,
+        #[cfg(feature = "angular")]
+        |_| panic!("HTTP evidence was not requested"),
+    );
+    assert!(shape.is_none());
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds,
+        0
+    );
+}
+
+#[cfg(feature = "angular")]
+#[test]
+fn issue_192_angular_meta_shares_import_acquisition_across_shape_families() {
+    use crate::{
+        layers::{LayerRegistry, meta::MetaLayerContext},
+        meta_util::LexicalRegions,
+    };
+    use std::path::Path;
+    let source = r#"
+import { signal } from '@angular/core';
+import { FormGroup, FormControl } from '@angular/forms';
+import { of, map } from 'rxjs';
+import { TestBed } from '@angular/core/testing';
+import { createAction } from '@ngrx/store';
+const loaded = createAction('[Combined] Loaded');
+class Combined {
+    state = signal(1);
+    form = new FormGroup({name: new FormControl('')});
+    stream$ = of(1);
+    result$ = this.stream$.pipe(map(value => value));
+}
+TestBed.configureTestingModule({declarations: [Combined]});
+TestBed.createComponent(Combined);
+"#;
+    let (evidence, tree) =
+        crate::ir::invocation_evidence::collect_typescript_source_with_tree(source).unwrap();
+    let view = evidence.view("standalone-typescript", source).unwrap();
+    let regions = LexicalRegions::new(source);
+    let mut context = MetaLayerContext::new(
+        source,
+        Path::new("Combined.ts"),
+        &[],
+        &[],
+        Fidelity::High,
+        None,
+        &regions,
+    );
+    context.typescript_tree = Some(&tree);
+    context.invocation_evidence = Some(&view);
+    crate::work_observations_af_perf_002::reset();
+    let (outputs, edges, _) = LayerRegistry::default().evaluate_meta_layers_context(&context);
+    let rendered = outputs
+        .into_iter()
+        .map(|output| output.rendered)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in [
+        "Φsignal:state",
+        "Φform:form ctrls=[name]",
+        "Φcontrol:name",
+        "ΦpipeRx:result$",
+        "ΦtestBed:declarations=[Combined]",
+    ] {
+        assert!(rendered.contains(expected), "{rendered}");
+    }
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(counts.typescript_value_import_index_builds, 1);
+    assert_eq!(counts.form_shape_parses, 0);
+    assert_eq!(counts.reactive_form_evaluations, 1);
+    assert_eq!(counts.test_bed_observation_scans, 1);
+    assert!(edges.iter().any(|edge| edge.relation
+        == crate::layers::meta::semantic::SemanticRelation::Defines
+        && edge.subject.domain == "ngrx"
+        && edge.subject.name == "loaded"));
+    assert!(edges.iter().any(|edge| edge.relation
+        == crate::layers::meta::semantic::SemanticRelation::Tests
+        && edge.object.name == "Combined"));
+    assert!(counts.typescript_value_import_scope_reuses >= 1);
 }
 
 #[test]

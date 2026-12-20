@@ -30,17 +30,15 @@ pub(super) fn registration_root<'a>(
     call: &InvocationFacet,
     args: &'a [ExpressionFacet],
 ) -> Option<&'a ExpressionFacet> {
-    let object = crate::ir::invocation_evidence::exact_positional_argument(args, 1, |arg| {
-        matches!(arg.value, ExpressionValue::Spread(_))
-    })?;
-    let ExpressionValue::Object(fields) = &object.value else {
-        return None;
-    };
-    if !authority.admits_demanded_structure(&call.source, &call.source_hash, object)
-        || fields.iter().any(|(key, _)| key.is_empty())
+    let operands = super::bootstrap_references::application_operands();
+    let object =
+        crate::ir::invocation_evidence::exact_positional_argument(args, operands.config, |arg| {
+            matches!(arg.value, ExpressionValue::Spread(_))
+        })?;
+    if !matches!(object.value, ExpressionValue::Object(_))
+        || !authority.admits_demanded_structure(&call.source, &call.source_hash, object)
     {
         return None;
     }
-    let value = crate::semantic_intelligence::typescript::select_field(fields, "providers").ok()?;
-    super::route_objects::contains(object, value).then_some(value)
+    super::application_config_providers::provider_field(object)
 }

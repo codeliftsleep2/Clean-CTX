@@ -33,6 +33,7 @@ pub(crate) mod direct_imports;
 pub(crate) mod discriminants;
 mod extract;
 mod extract_selectors;
+mod factory_profile;
 #[cfg(test)]
 mod extraction_metrics;
 #[cfg(feature = "typescript")]
@@ -111,17 +112,19 @@ impl PhiMarker for NgRxKind {
     /// The human-readable expansion (e.g. `"createAction"`).
     /// Does NOT include the trailing space.
     fn expansion(self) -> &'static str {
+        use factory_profile::{Role, written_identity};
+
         match self {
             Self::NgRx => "NgRx",
-            Self::Action => "createAction",
+            Self::Action => written_identity(Role::Action),
             Self::ClassAction => "NgRx Action class",
-            Self::Reducer => "createReducer",
-            Self::Effect => "createEffect",
-            Self::Selector => "createSelector",
-            Self::Entity => "createEntityAdapter",
-            Self::Store => "Store",
-            Self::Dispatch => "dispatch",
-            Self::Select => "select",
+            Self::Reducer => written_identity(Role::Reducer),
+            Self::Effect => written_identity(Role::Effect),
+            Self::Selector => written_identity(Role::Selector),
+            Self::Entity => written_identity(Role::EntityAdapter),
+            Self::Store => factory_profile::store_receiver(),
+            Self::Dispatch => factory_profile::dispatch_method(),
+            Self::Select => factory_profile::selector_operator(),
         }
     }
 
@@ -339,24 +342,7 @@ pub struct NgRxShape {
 /// Returns true if the file imports from `@ngrx/store`, `@ngrx/effects`,
 /// or `@ngrx/entity`.
 pub fn has_ngrx_imports(source: &str) -> bool {
-    source.contains("from '@ngrx/store'")
-        || source.contains("from \"@ngrx/store\"")
-        || source.contains("from '@ngrx/effects'")
-        || source.contains("from \"@ngrx/effects\"")
-        || source.contains("from '@ngrx/entity'")
-        || source.contains("from \"@ngrx/entity\"")
-        || source.contains("from '@ngrx/data'")
-        || source.contains("from \"@ngrx/data\"")
-        // Barrel-import fallback (per the plan's Gotchas section): some
-        // projects re-export NgRx creators from a local `index.ts` barrel.
-        // If the @ngrx import isn't visible but the file directly calls an
-        // NgRx creator function, treat it as NgRx so the extraction pass runs.
-        || (source.contains("createAction(")
-            || source.contains("createReducer(")
-            || source.contains("createEffect(")
-            || source.contains("createSelector(")
-            || source.contains("createEntityAdapter(")
-            || source.contains("createFeature("))
+    factory_profile::detects(source)
 }
 
 // ---------------------------------------------------------------------------

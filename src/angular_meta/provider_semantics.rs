@@ -278,7 +278,13 @@ fn project_at(
         {
             continue;
         }
-        if pair_value(entry, "useExisting", source.as_bytes()).is_some() {
+        if pair_value(
+            entry,
+            super::provider_pair_authority::Strategy::Existing.field(),
+            source.as_bytes(),
+        )
+        .is_some()
+        {
             if let Some((id, _)) = retained
                 && let Some((token, target)) =
                     pair(entry, super::provider_pair_authority::Strategy::Existing)
@@ -362,7 +368,11 @@ fn project_at(
         if authority.is_some()
             && retained.is_some()
             && canonical.is_none()
-            && pair_value(entry, "useValue", source.as_bytes())
+            && pair_value(
+                entry,
+                super::provider_pair_authority::Strategy::Value.field(),
+                source.as_bytes(),
+            )
                 .is_some_and(|node| matches!(node.kind(), "identifier" | "member_expression"))
         {
             continue;

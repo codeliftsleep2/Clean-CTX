@@ -374,8 +374,10 @@ impl TypeScriptAuthority {
                 file,
                 source,
                 &result.declarations,
-                call_apis.contains(&("@angular/core", "Input"))
-                    || call_apis.contains(&("@angular/core", "Output")),
+                call_apis.iter().any(|(package, export)| {
+                    crate::angular_meta::bootstrap_references::member_decorator(package, export)
+                        == Some(false)
+                }),
             );
             result.member_declarations = members;
             result.declarations.extend(decorated);
@@ -438,25 +440,7 @@ impl TypeScriptAuthority {
                 ));
             let (sites, packages, mut selected) =
                 super::invocation_sites::capture(&mut resolver, file, source, &call_apis);
-            for (start, end, resolution) in sites {
-                if let Some((_, _, known)) = result
-                    .reference_sites
-                    .iter_mut()
-                    .find(|(s, e, _)| *s == start && *e == end)
-                {
-                    if !matches!(
-                        known,
-                        Resolution::Resolved(_) | Resolution::Merged(_) | Resolution::Ambiguous(_)
-                    ) {
-                        *known = resolution;
-                    }
-                } else {
-                    result.reference_sites.push((start, end, resolution));
-                }
-            }
-            result
-                .reference_sites
-                .sort_by_key(|(start, end, _)| (*start, *end));
+            super::invocation_sites::merge_references(&mut result.reference_sites, sites);
             result.package_exports.extend(packages);
             let (receiver_proofs, receiver_occurrences) =
                 super::declared_return_member::capture(&mut resolver, file, source, &selected);
@@ -506,8 +490,8 @@ impl TypeScriptAuthority {
                 owner == &result.source
                     && result
                         .reference_sites
-                        .iter()
-                        .any(|(s, e, _)| s == start && e == end)
+                        .binary_search_by_key(&(*start, *end), |(s, e, _)| (*s, *e))
+                        .is_ok()
             })
             .map(|(_, start, end, name)| (*start, *end, name.clone()))
             .collect();

@@ -1,0 +1,8 @@
+[
+  {"module":"@angular/core","name":"signal","kind":"Signal"},
+  {"module":"@angular/core","name":"computed","kind":"Computed"},
+  {"module":"@angular/core","name":"effect","kind":"SignalEffect","allow_registration":true},
+  {"module":"@angular/core","name":"linkedSignal","kind":"LinkedSignal"},
+  {"module":"@angular/core/rxjs-interop","name":"toSignal","kind":"ToSignal"},
+  {"module":"@angular/core/rxjs-interop","name":"toObservable","kind":"ToObservable"}
+]

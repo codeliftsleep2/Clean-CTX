@@ -7,6 +7,7 @@ mod acquisition_inputs;
 #[path = "../../tests/ir/typescript_automatic_type_capture_issue_162.rs"]
 mod automatic_type_capture_tests;
 mod capture;
+mod unbound_values;
 mod classic;
 mod compiler_libraries;
 mod constant_strings;
