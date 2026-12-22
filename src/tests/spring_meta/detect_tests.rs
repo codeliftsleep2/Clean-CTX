@@ -4,6 +4,28 @@
 use crate::spring_meta::detect::is_spring_file;
 
 #[test]
+fn issue_192_spring_written_detection_vetoes_each_pattern_independently() {
+    use crate::spring_meta::detect::string_based_spring_detect;
+
+    for (source, expected) in [
+        ("@Service class A {}\n// @Service", false),
+        ("@Service class A {}\n// @Service\n@Repository class B {}", true),
+        ("@Service class A {} // @Service", true),
+        ("class A { String s = \"@Service\"; }", false),
+        ("\"@Service\" @Repository class A {}", true),
+        ("@Autowired class A {}", false),
+        ("import org.springframework.beans.factory.annotation.Autowired;\n@Autowired class A {}", true),
+    ] {
+        crate::work_observations_af_perf_002::reset();
+        assert_eq!(string_based_spring_detect(source, &mut None), expected, "{source}");
+        assert_eq!(
+            crate::work_observations_af_perf_002::snapshot().spring_detection_fallback_lines,
+            source.lines().count()
+        );
+    }
+}
+
+#[test]
 fn test_rest_controller_detection() {
     let source = r#"
 import org.springframework.web.bind.annotation.RestController;

@@ -22,7 +22,7 @@ pub fn extract_automapper(class_source: &str, fidelity: Fidelity) -> Option<Meta
     let mut lines = Vec::new();
 
     // Detect Profile class
-    if !class_source.contains(super::detect::written_mapping().profile) {
+    if !super::detect::written_mapping_bases().iter().any(|base| class_source.contains(base.as_str())) {
         return None;
     }
 
@@ -58,7 +58,7 @@ pub fn extract_automapper(class_source: &str, fidelity: Fidelity) -> Option<Meta
 // Written compatibility operands shared by markers and qualified profile edges.
 // This preserves the legacy spelling and ordering without asserting call identity.
 pub(super) fn written_mappings(class_source: &str) -> impl Iterator<Item = (&str, &str)> {
-    super::written_operands::type_lists(class_source, super::detect::written_mapping().create).filter_map(|(types, _)| {
+    super::written_operands::type_lists_for_prefixes(class_source, super::detect::written_mapping_prefixes()).filter_map(|(types, _)| {
         let (source, destination) = types.split_once(',')?;
         Some((source.trim(), destination.trim()))
     })

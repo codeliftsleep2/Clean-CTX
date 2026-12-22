@@ -10,19 +10,26 @@ use super::{
 use crate::compression::capture_pipeline::CapEntry;
 use crate::ir::csharp_symbols::{CSharpDeclarationPart, CSharpSourceSymbolIndex, CSharpSymbolKey};
 use crate::ir::pipeline::CSharpDeclarationInputs;
+use std::collections::{HashMap, VecDeque};
 
+#[path = "compilation/attribute_inputs.rs"]
+mod attribute_inputs;
+use attribute_inputs::{direct_attributes, index_attribute_captures};
 #[path = "compilation/method_inputs.rs"]
 mod method_inputs;
-use method_inputs::direct_methods;
+use method_inputs::index_methods;
 #[path = "compilation/resolved_methods.rs"]
 mod method_resolution;
-use method_resolution::resolved_methods;
+use method_resolution::resolve_members;
+#[path = "compilation/property_inputs.rs"]
+mod property_inputs;
+pub(crate) use property_inputs::{PropertyArgumentDemands, PropertyDemand, ResolvedProperty};
 
 #[cfg(feature = "csharp")]
 mod dependencies;
 #[cfg(feature = "csharp")]
 pub(crate) use dependencies::{
-    AncestryObligations, ancestry_obligations, resolve_units_and_obligations,
+    AncestryObligations, ancestry_obligations, dependency_obligations, resolve_units_and_obligations,
     resolve_units_and_owner_obligations,
 };
 
@@ -34,6 +41,7 @@ pub(crate) struct CSharpResolvedClass {
     pub method_ids: Vec<(String, Vec<String>)>,
     pub methods: Vec<CSharpResolvedMethod>,
     pub attributes: Vec<CSharpResolvedAttribute>,
+    pub properties: Vec<property_inputs::ResolvedProperty>,
     pub ancestry: CSharpResolution<CSharpTypeIdentity>,
 }
 
@@ -42,12 +50,17 @@ pub(crate) struct CSharpClassPart {
     pub file: String,
     pub span: CSharpSourceSpan,
     pub source: String,
+    pub(crate) non_class_members: Vec<CSharpSourceSpan>,
+    #[cfg(any(test, feature = "dotnet"))]
+    pub(crate) written_fields: Vec<property_inputs::WrittenField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CSharpResolvedAttribute {
     pub written: String,
     pub file: String,
+    pub owner_span: CSharpSourceSpan,
+    pub type_operand: Option<(usize, usize)>,
     pub span: CSharpSourceSpan,
     pub positional_string: Option<(usize, usize)>,
     pub without_arguments: bool,
@@ -81,9 +94,11 @@ struct ClassInput {
     part: CSharpDeclarationPart,
     scope: Scope,
     raw_class: String,
+    non_class_members: Vec<CSharpSourceSpan>,
     method_ids: Vec<String>,
     methods: Vec<MethodInput>,
     attributes: Vec<AttributeInput>,
+    properties: property_inputs::PropertyInputs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,8 +106,18 @@ pub(super) struct AttributeInput {
     written: String,
     span: CSharpSourceSpan,
     positional_string: Option<(usize, usize)>,
+    named_members: Vec<WrittenAttributeMember>,
+    type_operand: Option<(usize, usize)>,
     without_arguments: bool,
     explicit_target: bool,
+    property_identity: Option<property_inputs::PropertyAttributeIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WrittenAttributeMember {
+    name: String,
+    pub(crate) value: (usize, usize),
+    pub(crate) string: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,14 +137,11 @@ struct Scope {
 
 #[cfg(feature = "dotnet")]
 pub(crate) fn resolve_compilation_class_ancestry(
-    captures: &[CapEntry],
-    file: &str,
+    unit: &CSharpCompilationUnit,
     known_external: &[CSharpTypeIdentity],
-    instructions: &[crate::ir::opcodes::CoreOp],
-    declarations: &CSharpDeclarationInputs,
+    property_demand: PropertyDemand<'_>,
 ) -> Vec<CSharpResolvedClass> {
-    let unit = collect_compilation_unit(captures, file, instructions, declarations);
-    resolve_compilation_units(&[unit], known_external)
+    resolve_compilation_units_for_properties(std::slice::from_ref(unit), known_external, |_| property_demand)
 }
 
 pub(crate) fn collect_compilation_unit(
@@ -128,26 +150,40 @@ pub(crate) fn collect_compilation_unit(
     instructions: &[crate::ir::opcodes::CoreOp],
     declarations: &CSharpDeclarationInputs,
 ) -> CSharpCompilationUnit {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| counts.csharp_compilation_unit_collections += 1);
     CSharpCompilationUnit {
         classes: class_inputs(captures, file, instructions, declarations),
     }
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_compilation_units(
     units: &[CSharpCompilationUnit],
     known_external: &[CSharpTypeIdentity],
+) -> Vec<CSharpResolvedClass> {
+    resolve_compilation_units_for_properties(units, known_external, |_| PropertyDemand::All)
+}
+
+#[cfg(any(test, feature = "dotnet"))]
+pub(crate) fn resolve_compilation_units_for_properties<'a>(
+    units: &[CSharpCompilationUnit],
+    known_external: &[CSharpTypeIdentity],
+    property_demand: impl Fn(&str) -> PropertyDemand<'a>,
 ) -> Vec<CSharpResolvedClass> {
     let parts = units
         .iter()
         .flat_map(|unit| unit.classes.iter().map(|input| input.part.clone()));
     let index = CSharpSourceSymbolIndex::build(parts);
-    resolve_indexed_units(units, known_external, &index)
+    resolve_indexed_units(units, known_external, &index, property_demand, |_, _| {})
 }
 
-fn resolve_indexed_units(
+fn resolve_indexed_units<'a>(
     units: &[CSharpCompilationUnit],
     known_external: &[CSharpTypeIdentity],
     index: &CSharpSourceSymbolIndex,
+    property_demand: impl Fn(&str) -> PropertyDemand<'a>,
+    mut observe_properties: impl FnMut(&ClassInput, &[ResolvedProperty]),
 ) -> Vec<CSharpResolvedClass> {
     let mut inputs = std::collections::HashMap::new();
     for input in units.iter().flat_map(|unit| &unit.classes) {
@@ -204,59 +240,50 @@ fn resolve_indexed_units(
                 method_ids: Vec::new(),
                 methods: Vec::new(),
                 attributes: Vec::new(),
+                properties: Vec::new(),
                 ancestry: resolve_type_ancestry(&source_identity(symbol), &graph),
             };
             for input in symbol.parts.iter().filter_map(&input_for) {
                 let part = &input.part;
+                let demand = property_demand(&part.file);
                 class.raw_parts.push(CSharpClassPart {
                     file: part.file.clone(),
                     span: part.span,
                     source: input.raw_class.clone(),
+                    non_class_members: input.non_class_members.clone(),
+                    #[cfg(any(test, feature = "dotnet"))]
+                    written_fields: input.properties.written_fields(demand),
                 });
                 class
                     .method_ids
                     .push((part.file.clone(), input.method_ids.clone()));
-                class
-                    .methods
-                    .extend(resolved_methods(input, known_external, index));
-                class.attributes.extend(input.attributes.iter().map(|attribute| {
-                    resolve_attribute(attribute, input, known_external, index)
-                }));
+                resolve_members(input, known_external, index, &mut class);
+                let properties = property_inputs::resolve(input, known_external, index, demand);
+                observe_properties(input, &properties);
+                class.properties.extend(properties);
             }
             class
         })
         .collect()
 }
 
-fn resolve_attribute(
-    attribute: &AttributeInput,
-    input: &ClassInput,
+fn scoped_attribute_resolution(
+    written: &str,
+    scope: &Scope,
     known_external: &[CSharpTypeIdentity],
     index: &CSharpSourceSymbolIndex,
-) -> CSharpResolvedAttribute {
-    CSharpResolvedAttribute {
-        written: attribute.written.clone(),
-        file: input.part.file.clone(),
-        span: attribute.span,
-        positional_string: attribute.positional_string,
-        without_arguments: attribute.without_arguments,
-        explicit_target: attribute.explicit_target,
-        resolution: with_attribute_evidence(
-            resolve_attribute_type_reference(
-                &attribute.written,
-                &CSharpOrdinaryImportContext {
-                    namespace_path: input.scope.namespace_path.clone(),
-                    containing_type_path: input.scope.containing_type_path.clone(),
-                    ordinary_imports: input.scope.ordinary_imports.clone(),
-                },
-                &input.scope.aliases,
-                known_external,
-                index,
-            ),
-            &input.part.file,
-            attribute.span,
-        ),
-    }
+) -> CSharpResolution<CSharpTypeIdentity> {
+    resolve_attribute_type_reference(
+        written,
+        &CSharpOrdinaryImportContext {
+            namespace_path: scope.namespace_path.clone(),
+            containing_type_path: scope.containing_type_path.clone(),
+            ordinary_imports: scope.ordinary_imports.clone(),
+        },
+        &scope.aliases,
+        known_external,
+        index,
+    )
 }
 
 fn with_attribute_evidence(
@@ -282,7 +309,8 @@ fn resolve_direct_base(
     known_external: &[CSharpTypeIdentity],
     index: &CSharpSourceSymbolIndex,
 ) -> CSharpResolution<CSharpTypeIdentity> {
-    let head = written.split(['.', '<']).next().unwrap_or_default().trim();
+    let type_head = written.split('<').next().unwrap_or_default().trim();
+    let head = type_head.split('.').next().unwrap_or_default().trim();
     if scope
         .aliases
         .directives
@@ -291,7 +319,7 @@ fn resolve_direct_base(
     {
         return resolve_alias_type_reference(written, &scope.aliases, known_external, index);
     }
-    if written.starts_with("global::") || written.contains('.') {
+    if type_head.starts_with("global::") || type_head.contains('.') {
         return resolve_explicit_type_reference(written, known_external, index);
     }
     resolve_ordinary_import_type_reference(
@@ -312,33 +340,46 @@ fn class_inputs(
     instructions: &[crate::ir::opcodes::CoreOp],
     declarations: &CSharpDeclarationInputs,
 ) -> Vec<ClassInput> {
-    let mut available_classes = instructions
-        .iter()
-        .filter_map(|instruction| match instruction {
-            crate::ir::opcodes::CoreOp::DefClass(id, name) => Some((id.clone(), name.clone())),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let attributes = index_attribute_captures(captures, &declarations.property_captures, declarations);
+    let mut methods = index_methods(captures, declarations, &attributes);
+    let mut nesting = index_class_nesting(captures);
+    let namespaces = collect_namespaces(captures);
+    let imports = collect_imports(captures, &namespaces, file);
+    let mut properties = property_inputs::collect(&declarations.property_captures, &attributes, declarations);
+    use crate::ir::opcodes::CoreOp;
+    let mut available_classes = HashMap::<&str, VecDeque<&str>>::new();
+    let mut methods_by_owner = HashMap::<&str, Vec<&str>>::new();
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.csharp_compilation_unit_opcode_visits += instructions.len();
+    });
+    for instruction in instructions {
+        match instruction {
+            CoreOp::DefClass(id, name) => available_classes.entry(name).or_default().push_back(id),
+            CoreOp::DefMethod(owner, id, _) => methods_by_owner.entry(owner).or_default().push(id),
+            _ => {}
+        }
+    }
     captures
         .iter()
         .filter(|capture| capture.name == "class.root")
         .filter_map(|owner| {
             let name = (!owner.text.is_empty()).then(|| owner.text.clone())?;
             let span = span(owner);
-            let namespace_path = namespace_path(captures, span);
-            let containing = containing_classes(captures, owner);
+            let class_nesting = nesting.remove(&span).unwrap_or_default();
+            let scope = scope_for(span, class_nesting.parents, &namespaces, &imports);
             let generic_arity = declarations
                 .class_arities
                 .get(&(owner.start_byte, owner.end_byte))
                 .copied()
                 .unwrap_or(0);
-            let base_references = first_base(captures, owner)
+            let base_references = class_nesting.first_base
                 .map(|base| vec![base.raw_text.trim().to_string()])
                 .unwrap_or_default();
             let part = CSharpDeclarationPart {
                 key: CSharpSymbolKey {
-                    namespace_path,
-                    containing_type_path: containing,
+                    namespace_path: scope.namespace_path.clone(),
+                    containing_type_path: scope.containing_type_path.clone(),
                     name,
                     generic_arity,
                 },
@@ -348,102 +389,44 @@ fn class_inputs(
                 span,
                 base_references,
             };
-            let class_position = available_classes
-                .iter()
-                .position(|(_, candidate)| candidate == &part.key.name);
-            let method_records = class_position.map_or_else(Vec::new, |position| {
-                let (class_id, _) = available_classes.remove(position);
-                instructions
-                    .iter()
-                    .filter_map(|instruction| match instruction {
-                        crate::ir::opcodes::CoreOp::DefMethod(owner, method, name)
-                            if owner == &class_id =>
-                        {
-                            Some((method.clone(), name.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            });
-            let methods = direct_methods(captures, owner, declarations);
-            let method_ids = method_records.into_iter().map(|(id, _)| id).collect();
+            let method_ids = available_classes.get_mut(part.key.name.as_str())
+                .and_then(VecDeque::pop_front)
+                .and_then(|id| methods_by_owner.get(id))
+                .into_iter().flatten().map(|id| (*id).to_owned()).collect();
+            let methods = methods.remove(&(span.start_byte, span.end_byte)).unwrap_or_default();
             Some(ClassInput {
-                scope: scope_for(captures, span, file),
+                scope,
                 part,
                 raw_class: owner.raw_text.clone(),
+                non_class_members: class_nesting.non_class_members,
                 method_ids,
                 methods,
-                attributes: direct_class_attributes(captures, owner, declarations),
+                attributes: direct_attributes(&attributes, (owner.start_byte, owner.end_byte), declarations, "csharp.class_attribute", &declarations.type_targeted_attributes),
+                properties: properties.remove(&(span.start_byte, span.end_byte)).unwrap_or_default(),
             })
         })
         .collect()
 }
 
-fn direct_class_attributes(
-    captures: &[CapEntry],
-    owner: &CapEntry,
-    declarations: &CSharpDeclarationInputs,
-) -> Vec<AttributeInput> {
-    captures
-        .iter()
-        .filter(|capture| {
-            capture.name == "csharp.class_attribute"
-                && declarations
-                    .attribute_owners
-                    .get(&(capture.start_byte, capture.end_byte))
-                    == Some(&(owner.start_byte, owner.end_byte))
-        })
-        .filter_map(|capture| {
-            let written = capture
-                .raw_text
-                .trim()
-                .split_once('(')
-                .map_or(capture.raw_text.trim(), |(name, _)| name)
-                .trim();
-            (!written.is_empty()).then(|| AttributeInput {
-                written: written.to_string(),
-                span: span(capture),
-                explicit_target: declarations
-                    .explicitly_targeted_attributes
-                    .contains(&(capture.start_byte, capture.end_byte))
-                    && !declarations
-                        .type_targeted_attributes
-                        .contains(&(capture.start_byte, capture.end_byte)),
-                positional_string: declarations
-                    .attribute_strings
-                    .get(&(capture.start_byte, capture.end_byte))
-                    .copied(),
-                without_arguments: declarations
-                    .attributes_without_arguments
-                    .contains(&(capture.start_byte, capture.end_byte)),
-            })
-        })
-        .collect()
-}
-
-fn scope_for(captures: &[CapEntry], owner: CSharpSourceSpan, file: &str) -> Scope {
-    let namespace_path = namespace_path(captures, owner);
-    let containing_type_path = captures
-        .iter()
-        .filter(|capture| capture.name == "class.root")
-        .filter(|capture| {
-            capture.start_byte < owner.start_byte && owner.end_byte < capture.end_byte
-        })
-        .map(|capture| capture.text.clone())
+fn scope_for(
+    owner: CSharpSourceSpan,
+    containing_type_path: Vec<String>,
+    namespaces: &[NamespaceInput<'_>],
+    imports: &[ScopedImport],
+) -> Scope {
+    let namespace_path = namespaces.iter()
+        .filter(|namespace| contains_span(namespace.root, owner)
+            || (namespace.file_scoped && namespace.root.start_byte <= owner.start_byte))
+        .flat_map(|namespace| namespace.path.iter().cloned())
         .collect();
-    let applicable = captures
-        .iter()
-        .filter(|capture| capture.name == "import.root")
-        .filter(|capture| import_applies(captures, capture, owner))
-        .collect::<Vec<_>>();
-    let ordinary_imports = applicable
-        .iter()
-        .filter_map(|capture| parse_ordinary_import(&capture.raw_text))
-        .collect();
-    let directives = applicable
-        .iter()
-        .filter_map(|capture| parse_alias(capture, captures, file))
-        .collect();
+    let mut ordinary_imports = Vec::new();
+    let mut directives = Vec::new();
+    for import in imports.iter().filter(|import| import.enclosing.is_none_or(|scope| {
+        scope.start_byte <= owner.start_byte && owner.end_byte <= scope.end_byte
+    })) {
+        ordinary_imports.extend(import.ordinary.iter().cloned());
+        directives.extend(import.alias.iter().cloned());
+    }
     Scope {
         namespace_path,
         containing_type_path,
@@ -452,21 +435,30 @@ fn scope_for(captures: &[CapEntry], owner: CSharpSourceSpan, file: &str) -> Scop
     }
 }
 
-fn namespace_path(captures: &[CapEntry], owner: CSharpSourceSpan) -> Vec<String> {
+struct NamespaceInput<'a> {
+    root: &'a CapEntry,
+    path: Vec<String>,
+    file_scoped: bool,
+}
+
+fn collect_namespaces(captures: &[CapEntry]) -> Vec<NamespaceInput<'_>> {
     let mut roots = captures
         .iter()
         .filter(|capture| capture.name == "csharp.namespace_root")
-        .filter(|capture| {
-            contains_span(capture, owner)
-                || (is_file_scoped_namespace(capture) && capture.start_byte <= owner.start_byte)
-        })
         .collect::<Vec<_>>();
     roots.sort_by_key(|capture| capture.start_byte);
-    roots
-        .into_iter()
-        .filter_map(|root| namespace_name(captures, root))
-        .flat_map(|name| name.split('.').map(str::to_string).collect::<Vec<_>>())
-        .collect()
+    let mut names: Vec<_> = captures.iter()
+        .filter(|capture| capture.name == "csharp.namespace_name").collect();
+    names.sort_by_key(|name| name.start_byte);
+    roots.into_iter().map(|root| {
+        let offset = names.partition_point(|name| name.start_byte < root.start_byte);
+        let path = names[offset..].iter()
+            .take_while(|name| name.start_byte < root.end_byte)
+            .find(|name| contains(root, name))
+            .map(|name| name.raw_text.trim().split('.').map(str::to_owned).collect())
+            .unwrap_or_default();
+        NamespaceInput { root, path, file_scoped: is_file_scoped_namespace(root) }
+    }).collect()
 }
 
 fn contains_span(capture: &CapEntry, owner: CSharpSourceSpan) -> bool {
@@ -482,52 +474,67 @@ fn is_file_scoped_namespace(capture: &CapEntry) -> bool {
         })
 }
 
-fn namespace_name<'a>(captures: &'a [CapEntry], root: &CapEntry) -> Option<&'a str> {
-    captures
-        .iter()
-        .filter(|capture| capture.name == "csharp.namespace_name" && contains(root, capture))
-        .min_by_key(|capture| capture.start_byte)
-        .map(|capture| capture.raw_text.trim())
+#[derive(Default)]
+struct ClassNesting<'a> {
+    parents: Vec<String>,
+    first_base: Option<&'a CapEntry>,
+    non_class_members: Vec<CSharpSourceSpan>,
 }
 
-fn containing_classes(captures: &[CapEntry], owner: &CapEntry) -> Vec<String> {
-    let mut parents = captures
-        .iter()
-        .filter(|capture| capture.name == "class.root")
-        .filter(|capture| {
-            capture.start_byte < owner.start_byte && owner.end_byte < capture.end_byte
-        })
-        .collect::<Vec<_>>();
-    parents.sort_by_key(|capture| capture.start_byte);
-    parents
-        .into_iter()
-        .map(|capture| capture.text.clone())
-        .collect()
+fn index_class_nesting(captures: &[CapEntry]) -> HashMap<CSharpSourceSpan, ClassNesting<'_>> {
+    let mut roots: Vec<_> = captures.iter()
+        .filter(|capture| matches!(capture.name.as_str(),
+            "class.root" | "csharp.base_type" | "struct.root" | "record.root" | "interface.root" | "enum.root"))
+        .collect();
+    roots.sort_by_key(|capture| (capture.start_byte, std::cmp::Reverse(capture.end_byte)));
+    let mut owners: Vec<&CapEntry> = Vec::new();
+    let mut nesting = HashMap::<_, ClassNesting<'_>>::new();
+    for capture in roots {
+        while owners.last().is_some_and(|owner| !contains(owner, capture)) {
+            owners.pop();
+        }
+        if capture.name == "class.root" {
+            nesting.entry(span(capture)).or_default().parents = owners.iter()
+                .filter(|owner| owner.start_byte < capture.start_byte && capture.end_byte < owner.end_byte)
+                .map(|owner| owner.text.clone())
+                .collect();
+            owners.push(capture);
+        } else if let Some(owner) = owners.last() {
+            let owner = nesting.entry(span(owner)).or_default();
+            if capture.name == "csharp.base_type" {
+                if owner.non_class_members.last().is_none_or(|member| member.end_byte <= capture.start_byte) {
+                    owner.first_base.get_or_insert(capture);
+                }
+            } else if owner.non_class_members.last().is_none_or(|last| last.end_byte <= capture.start_byte) {
+                owner.non_class_members.push(span(capture));
+            }
+        }
+    }
+    nesting
 }
 
-fn first_base<'a>(captures: &'a [CapEntry], owner: &CapEntry) -> Option<&'a CapEntry> {
-    captures
-        .iter()
-        .filter(|capture| capture.name == "csharp.base_type" && contains(owner, capture))
-        .filter(|capture| {
-            !captures.iter().any(|nested| {
-                nested.name == "class.root"
-                    && nested.start_byte > owner.start_byte
-                    && nested.end_byte < owner.end_byte
-                    && contains(nested, capture)
-            })
-        })
-        .min_by_key(|capture| capture.start_byte)
+struct ScopedImport {
+    enclosing: Option<CSharpSourceSpan>,
+    ordinary: Option<Vec<String>>,
+    alias: Option<CSharpAliasDirective>,
 }
 
-fn import_applies(captures: &[CapEntry], import: &CapEntry, owner: CSharpSourceSpan) -> bool {
-    let enclosing = captures
-        .iter()
-        .filter(|capture| capture.name == "csharp.namespace_root" && contains(capture, import))
-        .min_by_key(|capture| capture.end_byte - capture.start_byte);
-    enclosing.is_none_or(|scope| {
-        scope.start_byte <= owner.start_byte && owner.end_byte <= scope.end_byte
-    })
+fn collect_imports(captures: &[CapEntry], namespaces: &[NamespaceInput<'_>], file: &str) -> Vec<ScopedImport> {
+    captures.iter().filter(|capture| capture.name == "import.root").map(|import| {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.csharp_import_collections += 1);
+        let mut depth = 0;
+        let enclosing = namespaces.iter().map(|namespace| namespace.root)
+            .filter(|scope| contains(scope, import))
+            .inspect(|_| depth += 1)
+            .min_by_key(|scope| scope.end_byte - scope.start_byte)
+            .map(span);
+        ScopedImport {
+            enclosing,
+            ordinary: parse_ordinary_import(&import.raw_text),
+            alias: parse_alias(import, depth, file),
+        }
+    }).collect()
 }
 
 fn parse_ordinary_import(written: &str) -> Option<Vec<String>> {
@@ -543,7 +550,7 @@ fn parse_ordinary_import(written: &str) -> Option<Vec<String>> {
 
 fn parse_alias(
     capture: &CapEntry,
-    captures: &[CapEntry],
+    scope_depth: usize,
     file: &str,
 ) -> Option<CSharpAliasDirective> {
     let written = capture.raw_text.trim();
@@ -556,10 +563,7 @@ fn parse_alias(
     Some(CSharpAliasDirective {
         alias: alias.trim().to_string(),
         target: target.trim().to_string(),
-        scope_depth: captures
-            .iter()
-            .filter(|scope| scope.name == "csharp.namespace_root" && contains(scope, capture))
-            .count(),
+        scope_depth,
         file: file.to_string(),
         span: span(capture),
     })

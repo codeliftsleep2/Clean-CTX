@@ -32,7 +32,6 @@ pub(super) struct DetectionReference<'a> {
     registrations: Vec<&'a str>,
     #[serde(borrow)]
     mapping: WrittenMapping<'a>,
-    hub_base: &'a str,
     pub(super) in_memory_cache: &'a str,
     pub(super) distributed_cache: &'a str,
     pub(super) response_cache: &'a str,
@@ -82,8 +81,6 @@ pub(super) fn generic_markers() -> &'static GenericMarkers<'static> {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WrittenMapping<'a> {
-    pub(super) profile: &'a str,
-    pub(super) create: &'a str,
     pub(super) projection: &'a str,
     pub(super) member: &'a str,
     pub(super) ignore: &'a str,
@@ -92,8 +89,6 @@ pub(super) struct WrittenMapping<'a> {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WrittenEf<'a> {
-    pub(super) context: &'a str,
-    pub(super) set: &'a str,
     pub(super) model: &'a str,
     pub(super) entity: &'a str,
     pub(super) key: &'a str,
@@ -107,8 +102,100 @@ pub(super) fn written_mapping() -> &'static WrittenMapping<'static> {
     &reference().mapping
 }
 
-pub(super) fn written_hub_base() -> &'static str {
-    reference().hub_base
+/// Written compatibility scanners share the embedded rule spellings while
+/// retaining their existing written-only qualification.
+struct WrittenRoleSpellings {
+    mapping: Vec<String>,
+    entity_set: Vec<String>,
+    mapping_bases: Vec<String>,
+    entity_bases: Vec<String>,
+    hub_bases: Vec<String>,
+    test_classes: Vec<String>,
+}
+
+fn written_role_spellings() -> &'static WrittenRoleSpellings {
+    static PREFIXES: std::sync::OnceLock<WrittenRoleSpellings> = std::sync::OnceLock::new();
+    PREFIXES.get_or_init(|| {
+        #[cfg(feature = "csharp")]
+        let rules = &super::semantic::known_types::profile().rules;
+        #[cfg(not(feature = "csharp"))]
+        let reference = {
+            #[derive(serde::Deserialize)]
+            struct Rule {
+                descriptor: String,
+                export: String,
+                claim: String,
+            }
+            #[derive(serde::Deserialize)]
+            struct Reference {
+                rules: Vec<Rule>,
+            }
+            serde_json::from_str::<Reference>(include_str!("semantic/native-type-reference.json"))
+                .expect("valid embedded CLR role reference")
+        };
+        #[cfg(not(feature = "csharp"))]
+        let rules = &reference.rules;
+        let prefixes = |descriptor| {
+            let mut prefixes: Vec<_> = rules.iter()
+                .filter(|rule| rule.descriptor == descriptor)
+                .filter_map(|rule| rule.export.rsplit('.').next().filter(|name| !name.is_empty()))
+                .map(|name| format!("{name}<"))
+                .collect();
+            prefixes.sort_unstable();
+            prefixes.dedup();
+            prefixes
+        };
+        let bases = |claim| {
+            let mut bases: Vec<_> = rules.iter()
+                .filter(|rule| rule.descriptor == "dotnet:base-role" && rule.claim == claim)
+                .filter_map(|rule| rule.export.rsplit('.').next().filter(|name| !name.is_empty()))
+                .map(|name| format!(": {name}"))
+                .collect();
+            bases.sort_unstable();
+            bases.dedup();
+            bases
+        };
+        let mut test_classes: Vec<_> = rules.iter()
+            .filter(|rule| rule.descriptor == "dotnet:attribute-role" && rule.claim == "test_class")
+            .filter_map(|rule| rule.export.rsplit('.').next()?.strip_suffix("Attribute"))
+            .filter(|name| !name.is_empty())
+            .flat_map(|name| [format!("[{name}]"), format!("[{name}(")])
+            .collect();
+        test_classes.sort_unstable();
+        test_classes.dedup();
+        WrittenRoleSpellings {
+            mapping: prefixes("dotnet:written-generic-invocation"),
+            entity_set: prefixes("dotnet:entity-property"),
+            mapping_bases: bases("mapping_profile"),
+            entity_bases: bases("db_context"),
+            hub_bases: bases("hub"),
+            test_classes,
+        }
+    })
+}
+
+pub(super) fn written_mapping_prefixes() -> &'static [String] {
+    &written_role_spellings().mapping
+}
+
+pub(super) fn written_entity_set_prefixes() -> &'static [String] {
+    &written_role_spellings().entity_set
+}
+
+pub(super) fn written_hub_bases() -> &'static [String] {
+    &written_role_spellings().hub_bases
+}
+
+pub(super) fn written_mapping_bases() -> &'static [String] {
+    &written_role_spellings().mapping_bases
+}
+
+pub(super) fn written_entity_bases() -> &'static [String] {
+    &written_role_spellings().entity_bases
+}
+
+pub(super) fn written_test_class_patterns() -> &'static [String] {
+    &written_role_spellings().test_classes
 }
 
 pub(super) fn written_registration_prefixes() -> &'static [&'static str] {
@@ -325,8 +412,12 @@ fn string_based_dotnet_detect(source: &str) -> bool {
         .chain(aspnet_detection_signals().map(|(_, prefix)| prefix))
         .chain([generic.validator, generic.logger])
         .chain(generic.identity.iter().copied())
-        .chain([written_mapping().profile, written_mapping().create, written_hub_base()])
-        .chain([written_ef().context, written_ef().set, written_ef().key])
+        .chain([written_ef().key])
+        .chain(written_mapping_bases().iter().map(String::as_str))
+        .chain(written_hub_bases().iter().map(String::as_str))
+        .chain(written_entity_bases().iter().map(String::as_str))
+        .chain(written_mapping_prefixes().iter().map(String::as_str))
+        .chain(written_entity_set_prefixes().iter().map(String::as_str))
         .any(|signal| source.contains(signal))
 }
 

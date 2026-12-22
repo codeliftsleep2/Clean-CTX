@@ -61,6 +61,7 @@ impl ReferenceBinding {
 
 /// Resolve one exact direct value-identifier occurrence to its same-file
 /// declaration. Unsupported or ambiguous syntax fails closed with `None`.
+#[cfg(test)]
 pub(crate) fn bind_direct_value_identifier(
     source_id: &str,
     source: &str,

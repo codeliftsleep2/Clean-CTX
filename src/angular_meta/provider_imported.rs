@@ -121,15 +121,10 @@ pub(super) fn project_entries_at(
         if let Some(label) = label {
             let mut subject = token;
             subject.canonical = None;
-            let kind = if relation == SemanticRelation::ProviderUsesFactory {
-                "ProviderFactory"
-            } else {
-                "ProviderValue"
-            };
             edges.push(edge(
                 relation,
                 subject,
-                EntityRef::new("angular", kind, label),
+                EntityRef::new("angular", selected.strategy.entity_type(), label),
             ));
         }
     }

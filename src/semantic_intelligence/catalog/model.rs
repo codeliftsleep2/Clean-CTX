@@ -8,8 +8,12 @@ pub(crate) const MEMBER_RELATIONSHIP_SLOT: &str = "angular:member-signal";
 pub(crate) const CLR_TYPE_AUTHORITY: &str = "clr:known-external";
 pub(crate) const CLR_BASE_SLOT: &str = "dotnet:base-role";
 pub(crate) const CLR_ATTRIBUTE_SLOT: &str = "dotnet:attribute-role";
+pub(crate) const CLR_ENTITY_PROPERTY_SLOT: &str = "dotnet:entity-property";
+pub(crate) const CLR_WRITTEN_INVOCATION_SLOT: &str = "dotnet:written-generic-invocation";
+pub(crate) const CLR_WRITTEN_AUTHORITY: &str = "clr:written-invocation";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum BaseRole {
     DbContext,
     MappingProfile,
@@ -81,6 +85,7 @@ pub(crate) struct Descriptor {
 pub(crate) enum Endpoint {
     Declaration,
     Invocation,
+    Property,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -94,11 +99,19 @@ pub(crate) enum Cardinality {
 pub(crate) enum Output {
     Classification,
     NativeTypeClassification,
+    NativePropertyGenericArgument,
+    WrittenGenericInvocation,
     MemberRelationships,
     RouteGuardMembership(RouteGuardRole),
     JvmAnnotationClassification(crate::semantic_intelligence::JvmAnnotationTarget),
     HttpConsumerToEndpoint(HttpRelationship),
     HttpEndpoint { domain_revision: u64 },
+}
+
+impl Output {
+    pub(super) fn requires_native_type_identity(self) -> bool {
+        matches!(self, Self::NativeTypeClassification | Self::NativePropertyGenericArgument)
+    }
 }
 
 /// Existing route-to-guard relation contracts. Each role owns an independent
@@ -154,6 +167,61 @@ pub(crate) struct MemberRecipe {
     pub(crate) written_required: bool,
 }
 
+/// Projection of a selected, independently proved property type operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PropertyRecipe {
+    pub(crate) owner: BaseRole,
+    pub(crate) argument: usize,
+    pub(crate) relation: crate::layers::meta::semantic::SemanticRelation,
+}
+
+impl PropertyRecipe {
+    pub(super) fn decode(claim: &str) -> Option<Self> {
+        use crate::layers::meta::semantic::SemanticRelation;
+        let recipe: Self = serde_json::from_str(claim).ok()?;
+        matches!((recipe.owner, recipe.relation), (BaseRole::DbContext, SemanticRelation::HasEntity))
+            .then_some(recipe)
+    }
+}
+
+/// Ordered written operands independently qualified by an invocation capture.
+/// The recipe supplies presentation roles, never an external method identity.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WrittenGenericRecipe {
+    pub(crate) owner: BaseRole,
+    pub(crate) outputs: Vec<WrittenGenericOutput>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WrittenGenericOutput {
+    pub(crate) argument: usize,
+    pub(crate) relation: crate::layers::meta::semantic::SemanticRelation,
+}
+
+impl WrittenGenericRecipe {
+    pub(super) fn decode(claim: &str) -> Option<Self> {
+        use crate::layers::meta::semantic::SemanticRelation::{MapsFrom, MapsTo};
+        let recipe: Self = serde_json::from_str(claim).ok()?;
+        let valid = recipe.owner == BaseRole::MappingProfile && matches!(recipe.outputs.as_slice(),
+            [WrittenGenericOutput { relation: MapsFrom, .. } | WrittenGenericOutput { relation: MapsTo, .. }]
+            | [WrittenGenericOutput { relation: MapsFrom, .. }, WrittenGenericOutput { relation: MapsTo, .. }]
+            | [WrittenGenericOutput { relation: MapsTo, .. }, WrittenGenericOutput { relation: MapsFrom, .. }]);
+        valid.then_some(recipe)
+    }
+
+    pub(super) fn valid_rule(&self, rule: &Definition) -> bool {
+        rule.native_package == CLR_WRITTEN_AUTHORITY && exact_arity_clauses(
+            rule,
+            Atom::WrittenInvocationIdentity,
+            |atom| match atom { Atom::WrittenGenericArity(arity) => Some(*arity), _ => None },
+            |arity| self.outputs.iter().all(|output| output.argument < arity),
+        )
+    }
+}
+
 impl MemberRecipe {
     pub(crate) fn canonical_claim(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
@@ -193,28 +261,38 @@ pub(crate) struct Definition {
 
 /// These slots interpret qualified CLR type identities. They carry neither
 /// package ownership nor assembly-version evidence.
-pub(super) fn valid_native_type_rule(rule: &Definition) -> bool {
+pub(super) fn valid_native_type_rule(rule: &Definition, property: Option<PropertyRecipe>) -> bool {
     let valid_claim = match rule.descriptor.as_str() {
         CLR_BASE_SLOT => BaseRole::from_claim(&rule.claim).is_some(),
         CLR_ATTRIBUTE_SLOT => AttributeRole::from_claim(&rule.claim).is_some(),
+        CLR_ENTITY_PROPERTY_SLOT => property.is_some(),
         _ => false,
     };
-    valid_claim && rule.native_package == CLR_TYPE_AUTHORITY
-        && !rule.recognition.is_empty()
-        && rule.recognition.iter().all(|clause| {
-            let Some(arity) = clause.iter().find_map(|term| match term.atom {
-                Atom::NativeArity(arity) if !term.negated => Some(arity),
-                _ => None,
-            }) else {
-                return false;
-            };
-            (rule.descriptor == CLR_BASE_SLOT || arity == 0)
-                && clause.iter().all(|term| match term.atom {
-                    Atom::NativeArity(expected) => (expected == arity) != term.negated,
-                    Atom::NativeTypeIdentity => !term.negated,
-                    _ => false,
-                })
+    valid_claim && rule.native_package == CLR_TYPE_AUTHORITY && exact_arity_clauses(
+        rule,
+        Atom::NativeTypeIdentity,
+        |atom| match atom { Atom::NativeArity(arity) => Some(*arity), _ => None },
+        |arity| match rule.descriptor.as_str() {
+                CLR_BASE_SLOT => true,
+                CLR_ATTRIBUTE_SLOT => arity == 0,
+                CLR_ENTITY_PROPERTY_SLOT => property.is_some_and(|recipe| recipe.argument < arity),
+                _ => false,
+        },
+    )
+}
+
+// Exact identity is a prerequisite of dispatch. Each recognition alternative
+// must independently bound the operands it can select.
+fn exact_arity_clauses(rule: &Definition, identity: Atom, arity_of: impl Fn(&Atom) -> Option<usize>, valid_arity: impl Fn(usize) -> bool) -> bool {
+    !rule.recognition.is_empty() && rule.recognition.iter().all(|clause| {
+        let Some(arity) = clause.iter().filter(|term| !term.negated).find_map(|term| arity_of(&term.atom)) else {
+            return false;
+        };
+        valid_arity(arity) && clause.iter().all(|term| {
+            arity_of(&term.atom).map_or_else(|| term.atom == identity && !term.negated,
+                |expected| (expected == arity) != term.negated)
         })
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -230,6 +308,8 @@ pub(crate) enum Atom {
     PackageExport,
     NativeTypeIdentity,
     NativeArity(usize),
+    WrittenInvocationIdentity,
+    WrittenGenericArity(usize),
     ExactVersion(String),
     WrittenBoolean { property: String, value: bool },
     WrittenString { property: String, value: String },
@@ -268,16 +348,21 @@ impl Atom {
             | Self::JvmAnnotationString { .. }
             | Self::JvmFieldDescriptor(_)
             | Self::NativeTypeIdentity
-            | Self::NativeArity(_) => Evidence::Unknown,
+            | Self::NativeArity(_)
+            | Self::WrittenInvocationIdentity
+            | Self::WrittenGenericArity(_) => Evidence::Unknown,
         }
     }
 
     pub(super) fn supported_by(&self, output: Output, rule: &Definition) -> bool {
-        if output == Output::NativeTypeClassification {
+        if output.requires_native_type_identity() {
             return matches!(self, Self::NativeTypeIdentity | Self::NativeArity(_));
         }
+        if output == Output::WrittenGenericInvocation {
+            return matches!(self, Self::WrittenInvocationIdentity | Self::WrittenGenericArity(_));
+        }
         match self {
-            Self::NativeTypeIdentity | Self::NativeArity(_) => false,
+            Self::NativeTypeIdentity | Self::NativeArity(_) | Self::WrittenInvocationIdentity | Self::WrittenGenericArity(_) => false,
             Self::JvmFieldDescriptor(descriptor) => {
                 #[cfg(all(feature = "angular", feature = "spring_boot"))]
                 {
@@ -295,7 +380,8 @@ impl Atom {
                     && matches!(output, Output::HttpEndpoint { .. })
                     || cfg!(all(feature = "angular", feature = "spring_boot"))
                         && matches!(output, Output::JvmAnnotationClassification(_)))
-                    && !member.trim().is_empty()
+                    && !member.is_empty()
+                    && !member.chars().any(char::is_whitespace)
             }
             Self::WrittenBoolean { .. } => output == Output::Classification,
             Self::WrittenString { .. } | Self::WrittenPresence { .. } => {

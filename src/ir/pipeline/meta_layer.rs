@@ -72,13 +72,19 @@ impl IRPass for MetaLayerPass {
         };
         #[cfg(all(feature = "csharp", feature = "dotnet"))]
         let csharp_resolved_classes = if state.query_string == crate::queries::CS_QUERY {
-            crate::ir::csharp_resolution::resolve_compilation_class_ancestry(
+            let unit = crate::ir::csharp_resolution::collect_compilation_unit(
                 &state.captures,
                 &file_provenance,
-                crate::dotnet_meta::semantic::known_csharp_type_identities(),
                 &state.instructions,
                 &state.csharp_declarations,
-            )
+            );
+            let classes = crate::ir::csharp_resolution::resolve_compilation_class_ancestry(
+                &unit,
+                crate::dotnet_meta::semantic::known_csharp_type_identities(),
+                crate::dotnet_meta::serialization::property_observation_demand(state.fidelity),
+            );
+            state.csharp_declarations.compilation_unit = Some(unit);
+            classes
         } else {
             Vec::new()
         };
@@ -116,7 +122,7 @@ impl IRPass for MetaLayerPass {
         context.invocation_evidence = Some(&invocation_view);
         #[cfg(feature = "spring_boot")]
         {
-            context.spring_applicable = state.spring_applicable;
+            context.spring_applicable = state.spring_capture.as_ref().map(|(applicable, _)| *applicable);
         }
         #[cfg(feature = "angular")]
         {

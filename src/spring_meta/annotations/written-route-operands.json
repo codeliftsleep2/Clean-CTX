@@ -1,0 +1,7 @@
+{
+  "path": ["value", "path"],
+  "method": "method",
+  "method_prefix": "RequestMethod.",
+  "artifact": "org.springframework:spring-web",
+  "allow_equal_path_aliases": true
+}

@@ -133,6 +133,25 @@ fn constructors_preserve_the_frozen_structural_contract() {
 }
 
 #[test]
+fn written_type_arguments_refuse_competing_and_overlapping_occurrences() {
+    let source = "Map<A,B>()";
+    let call = |types| InvocationOccurrence::new(
+        span(0, source.len()), WrittenCallee::Free { terminal: span(0, 3) },
+        Vec::new(), types, None, None,
+    );
+    let exact = call(vec![span(4, 5), span(6, 7)]);
+    let set = InvocationEvidenceSet::new("Example.cs".into(), source, vec![exact.clone(), exact]);
+    let view = set.view("Example.cs", source).unwrap();
+    assert!(view.written_type_arguments(span(0, source.len())).is_none());
+    #[cfg(feature = "csharp")]
+    for index in 0..2 {
+        assert!(view.written_type_arguments_at(index).is_none());
+    }
+    let set = InvocationEvidenceSet::new("Example.cs".into(), source, vec![call(vec![span(4, 7), span(6, 7)])]);
+    assert!(set.view("Example.cs", source).unwrap().written_type_arguments(span(0, source.len())).is_none());
+}
+
+#[test]
 fn successful_compile_publishes_empty_phase_one_side_output() {
     let source = "class Example { run(): void {} }";
     let (language, query) = detect_language(source);

@@ -64,6 +64,7 @@ impl TypeImportBinding {
 
 /// Bind an exact supported direct type-reference occurrence to its same-file,
 /// direct, unaliased named import. Unsupported or ambiguous forms fail closed.
+#[cfg(test)]
 pub(crate) fn bind_type_reference_to_named_import(
     source_id: &str,
     source: &str,
@@ -137,40 +138,99 @@ fn bind_type_reference_with_options(
     {
         return None;
     }
-    let head = match reference.kind() {
-        "type_identifier" => reference,
-        "generic_type" => reference.child_by_field_name("name")?,
-        _ => return None,
-    };
-    if head.kind() != "type_identifier" {
-        return None;
-    }
+    let head = direct_type_head(reference)?;
     let name = head.utf8_text(source.as_bytes()).ok()?;
-    if has_type_space_collision(root, name, source.as_bytes()) {
-        return None;
-    }
-
-    let mut imports = Vec::new();
-    collect_matching_imports(root, name, source.as_bytes(), allow_type_only, &mut imports);
-    let [(statement, binding, imported, module)] = imports.as_slice() else {
-        return None;
-    };
-    if !allow_alias && binding != imported {
-        return None;
-    }
+    let (statement, binding, imported, module) = select_import(root, name, source.as_bytes(), allow_type_only, allow_alias)?;
     let module_value = module.utf8_text(source.as_bytes()).ok()?;
     Some(TypeImportBinding {
         source_id: source_id.to_owned(),
         source_hash: crate::cache::content_hash(source.as_bytes()),
         type_reference_span,
         type_head_span: span(head)?,
-        import_statement_span: span(*statement)?,
-        local_binding_span: span(*binding)?,
-        imported_symbol_span: span(*imported)?,
+        import_statement_span: span(statement)?,
+        local_binding_span: span(binding)?,
+        imported_symbol_span: span(imported)?,
         imported_symbol_name: imported.utf8_text(source.as_bytes()).ok()?.to_owned(),
-        module_specifier_span: span(*module)?,
+        module_specifier_span: span(module)?,
         module_specifier: module_value.to_owned(),
     })
+}
+
+fn direct_type_head(reference: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    match reference.kind() {
+        "type_identifier" => Some(reference),
+        "generic_type" => reference.child_by_field_name("name")
+            .filter(|head| head.kind() == "type_identifier"),
+        _ => None,
+    }
+}
+
+type ImportNodes<'tree> = (
+    tree_sitter::Node<'tree>, tree_sitter::Node<'tree>, tree_sitter::Node<'tree>, tree_sitter::Node<'tree>,
+);
+
+fn select_import<'tree>(root: tree_sitter::Node<'tree>, name: &str, source: &[u8], allow_type_only: bool, allow_alias: bool) -> Option<ImportNodes<'tree>> {
+    if has_type_space_collision(root, name, source) {
+        return None;
+    }
+    let mut imports = Vec::new();
+    collect_matching_imports(root, name, source, allow_type_only, &mut imports);
+    let [selected] = imports.as_slice() else { return None };
+    (allow_alias || selected.1 == selected.2).then_some(*selected)
+}
+
+/// A borrowed, operation-local view for written direct type imports. Only
+/// import selection is reused. Each caller still provides its exact type node.
+#[cfg(feature = "angular")]
+type WrittenImport<'a> = (&'a str, &'a str);
+
+#[cfg(feature = "angular")]
+pub(crate) struct WrittenTypeImports<'source, 'tree> {
+    source: &'source str,
+    root: tree_sitter::Node<'tree>,
+    imports: Option<WrittenImportIndex<'source>>,
+}
+
+#[cfg(feature = "angular")]
+type WrittenImportIndex<'a> = std::collections::HashMap<&'a str, Option<WrittenImport<'a>>>;
+
+#[cfg(feature = "angular")]
+impl<'source, 'tree> WrittenTypeImports<'source, 'tree> {
+    pub(crate) fn new(source: &'source str, root: tree_sitter::Node<'tree>) -> Self {
+        Self { source, root, imports: None }
+    }
+
+    pub(crate) fn bind_direct(&mut self, node: tree_sitter::Node<'tree>) -> Option<(&'source str, &'source str)> {
+        if self.root.has_error() || node.id() != self.root.named_descendant_for_byte_range(node.start_byte(), node.end_byte())?.id() {
+            return None;
+        }
+        let name = direct_type_head(node)?.utf8_text(self.source.as_bytes()).ok()?;
+        self.imports.get_or_insert_with(|| index_written_imports(self.root, self.source.as_bytes()))
+            .get(name).copied().flatten()
+    }
+}
+
+#[cfg(feature = "angular")]
+fn index_written_imports<'a>(root: tree_sitter::Node<'_>, source: &'a [u8]) -> WrittenImportIndex<'a> {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| counts.typescript_written_type_import_index_builds += 1);
+    let mut index = WrittenImportIndex::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let Some(name) = type_space_name(node, source) {
+            index.insert(name, None);
+        }
+        if node.kind() == "import_statement" {
+            visit_named_imports(node, true, |(_, local, imported, module)| {
+                if let (Ok(local), Ok(imported), Ok(module)) = (local.utf8_text(source), imported.utf8_text(source), module.utf8_text(source)) {
+                    index.entry(local).and_modify(|selected| *selected = None).or_insert(Some((module, imported)));
+                }
+            });
+        } else {
+            pending.extend(node.named_children(&mut node.walk()));
+        }
+    }
+    index
 }
 
 fn span(node: tree_sitter::Node<'_>) -> Option<SourceSpan> {
@@ -190,7 +250,11 @@ fn collect_matching_imports<'tree>(
     )>,
 ) {
     if node.kind() == "import_statement" {
-        collect_from_import(node, name, source, allow_type_only, output);
+        visit_named_imports(node, allow_type_only, |entry| {
+            if entry.1.utf8_text(source).ok() == Some(name) {
+                output.push(entry);
+            }
+        });
         return;
     }
     let mut cursor = node.walk();
@@ -199,17 +263,10 @@ fn collect_matching_imports<'tree>(
     }
 }
 
-fn collect_from_import<'tree>(
+fn visit_named_imports<'tree>(
     statement: tree_sitter::Node<'tree>,
-    name: &str,
-    source: &[u8],
     allow_type_only: bool,
-    output: &mut Vec<(
-        tree_sitter::Node<'tree>,
-        tree_sitter::Node<'tree>,
-        tree_sitter::Node<'tree>,
-        tree_sitter::Node<'tree>,
-    )>,
+    mut visit: impl FnMut(ImportNodes<'tree>),
 ) {
     if !allow_type_only && has_direct_child(statement, "type") {
         return;
@@ -248,9 +305,7 @@ fn collect_from_import<'tree>(
             continue;
         };
         let binding = specifier.child_by_field_name("alias").unwrap_or(imported);
-        if binding.utf8_text(source).ok() == Some(name) {
-            output.push((statement, binding, imported, module));
-        }
+        visit((statement, binding, imported, module));
     }
 }
 
@@ -271,7 +326,16 @@ fn has_direct_child(node: tree_sitter::Node<'_>, kind: &str) -> bool {
 }
 
 fn has_type_space_collision(node: tree_sitter::Node<'_>, name: &str, source: &[u8]) -> bool {
-    if matches!(
+    if type_space_name(node, source) == Some(name) {
+        return true;
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .any(|child| has_type_space_collision(child, name, source))
+}
+
+fn type_space_name(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<&str> {
+    matches!(
         node.kind(),
         "type_alias_declaration"
             | "interface_declaration"
@@ -279,16 +343,9 @@ fn has_type_space_collision(node: tree_sitter::Node<'_>, name: &str, source: &[u
             | "abstract_class_declaration"
             | "enum_declaration"
             | "type_parameter"
-    ) && node
+    ).then(|| node
         .child_by_field_name("name")
-        .and_then(|identifier| identifier.utf8_text(source).ok())
-        == Some(name)
-    {
-        return true;
-    }
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor)
-        .any(|child| has_type_space_collision(child, name, source))
+        .and_then(|identifier| identifier.utf8_text(source).ok())).flatten()
 }
 
 #[cfg(test)]

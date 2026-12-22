@@ -3,9 +3,7 @@ use crate::ir::typescript_resolution::declaration_facets::{
     DeclarationFacet, ExpressionFacet, ExpressionValue,
 };
 use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
-#[cfg(feature = "angular")]
-use crate::layers::meta::semantic::EntityRef;
-use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
+use crate::layers::meta::semantic::SemanticEdge;
 
 /// Native root nomination only. Fields and terminal membership are still replayed
 /// by project/admission; no written type name or import text grants authority.
@@ -29,7 +27,7 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
                 super::string_token_authority::owner(id, "ApplicationConfig"),
                 provider,
                 false,
-                SemanticRelation::RegistersProvider,
+                super::provider_position::Position::Ordinary.relation(),
                 true,
             )
         })
@@ -73,11 +71,13 @@ pub(super) fn provider_field(object: &ExpressionFacet) -> Option<&ExpressionFace
     let ExpressionValue::Object(fields) = &object.value else {
         return None;
     };
-    if fields.iter().any(|(key, _)| key.is_empty()) {
+    let name = super::bootstrap_references::application_operands().providers_field;
+    let ([provider], opaque_field) =
+        crate::semantic_intelligence::typescript::select_fields(fields, [name]);
+    if opaque_field {
         return None;
     }
-    let name = super::bootstrap_references::application_operands().providers_field;
-    let provider = crate::semantic_intelligence::typescript::select_field(fields, name).ok()?;
+    let provider = provider.ok()?;
     super::route_objects::contains(object, provider).then_some(provider)
 }
 
@@ -126,22 +126,6 @@ pub(super) fn qualified_object(authority: &TypeScriptAuthority, facet: &Declarat
 #[cfg(test)]
 #[cfg(feature = "angular")]
 pub(crate) fn admits(authority: &TypeScriptAuthority, edge: &SemanticEdge) -> bool {
-    admits_projected(&project(authority), edge)
-}
-
-#[cfg(feature = "angular")]
-pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) -> bool {
-    let same = |a: &EntityRef, b: &EntityRef| {
-        a.domain == b.domain
-            && a.entity_type == b.entity_type
-            && a.name == b.name
-            && a.file == b.file
-            && a.canonical == b.canonical
-    };
-    projected.iter().any(|expected| {
-        expected.relation == edge.relation
-            && expected.layer == edge.layer
-            && same(&expected.subject, &edge.subject)
-            && same(&expected.object, &edge.object)
-    })
+    let key = crate::layers::meta::semantic::exact_edge_key;
+    project(authority).iter().any(|expected| key(expected) == key(edge))
 }

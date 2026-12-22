@@ -455,6 +455,7 @@ where
     tracing::debug!("[run_capture_pipeline] parsed, {} bytes", source.len());
     let source_bytes = source.as_bytes();
 
+    let private_csharp_captures = matches!(&query_selection, QuerySelection::Registered(RegisteredQuery::CSharpIR));
     let dynamic_query;
     let query = match query_selection {
         QuerySelection::Dynamic(query_string) => {
@@ -486,12 +487,24 @@ where
         for capture in mat.captures.iter() {
             let capture_name = query.capture_names()[capture.index as usize].to_string();
             if let Ok(text_slice) = capture.node.utf8_text(source_bytes) {
-                let raw = text_slice.to_string();
-                if let Some(processed) = process(&capture_name, &raw, fidelity) {
+                // These private C# join keys use only the source range and match
+                // identity. Copying an enclosing class for each property would
+                // make captured text grow with class size times property count.
+                let span_only = private_csharp_captures && matches!(
+                    capture_name.as_str(),
+                    "csharp.property_owner"
+                        | "csharp.property_site"
+                        | "csharp.property_argument_owner"
+                        | "csharp.property_attribute_owner"
+                        | "csharp.property_scope_owner"
+                        | "csharp.generic_class"
+                );
+                let raw = if span_only { "" } else { text_slice };
+                if let Some(processed) = process(&capture_name, raw, fidelity) {
                     all_captures.push(CapturedNode {
                         name: capture_name,
                         text: processed,
-                        raw_text: raw,
+                        raw_text: raw.to_owned(),
                         start_byte: capture.node.start_byte(),
                         end_byte: capture.node.end_byte(),
                         match_index,

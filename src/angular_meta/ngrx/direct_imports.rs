@@ -29,10 +29,13 @@ pub(crate) fn candidates(
     let Some(root) = tree.or(fallback.as_ref()).map(tree_sitter::Tree::root_node) else {
         return Vec::new();
     };
-    let local = ValueImportIndex::new(source_id, source, root);
-    let imports = shared
-        .filter(|imports| imports.matches_owner(source_id, source, root))
-        .unwrap_or(&local);
+    let local;
+    let imports = if let Some(imports) = shared.filter(|index| index.matches_owner(source_id, source, root)) {
+        imports
+    } else {
+        local = ValueImportIndex::new(source_id, source, root);
+        &local
+    };
     shape
         .dispatch_sites
         .iter()

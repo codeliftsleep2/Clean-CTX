@@ -24,15 +24,34 @@ struct Row<'a> {
     role: Role,
 }
 
-pub(super) struct Profile {
-    pub(super) package: &'static str,
-    pub(super) field_type: &'static str,
-    pub(super) assignment: &'static str,
-    pub(super) presence: &'static str,
-    roles: BTreeMap<&'static str, Role>,
+pub(super) struct Profile<'a> {
+    pub(super) package: &'a str,
+    pub(super) field_type: &'a str,
+    pub(super) assignment: &'a str,
+    pub(super) presence: &'a str,
+    roles: BTreeMap<&'a str, Role>,
 }
 
-impl Profile {
+impl<'a> Profile<'a> {
+    pub(super) fn compile(source: &'a str) -> Option<Self> {
+        let roles: BTreeMap<_, _> = compile_reference(source, |row: Row<'a>| Some((row.name, row.role)))?.into_iter().collect();
+        let one = |role| {
+            let mut names = roles.iter().filter_map(|(&name, &candidate)| (candidate == role).then_some(name));
+            let name = names.next()?;
+            names.next().is_none().then_some(name)
+        };
+        for role in [Role::Key, Role::Type, Role::Children, Role::Expressions] {
+            one(role)?;
+        }
+        Some(Self {
+            package: one(Role::Package)?,
+            field_type: one(Role::FieldType)?,
+            assignment: one(Role::Assignment)?,
+            presence: one(Role::Presence)?,
+            roles,
+        })
+    }
+
     pub(super) fn property(&self, key: &str) -> Option<Role> {
         self.roles.get(key).copied().filter(|role| {
             matches!(
@@ -47,33 +66,7 @@ impl Profile {
     }
 }
 
-pub(super) fn profile() -> &'static Profile {
-    static PROFILE: OnceLock<Profile> = OnceLock::new();
-    PROFILE.get_or_init(|| {
-        let roles: BTreeMap<_, _> = compile_reference(
-            include_str!("formly-reference.json"),
-            |row: Row<'static>| Some((row.name, row.role)),
-        )
-        .expect("valid Formly reference profile")
-        .into_iter()
-        .collect();
-        let one = |role| {
-            let mut names = roles
-                .iter()
-                .filter_map(|(&name, &candidate)| (candidate == role).then_some(name));
-            let name = names.next().expect("required Formly selector");
-            assert!(names.next().is_none(), "competing Formly selector");
-            name
-        };
-        for role in [Role::Key, Role::Type, Role::Children, Role::Expressions] {
-            let _ = one(role);
-        }
-        Profile {
-            package: one(Role::Package),
-            field_type: one(Role::FieldType),
-            assignment: one(Role::Assignment),
-            presence: one(Role::Presence),
-            roles,
-        }
-    })
+pub(super) fn profile() -> &'static Profile<'static> {
+    static PROFILE: OnceLock<Profile<'static>> = OnceLock::new();
+    PROFILE.get_or_init(|| Profile::compile(include_str!("formly-reference.json")).expect("valid Formly reference profile"))
 }

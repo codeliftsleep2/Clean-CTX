@@ -1,7 +1,7 @@
 //! Admission for existing signal-member projections using retained authority.
 //! The invocation recipe is independently qualified from the member and owner identities.
-use super::{class_role_authority as roles, decorators::ClassKind};
-use crate::ir::invocation_evidence::{InvocationOccurrence, WrittenCallee};
+use super::{class_role_authority as roles, class_role_reference::CORE, decorators::ClassKind};
+use crate::ir::invocation_evidence::{InvocationOccurrence, SourceSpan, WrittenCallee};
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::semantic_intelligence::{
     catalog::{Atom, MemberRecipe, Output, Package, Plan},
@@ -10,7 +10,6 @@ use crate::semantic_intelligence::{
 use std::{collections::BTreeMap, num::NonZeroUsize, sync::OnceLock};
 
 use crate::semantic_intelligence::catalog::MEMBER_RELATIONSHIP_SLOT as SLOT;
-const CORE: &str = "@angular/core";
 
 pub(super) type MemberRecipes<'a> = BTreeMap<
     &'a crate::ir::typescript_resolution::DeclarationId,
@@ -43,6 +42,25 @@ pub(super) fn signal_api(name: &str, written_required: bool) -> Option<&'static 
     (!written_required || api.written_required).then_some(api)
 }
 
+/// Exact written forms shared by native and written member recognition.
+/// Native callers can independently qualify other callee forms.
+pub(super) fn signal_callee(
+    source: &str,
+    callee: &WrittenCallee,
+    native: bool,
+) -> Option<(SourceSpan, bool)> {
+    match callee {
+        WrittenCallee::Free { terminal } => Some((*terminal, false)),
+        WrittenCallee::Member { receiver, terminal }
+            if source.get(terminal.start_byte()..terminal.end_byte())? == "required" =>
+        {
+            Some((*receiver, true))
+        }
+        other if native => Some((other.reference_span()?, false)),
+        _ => None,
+    }
+}
+
 pub(super) fn api<'a>(
     authority: &'a TypeScriptAuthority,
     source: &str,
@@ -50,15 +68,7 @@ pub(super) fn api<'a>(
     plan: &'a Plan<String>,
     recipes: &mut MemberRecipes<'a>,
 ) -> Option<&'a MemberRecipe> {
-    let (span, required) = match call.callee() {
-        WrittenCallee::Free { terminal } => (*terminal, false),
-        WrittenCallee::Member { receiver, terminal }
-            if source.get(terminal.start_byte()..terminal.end_byte())? == "required" =>
-        {
-            (*receiver, true)
-        }
-        callee => (callee.reference_span()?, false),
-    };
+    let (span, required) = signal_callee(source, call.callee(), true)?;
     let id = authority.value_reference_at(span)?;
     let api = (*recipes.entry(id).or_insert_with(|| {
         #[cfg(test)]
@@ -100,7 +110,11 @@ pub(super) fn owner(
     if role.declaration != *expected {
         return None;
     }
-    match role.kind {
+    owner_type(role.kind)
+}
+
+pub(super) fn owner_type(kind: ClassKind) -> Option<&'static str> {
+    match kind {
         ClassKind::Component => Some("Component"),
         ClassKind::Directive => Some("Directive"),
         _ => None,

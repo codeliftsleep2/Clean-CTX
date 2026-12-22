@@ -98,6 +98,8 @@ pub struct IRCompiler {
     /// Source-bound invocation evidence from the most recent successful compile.
     /// This side output is never part of CompiledIR or durable state.
     pub(crate) invocation_evidence: Option<InvocationEvidenceSet>,
+    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    pub(crate) java_metadata: crate::ir::java_field_evidence::JavaMetadataSyntax,
     #[cfg(feature = "typescript")]
     pub(crate) typescript_authority: Option<crate::ir::typescript_resolution::TypeScriptAuthority>,
     #[cfg(feature = "angular")]
@@ -137,6 +139,8 @@ impl IRCompiler {
             resolver_registration_scope: None,
             semantic_dependencies: Vec::new(),
             invocation_evidence: None,
+            #[cfg(all(feature = "angular", feature = "spring_boot"))]
+            java_metadata: Default::default(),
             #[cfg(feature = "typescript")]
             typescript_authority: None,
             #[cfg(feature = "angular")]
@@ -286,6 +290,10 @@ impl IRCompiler {
     ) -> Result<CompiledIR, CompileError> {
         // Clear before fallible work so failure cannot expose stale spans.
         self.invocation_evidence = None;
+        #[cfg(all(feature = "angular", feature = "spring_boot"))]
+        {
+            self.java_metadata = Default::default();
+        }
         self.semantic_edges.clear();
         self.resolver_registrations = None;
         self.resolver_registration_scope = None;
@@ -353,6 +361,10 @@ impl IRCompiler {
             self.typescript_authority = ctx.typescript_authority.take();
         }
         self.semantic_edges = std::mem::take(&mut ctx.semantic_edges);
+        #[cfg(all(feature = "angular", feature = "spring_boot"))]
+        {
+            self.java_metadata = ctx.spring_capture.take().map_or_else(Default::default, |(_, syntax)| syntax);
+        }
         self.resolver_registrations = ctx.resolver_registrations.take();
         self.resolver_registration_scope = ctx.resolver_registration_scope.take();
         self.semantic_dependencies = std::mem::take(&mut ctx.semantic_dependencies);
@@ -388,6 +400,7 @@ impl IRCompiler {
                 crate::ir::typescript_object_members::project_exported_object_members(
                     &ctx.source,
                     &provenance,
+                    ctx.typescript_tree.as_ref(),
                 ),
             );
         }
@@ -400,13 +413,18 @@ impl IRCompiler {
         if ctx.query_string == crate::queries::CS_QUERY {
             self.csharp_syntax_facts =
                 crate::ir::csharp_resolution::collect_syntax_facts(&ctx.captures);
-            self.csharp_compilation_unit =
-                Some(crate::ir::csharp_resolution::collect_compilation_unit(
+            #[cfg(feature = "dotnet")]
+            let retained_unit = ctx.csharp_declarations.compilation_unit.take();
+            #[cfg(not(feature = "dotnet"))]
+            let retained_unit = None;
+            self.csharp_compilation_unit = Some(retained_unit.unwrap_or_else(|| {
+                crate::ir::csharp_resolution::collect_compilation_unit(
                     &ctx.captures,
                     &provenance,
                     &ctx.instructions,
                     &ctx.csharp_declarations,
-                ));
+                )
+            }));
             self.semantic_edges.extend(
                 crate::ir::semantic_projection::project_csharp_struct_record_base_types(
                     &ctx.captures,

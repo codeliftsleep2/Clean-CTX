@@ -33,24 +33,22 @@ pub(crate) fn evidence(
         return Vec::new();
     };
     let mut output = Vec::new();
-    let local =
-        crate::ir::typescript_value_import_binding::ValueImportIndex::new(source_id, source, root);
-    let imports = imports
-        .filter(|index| index.matches_owner(source_id, source, root))
-        .unwrap_or(&local);
+    let local;
+    let imports = if let Some(index) = imports.filter(|index| index.matches_owner(source_id, source, root)) {
+        index
+    } else {
+        local = crate::ir::typescript_value_import_binding::ValueImportIndex::new(source_id, source, root);
+        &local
+    };
     let evidence = ObjectEvidence {
         source_id,
         source,
         root,
         imports,
     };
-    walk(root, &evidence, &mut output);
-    output.extend(super::object_registration::evidence_in_tree(
-        source_id,
-        source,
-        root,
-        Some(imports),
-    ));
+    let mut registrations = Vec::new();
+    walk(root, &evidence, &mut output, &mut registrations);
+    output.extend(registrations);
     output
 }
 
@@ -146,24 +144,17 @@ pub(crate) fn is_evidence_layer(layer: &str) -> bool {
 /// Search terms sufficient to acquire the bounded evidence neighborhood from
 /// the existing provider-neutral hydration path. Imported aliases normalize
 /// to their exported object name before becoming discovery terms.
-pub(crate) fn hydration_terms(source_id: &str, source: &str) -> Vec<String> {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return Vec::new();
-    };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
-    else {
-        return Vec::new();
-    };
+pub(crate) fn hydration_terms(
+    source_id: &str,
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
+    registrations: &[super::object_registration::ResolvedValue],
+) -> Vec<String> {
     let mut terms = Vec::new();
-    collect_hydration_terms(tree.root_node(), source_id, source, &mut terms);
+    collect_hydration_terms(root, source, imports, &mut terms);
     terms.extend(super::object_registration::hydration_terms(
-        source_id, source,
+        source_id, registrations,
     ));
     terms.sort();
     terms.dedup();
@@ -172,8 +163,8 @@ pub(crate) fn hydration_terms(source_id: &str, source: &str) -> Vec<String> {
 
 fn collect_hydration_terms(
     node: tree_sitter::Node<'_>,
-    source_id: &str,
     source: &str,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     output: &mut Vec<String>,
 ) {
     if node.kind() == "variable_declarator"
@@ -191,28 +182,24 @@ fn collect_hydration_terms(
     {
         output.push(name.to_owned());
     } else if node.kind() == "member_expression"
-        && let Ok(span) = SourceSpan::new(node.start_byte(), node.end_byte())
-        && let Some(binding) =
-            crate::ir::typescript_value_import_binding::bind_direct_named_object_member_import(
-                source_id, source, span,
-            )
+        && let Some(owner) = node.child_by_field_name("object").filter(|owner| owner.kind() == "identifier")
+        && node.child_by_field_name("property").is_some_and(|property| property.kind() == "property_identifier")
+        && let Ok(span) = SourceSpan::new(owner.start_byte(), owner.end_byte())
+        && let Some(binding) = imports.bind_named(span, true, true)
     {
-        output.push(binding.imported_object);
+        output.push(binding.imported_name);
     } else if node.kind() == "switch_case"
         && let Some(value) = node
             .child_by_field_name("value")
             .filter(|value| value.kind() == "identifier")
         && let Ok(span) = SourceSpan::new(value.start_byte(), value.end_byte())
-        && let Some(binding) =
-            crate::ir::typescript_value_import_binding::bind_direct_named_value_import_allow_alias(
-                source_id, source, span,
-            )
+        && let Some(binding) = imports.bind_named(span, true, true)
     {
         output.push(binding.imported_name);
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_hydration_terms(child, source_id, source, output);
+        collect_hydration_terms(child, source, imports, output);
     }
 }
 
@@ -229,17 +216,23 @@ fn walk(
     node: tree_sitter::Node<'_>,
     evidence: &ObjectEvidence<'_, '_, '_>,
     out: &mut Vec<SemanticEdge>,
+    registrations: &mut Vec<SemanticEdge>,
 ) {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| counts.ngrx_object_evidence_node_visits += 1);
     if node.kind() == "call_expression" {
         dispatch(node, evidence)
             .into_iter()
             .for_each(|edge| out.push(edge));
+        registrations.extend(super::object_registration::registration(
+            node, evidence.source_id, evidence.source, evidence.root, evidence.imports,
+        ));
     } else if node.kind() == "function_declaration" {
         switches(node, evidence, out);
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        walk(child, evidence, out);
+        walk(child, evidence, out, registrations);
     }
 }
 

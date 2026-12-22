@@ -1,7 +1,14 @@
 {
-  "property_name": "[JsonPropertyName",
+  "property_name": {
+    "written_prefix": "[JsonPropertyName",
+    "external_type": "System.Text.Json.Serialization.JsonPropertyNameAttribute"
+  },
   "converter": "[JsonConverter",
-  "data_member": "[DataMember]",
+  "data_member": {
+    "written_marker": "[DataMember]",
+    "external_type": "System.Runtime.Serialization.DataMemberAttribute",
+    "name_member": "Name"
+  },
   "serializable": "[Serializable]",
   "other_attributes": ["[JsonIgnore]", "[JsonConverter]", "[IgnoreDataMember]"]
 }

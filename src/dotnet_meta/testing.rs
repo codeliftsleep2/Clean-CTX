@@ -40,8 +40,6 @@ struct Fixture<'a> {
 #[serde(deny_unknown_fields)]
 struct TestingReference<'a> {
     #[serde(borrow)]
-    test_class: Vec<&'a str>,
-    #[serde(borrow)]
     test_methods: Vec<TestMethod<'a>>,
     data_row: &'a str,
     mock: &'a str,
@@ -66,17 +64,16 @@ fn reference() -> &'static TestingReference<'static> {
 
 pub(super) fn detection_attributes() -> impl Iterator<Item = &'static str> {
     let reference = reference();
-    reference
-        .test_class
+    super::detect::written_test_class_patterns()
         .iter()
-        .copied()
+        .map(String::as_str)
         .chain(reference.test_methods.iter().map(|method| method.attribute))
         .filter(|pattern| pattern.ends_with(']'))
 }
 
 /// Extract MSTest and Moq markers from one tree-sitter class capture.
 pub fn extract_testing(class_source: &str, fidelity: Fidelity) -> Option<MetaBlock> {
-    if !reference().test_class.iter().any(|needle| class_source.contains(*needle)) {
+    if !super::detect::written_test_class_patterns().iter().any(|needle| class_source.contains(needle.as_str())) {
         return None;
     }
 

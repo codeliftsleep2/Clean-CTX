@@ -4,8 +4,6 @@ use crate::ir::typescript_resolution::declaration_facets::{
 };
 use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
 use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
-#[cfg(feature = "angular")]
-use crate::layers::meta::semantic::EntityRef;
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
 
 #[cfg(feature = "angular")]
@@ -132,21 +130,4 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
         }
     }
     edges
-}
-#[cfg(feature = "angular")]
-pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) -> bool {
-    let same = |a: &EntityRef, b: &EntityRef| {
-        a.domain == b.domain
-            && a.entity_type == b.entity_type
-            && a.name == b.name
-            && a.file == b.file
-            && a.canonical == b.canonical
-    };
-    edge.call_evidence.is_none()
-        && projected.iter().any(|expected| {
-            expected.relation == edge.relation
-                && expected.layer == edge.layer
-                && same(&expected.subject, &edge.subject)
-                && same(&expected.object, &edge.object)
-        })
 }

@@ -1,6 +1,6 @@
 use super::{AnnotationObservation, AnnotationOwner};
 use super::routes::{explicit_member_count, select_written_route_with_count};
-use super::annotation::annotation_applicability;
+use super::annotation::{annotation_applicability, member_reader};
 use crate::layers::meta::http::EndpointRecipeTarget;
 use crate::semantic_intelligence::catalog::receipt::CatalogClaimReceipt;
 use std::collections::HashMap;
@@ -16,6 +16,21 @@ pub(super) fn project_endpoint<'a>(
     observation: AnnotationObservation<'a>,
     domain: Option<u64>,
     retain_claim: bool,
+    selected: impl FnMut(
+        EndpointProjection<'a>,
+        &[&'a super::super::super::Origin],
+        Option<CatalogClaimReceipt>,
+    ),
+) {
+    project_endpoint_with_members(plan, observation, domain, retain_claim, member_reader(observation.occurrence), selected);
+}
+
+pub(super) fn project_endpoint_with_members<'a>(
+    plan: &'a super::super::super::Plan<String>,
+    observation: AnnotationObservation<'a>,
+    domain: Option<u64>,
+    retain_claim: bool,
+    mut read_member: impl FnMut(&str) -> Option<&'a super::Member>,
     mut selected: impl FnMut(
         EndpointProjection<'a>,
         &[&'a super::super::super::Origin],
@@ -34,17 +49,6 @@ pub(super) fn project_endpoint<'a>(
     };
     let mut routes = HashMap::new();
     let mut explicit_count = None;
-    let mut annotation_members = HashMap::new();
-    let mut read_member = |member: &str| {
-        if let Some(value) = annotation_members.get(member) {
-            return *value;
-        }
-        #[cfg(test)]
-        crate::work_observations_af_perf_002::update(|work| work.jvm_annotation_member_reads += 1);
-        let value = occurrence.members.get(member);
-        annotation_members.insert(member.to_owned(), value);
-        value
-    };
     let package = dependency.artifact.as_str();
     let scoped = domain.into_iter().flat_map(|domain| {
         plan.http_endpoint_slots_in_domain(domain, package, &occurrence.name, target)

@@ -92,6 +92,9 @@ fn r4_aliases_resolve_lexically_with_cycles_ambiguity_and_evidence() {
         "Microsoft.EntityFrameworkCore.DbContext"
     );
     assert_eq!(evidence.len(), 2);
+    assert_eq!(alias_dependency_targets("Data.DbContext", &aliases), ["Ef.DbContext", "Microsoft.EntityFrameworkCore.DbContext"]);
+    assert_eq!(alias_dependency_targets("Ctx", &aliases), ["Local.Framework.Context"]);
+    assert!(alias_dependency_targets("Unrelated", &aliases).is_empty());
 
     let CSharpResolution::Resolved { identity, .. } =
         resolve_alias_type_reference("Ctx", &aliases, &external, &source)

@@ -1,3 +1,4 @@
+use crate::layers::meta::semantic::SemanticRelation;
 use std::{collections::BTreeSet, sync::OnceLock};
 
 #[derive(serde::Deserialize)]
@@ -10,6 +11,9 @@ pub(in crate::angular_meta) struct Fields {
     pub(in crate::angular_meta) lazy_component: &'static str,
     pub(in crate::angular_meta) lazy_children: &'static str,
     pub(in crate::angular_meta) resolve: &'static str,
+    pub(in crate::angular_meta) component_relation: SemanticRelation,
+    pub(in crate::angular_meta) children_relation: SemanticRelation,
+    pub(in crate::angular_meta) resolver_relation: SemanticRelation,
     pub(in crate::angular_meta) router_package: &'static str,
     pub(in crate::angular_meta) routes_type: &'static str,
     pub(in crate::angular_meta) provide_router: &'static str,
@@ -36,6 +40,11 @@ pub(in crate::angular_meta) fn fields() -> &'static Fields {
         ];
         let mut distinct = BTreeSet::new();
         assert!(names.into_iter().all(|name| !name.is_empty() && distinct.insert(name)));
+        assert_eq!(
+            (fields.component_relation, fields.children_relation, fields.resolver_relation),
+            (SemanticRelation::RouteMapsTo, SemanticRelation::LoadsChildren, SemanticRelation::ResolvedBy),
+            "route operands must project their existing endpoint contracts",
+        );
         fields
     })
 }

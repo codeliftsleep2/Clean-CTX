@@ -6,7 +6,7 @@ use crate::layers::meta::resolver_registrations::{
     ResolverMappingEvidence, ResolverOmissionReason, ResolverRegistration,
     ResolverRegistrationOmission, ResolverRegistrations,
 };
-use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
+use crate::layers::meta::semantic::SemanticEdge;
 use crate::semantic_intelligence::Refusal;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -187,32 +187,13 @@ pub(super) fn project_selected(
             result.edges.push(SemanticEdge {
                 subject: route.subject(a),
                 object: super::string_token_authority::owner(id, "Resolver"),
-                relation: SemanticRelation::ResolvedBy,
+                relation: super::routing::fields::fields().resolver_relation,
                 layer: "angular",
                 call_evidence: None,
             });
         }
     }
     result
-}
-/// Compare only with the complete projection owned by this admission call.
-#[cfg(feature = "angular")]
-pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) -> bool {
-    let same = |x: &crate::layers::meta::semantic::EntityRef,
-                y: &crate::layers::meta::semantic::EntityRef| {
-        x.domain == y.domain
-            && x.entity_type == y.entity_type
-            && x.name == y.name
-            && x.file == y.file
-            && x.canonical == y.canonical
-    };
-    edge.relation == SemanticRelation::ResolvedBy
-        && edge.call_evidence.is_none()
-        && projected.iter().any(|expected| {
-            edge.layer == expected.layer
-                && same(&edge.subject, &expected.subject)
-                && same(&edge.object, &expected.object)
-        })
 }
 /// Field ownership is independent of duplicate/value proof; no owned downgrade.
 #[cfg(feature = "angular")]

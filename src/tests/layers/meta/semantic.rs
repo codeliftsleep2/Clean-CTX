@@ -42,6 +42,34 @@ fn issue_192_recorded_witnesses_require_exact_current_revisions() {
 }
 
 #[test]
+fn issue_192_dependency_groups_compare_against_one_operation_observation() {
+    use crate::layers::meta::semantic::SemanticDependency;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("inputs");
+    std::fs::write(&path, b"before").unwrap();
+    let before = SemanticDependency::current(path.to_str().unwrap().to_owned());
+    let mut observed = std::collections::HashMap::new();
+    assert!(SemanticDependency::revisions_current_in(
+        [before.revision()],
+        &mut observed,
+    ));
+
+    std::fs::write(&path, b"after").unwrap();
+    let after = SemanticDependency::current(before.file_path.clone());
+    assert!(SemanticDependency::revisions_current_in(
+        [before.revision()],
+        &mut observed,
+    ));
+    assert!(!SemanticDependency::revisions_current_in(
+        [after.revision()],
+        &mut observed,
+    ));
+    assert_eq!(observed.len(), 1);
+    assert!(!SemanticDependency::all_current(std::slice::from_ref(&before)));
+    assert!(SemanticDependency::all_current(std::slice::from_ref(&after)));
+}
+
+#[test]
 fn entity_ref_equality_ignores_file() {
     let a = EntityRef::new("angular", "Component", "UserComponent");
     let b = EntityRef::new("angular", "Component", "UserComponent");

@@ -174,7 +174,17 @@ pub(super) fn extract_with_root(
     import_gated: bool,
     root: Option<tree_sitter::Node<'_>>,
 ) -> Option<FormlyShape> {
-    if let Some(fields) = root.and_then(|root| structured_fields(source, root)) {
+    extract_with_profile(source, lexical_regions, import_gated, root, profile())
+}
+
+fn extract_with_profile(
+    source: &str,
+    lexical_regions: &crate::meta_util::LexicalRegions,
+    import_gated: bool,
+    root: Option<tree_sitter::Node<'_>>,
+    profile: &profile::Profile<'_>,
+) -> Option<FormlyShape> {
+    if let Some(fields) = root.and_then(|root| structured_fields(source, root, profile)) {
         return (!fields.is_empty()).then_some(FormlyShape { fields });
     }
 
@@ -188,25 +198,25 @@ pub(super) fn extract_with_root(
         if source.as_bytes().get(value_start) != Some(&b'[') {
             continue;
         }
+        let lhs = assignment_lhs(source, equals);
+        let typed = lhs.contains(profile.field_type) && lhs.contains('[') && lhs.contains(']');
+        let plain_fields = import_gated && assignment_name(lhs) == Some(profile.assignment);
+        if !typed && !plain_fields {
+            continue;
+        }
         let Some(close_relative) = find_matching_brace(&source[value_start..], '[') else {
             continue;
         };
         let close = value_start + close_relative;
-        let lhs = assignment_lhs(source, equals);
-        let typed = lhs.contains(profile().field_type) && lhs.contains('[') && lhs.contains(']');
-        let plain_fields = import_gated && assignment_name(lhs) == Some(profile().assignment);
-        if !typed && !plain_fields {
-            continue;
-        }
 
-        fields.extend(parse_field_array(&source[value_start + 1..close]));
+        fields.extend(parse_field_array(&source[value_start + 1..close], profile));
         consumed_until = close + 1;
     }
 
     (!fields.is_empty()).then_some(FormlyShape { fields })
 }
 
-fn structured_fields(source: &str, root: tree_sitter::Node<'_>) -> Option<Vec<FormlyField>> {
+fn structured_fields(source: &str, root: tree_sitter::Node<'_>, profile: &profile::Profile) -> Option<Vec<FormlyField>> {
     use tree_sitter::Node;
     if root.has_error() {
         return None;
@@ -218,9 +228,10 @@ fn structured_fields(source: &str, root: tree_sitter::Node<'_>) -> Option<Vec<Fo
                 .child_by_field_name("source")
                 .and_then(|value| value.named_child(0))
                 .and_then(|value| value.utf8_text(bytes).ok())
-                == Some(profile().package)
+                == Some(profile.package)
     });
-    let native_array = |ty: Node<'_>| {
+    let mut imports = crate::ir::typescript_type_import_binding::WrittenTypeImports::new(source, root);
+    let mut native_array = |ty: Node<'_>| {
         let element = match ty.kind() {
             "array_type" => ty.named_child(0),
             "generic_type"
@@ -236,23 +247,7 @@ fn structured_fields(source: &str, root: tree_sitter::Node<'_>) -> Option<Vec<Fo
             }
             _ => None,
         };
-        element
-            .and_then(|node| {
-                crate::ir::invocation_evidence::SourceSpan::new(node.start_byte(), node.end_byte())
-                    .ok()
-            })
-            .and_then(|span| {
-                crate::ir::typescript_type_import_binding::bind_written_type_import_in_tree(
-                    "formly-presentation",
-                    source,
-                    span,
-                    root,
-                )
-            })
-            .is_some_and(|binding| {
-                binding.module_specifier() == profile().package
-                    && binding.imported_symbol_name() == profile().field_type
-            })
+        element.and_then(|node| imports.bind_direct(node)) == Some((profile.package, profile.field_type))
     };
     let mut fields = Vec::new();
     let mut pending = vec![root];
@@ -286,17 +281,17 @@ fn structured_fields(source: &str, root: tree_sitter::Node<'_>) -> Option<Vec<Fo
             let Some(array) = value.named_child(0) else {
                 continue;
             };
-            let proved = value.named_child(1).is_some_and(native_array);
+            let proved = value.named_child(1).is_some_and(&mut native_array);
             value = array;
-            proved && annotation.is_none_or(native_array)
+            proved && annotation.is_none_or(&mut native_array)
         } else if let Some(annotation) = annotation {
             native_array(annotation)
         } else {
             import_gated
-                && name.and_then(|name| name.utf8_text(bytes).ok()) == Some(profile().assignment)
+                && name.and_then(|name| name.utf8_text(bytes).ok()) == Some(profile.assignment)
         };
         if proved && value.kind() == "array" {
-            fields.extend(native_field_array(value, source));
+            fields.extend(native_field_array(value, source, profile));
         }
     }
     Some(fields)

@@ -49,6 +49,15 @@ fn semantic_catalog_http_endpoint_requires_its_own_proof_and_domain_revision() {
             plan.mvc_action_plan_digest(4),
             Some(expected.finalize().into())
         );
+        let mut successor = package.clone();
+        successor.revision += 1;
+        successor.rules.clear();
+        let removed = compile(successor).unwrap();
+        assert_ne!(removed.mvc_action_plan_digest(4), plan.mvc_action_plan_digest(4));
+        assert!(removed.http_endpoint_slots_for_target("NativeVerb", EndpointRecipeTarget::Method, None)
+            .next().is_none());
+        assert!(matches!(removed.resolve("@scope/server", "NativeVerb", "example:endpoint", output,
+            |_| panic!("removed rule cannot demand native proof")), Err(Refusal::MissingProof)));
     }
     #[cfg(all(feature = "csharp", feature = "java"))]
     {
@@ -432,6 +441,8 @@ fn semantic_catalog_http_recipe_slots_change_across_sqlite_activations() {
                                 | Atom::JvmAnnotationBoolean { .. }
                                 | Atom::JvmAnnotationString { .. }
                                 | Atom::JvmFieldDescriptor(_)
+                                | Atom::WrittenInvocationIdentity
+                                | Atom::WrittenGenericArity(_)
                                 | Atom::NativeArity(_) => Evidence::Unknown,
                             },
                         )

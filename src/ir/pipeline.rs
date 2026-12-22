@@ -131,7 +131,7 @@ pub struct PassContext {
     pub(crate) csharp_declarations: CSharpDeclarationInputs,
     pub(crate) invocation_occurrences: Vec<InvocationOccurrence>,
     #[cfg(feature = "spring_boot")]
-    pub(crate) spring_applicable: Option<bool>,
+    pub(crate) spring_capture: Option<(bool, crate::ir::java_field_evidence::JavaMetadataSyntax)>,
     pub(crate) typescript_tree: Option<tree_sitter::Tree>,
     pub(crate) angular_initializers:
         Vec<crate::angular_meta::inject_evidence::ClassInitializerEvidence>,
@@ -217,7 +217,7 @@ impl PassContext {
             installed_framework_roles: Default::default(),
             invocation_occurrences: Vec::new(),
             #[cfg(feature = "spring_boot")]
-            spring_applicable: None,
+            spring_capture: None,
             typescript_tree: None,
             angular_initializers: Vec::new(),
             #[cfg(feature = "typescript")]

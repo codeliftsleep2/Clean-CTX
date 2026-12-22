@@ -167,6 +167,25 @@ def main():
     ]
     if fields != [(starts[3], "Fixture", "service", "LPeer;", b'@Mapping("/field") Peer service;')]:
         raise RuntimeError(f"Unexpected compiler field ownership: {fields!r}")
+    shared_source = output / "SharedFields.java"
+    shared_source.write_text(
+        'import api.Mapping; class SharedFields { @Mapping("/shared") Peer first, second; }\n',
+        encoding="utf-8",
+    )
+    shared_command = [args.java, str(collector), str(shared_source), str(demands),
+                      "21", str(archive), "--source", str(peer)]
+    shared_rows = [line.split("\t") for line in run(output, "shared-fields", shared_command).splitlines()]
+    if shared_rows[0][:2] != ["schema", "8"]:
+        raise RuntimeError("Shared field annotations require grouped schema 8 compiler evidence")
+    shared_annotations = [row for row in shared_rows if row[0] == "annotation"]
+    shared_fields = [row for row in shared_rows if row[0] == "field"]
+    if len(shared_annotations) != 2 or shared_annotations[0] != shared_annotations[1]:
+        raise RuntimeError(f"Shared annotation syntax or identity changed: {shared_annotations!r}")
+    if [(row[1], decode(row[4]), decode(row[5]), decode(row[6])) for row in shared_fields] != [
+        (shared_annotations[0][1], "SharedFields", "first", "LPeer;"),
+        (shared_annotations[0][1], "SharedFields", "second", "LPeer;"),
+    ]:
+        raise RuntimeError(f"Compiler did not retain both shared field owners: {shared_fields!r}")
     inherited = output / "Inherited.java"
     inherited.write_text(
         'import api.Mapping; interface Contract { void route(); }\n'
@@ -209,6 +228,9 @@ def main():
         "archive_sha256": sha(archive), "source_sha256": sha(source), "occurrences": spans,
         "method_owners": methods,
         "field_owners": [(start, owner, name, descriptor) for start, owner, name, descriptor, _ in fields],
+        "shared_field_owners": [
+            (row[1], decode(row[4]), decode(row[5]), decode(row[6])) for row in shared_fields
+        ],
         "method_descriptors": operations,
         "inherited_method_owner": inherited_methods[0],
         "string_members": members,

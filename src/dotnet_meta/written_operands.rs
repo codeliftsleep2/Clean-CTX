@@ -32,6 +32,20 @@ pub(super) fn type_lists<'a>(
         .filter_map(move |(start, _)| type_list_tail(&source[start + prefix.len()..]))
 }
 
+pub(super) fn type_lists_for_prefixes<'a>(
+    source: &'a str,
+    prefixes: &'a [String],
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    source.match_indices('<').filter_map(move |(start, _)| {
+        let after_open = start + 1;
+        if prefixes.iter().any(|prefix| source[..after_open].ends_with(prefix)) {
+            type_list_tail(&source[after_open..])
+        } else {
+            None
+        }
+    })
+}
+
 pub(super) fn type_list_tail(source: &str) -> Option<(&str, &str)> {
     let (types, trailing) = source.split_once('>')?;
     Some((types.trim(), trailing))

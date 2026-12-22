@@ -208,6 +208,9 @@ fn phase2_production_member_generics_spread_and_field_context() {
     assert_eq!(call.arguments()[1].qualifier(), &ArgumentQualifier::Spread);
     assert_eq!(call.type_arguments().len(), 1);
     assert_eq!(view.slice(call.type_arguments()[0]).unwrap(), "User");
+    let arguments = view.written_type_arguments(call.span()).unwrap();
+    assert_eq!(arguments.len(), 1);
+    assert_eq!(arguments.get(0).unwrap().1, "User");
     let context = call
         .declaration_context()
         .expect("field initializer context");

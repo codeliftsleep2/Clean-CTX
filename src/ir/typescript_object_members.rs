@@ -4,6 +4,7 @@
 //! resulting `(file, object.member)` identity, but object shape and literal
 //! values never acquire framework meaning here.
 
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
 pub(crate) const DOMAIN: &str = "typescript";
@@ -11,23 +12,35 @@ pub(crate) const ENTITY_TYPE: &str = "ObjectMember";
 pub(crate) const VALUE_ENTITY_TYPE: &str = "ValueDeclaration";
 pub(crate) const LAYER: &str = "typescript-object-member";
 
-pub(crate) fn project_exported_object_members(source: &str, file: &str) -> Vec<SemanticEdge> {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return Vec::new();
+pub(crate) fn project_exported_object_members(
+    source: &str,
+    file: &str,
+    retained: Option<&tree_sitter::Tree>,
+) -> Vec<SemanticEdge> {
+    let acquired;
+    let tree = if let Some(tree) = retained {
+        tree
+    } else {
+        let Some(language) = crate::compression::language::safe_typescript_language() else {
+            return Vec::new();
+        };
+        let mut parser = tree_sitter::Parser::new();
+        if parser.set_language(&language).is_err() {
+            return Vec::new();
+        }
+        acquired = parser.parse(source, None);
+        let Some(tree) = acquired.as_ref() else {
+            return Vec::new();
+        };
+        tree
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
+    if tree.root_node().has_error() {
         return Vec::new();
     }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
-    else {
-        return Vec::new();
-    };
     let mut projection = Projection::default();
     collect_top_level_string_values(tree.root_node(), source.as_bytes(), file, &mut projection);
-    collect(tree.root_node(), source, file, &mut projection);
+    let imports = ValueImportIndex::new(file, source, tree.root_node());
+    collect(tree.root_node(), source, file, &imports, &mut projection);
     projection.members.sort();
     projection.members.dedup();
     projection.values.sort();
@@ -85,7 +98,8 @@ pub(crate) fn referenced_value_names(source: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut projection = Projection::default();
-    collect(tree.root_node(), source, "<discovery>", &mut projection);
+    let imports = ValueImportIndex::new("<discovery>", source, tree.root_node());
+    collect(tree.root_node(), source, "<discovery>", &imports, &mut projection);
     let mut names: Vec<_> = projection
         .references
         .into_iter()
@@ -140,7 +154,13 @@ fn collect_top_level_string_values(
     }
 }
 
-fn collect(node: tree_sitter::Node<'_>, source: &str, file: &str, output: &mut Projection) {
+fn collect(
+    node: tree_sitter::Node<'_>,
+    source: &str,
+    file: &str,
+    imports: &ValueImportIndex<'_, '_>,
+    output: &mut Projection,
+) {
     if node.kind() == "export_statement"
         && let Some(declaration) = node.named_child(0)
         && declaration.kind() == "lexical_declaration"
@@ -190,7 +210,7 @@ fn collect(node: tree_sitter::Node<'_>, source: &str, file: &str, output: &mut P
                 };
                 let qualified = format!("{owner}.{member}");
                 output.members.push(qualified.clone());
-                if let Some((name, target)) = value_reference(file, source, value) {
+                if let Some((name, target)) = value_reference(file, source, imports, value) {
                     output.references.push((qualified, name, target));
                 }
             }
@@ -199,13 +219,14 @@ fn collect(node: tree_sitter::Node<'_>, source: &str, file: &str, output: &mut P
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect(child, source, file, output);
+        collect(child, source, file, imports, output);
     }
 }
 
 fn value_reference(
     file: &str,
     source: &str,
+    imports: &ValueImportIndex<'_, '_>,
     value: Option<tree_sitter::Node<'_>>,
 ) -> Option<(String, String)> {
     let value = value?;
@@ -215,18 +236,20 @@ fn value_reference(
     let span =
         crate::ir::invocation_evidence::SourceSpan::new(value.start_byte(), value.end_byte())
             .ok()?;
-    if crate::ir::typescript_identifier_binding::bind_direct_value_identifier(file, source, span)
-        .is_some()
+    if crate::ir::typescript_identifier_binding::bind_direct_value_identifier_in_tree(
+        file,
+        source,
+        span,
+        imports.tree_root(),
+    )
+    .is_some()
     {
         return Some((
             value.utf8_text(source.as_bytes()).ok()?.to_owned(),
             file.to_owned(),
         ));
     }
-    let binding =
-        crate::ir::typescript_value_import_binding::bind_direct_named_value_import_allow_alias(
-            file, source, span,
-        )?;
+    let binding = imports.bind_named(span, true, true)?;
     Some((binding.imported_name, binding.module_specifier))
 }
 

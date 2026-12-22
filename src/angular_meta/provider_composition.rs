@@ -313,6 +313,24 @@ fn visit<'a>(
 }
 
 /// Select a uniquely retained terminal, allowing repeated paths to the same facet.
+/// Index retained provider positions without conflating distinct facets that
+/// claim the same span. Multiple paths to the same facet remain equivalent.
+pub(super) fn index_entries<'a>(
+    entries: impl IntoIterator<Item = &'a ExpressionFacet>,
+) -> std::collections::BTreeMap<(usize, usize), Option<&'a ExpressionFacet>> {
+    let mut positions = std::collections::BTreeMap::new();
+    for entry in entries {
+        positions.entry((entry.start, entry.end))
+            .and_modify(|selected: &mut Option<&ExpressionFacet>| {
+                if selected.is_some_and(|prior| !std::ptr::eq(prior, entry)) {
+                    *selected = None;
+                }
+            })
+            .or_insert(Some(entry));
+    }
+    positions
+}
+
 pub(super) fn entry_at<'a>(
     authority: &'a TypeScriptAuthority,
     root: &'a ExpressionFacet,

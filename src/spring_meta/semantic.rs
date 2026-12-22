@@ -11,7 +11,7 @@
 
 use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
-use crate::spring_meta::annotations::{AnnotationKind, Capture};
+use crate::spring_meta::annotations::Capture;
 
 /// Extract Spring semantic edges from a single class capture.
 /// Reuses the same string-scanning patterns as the existing Spring
@@ -28,11 +28,7 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     };
 
     let class = &capture.class;
-    let is_controller = matches!(
-        class.mapping_kind,
-        Some(AnnotationKind::RestController | AnnotationKind::Controller)
-    );
-    let maps_endpoints = is_controller && fidelity != Fidelity::Low;
+    let maps_endpoints = class.controller_role().is_some() && fidelity != Fidelity::Low;
     // Controller -> EndpointMapsTo -> handler
     if maps_endpoints {
         let controller = EntityRef::new("spring", "Controller", class_name);
@@ -49,48 +45,52 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     }
 
     // Controller -> Autowired -> Service
-    if is_controller && fidelity == Fidelity::High {
-        let controller = EntityRef::new("spring", "Controller", class_name);
-        for field in &capture.fields().autowired {
-            edges.push(SemanticEdge {
-                relation: SemanticRelation::Autowired,
-                subject: controller.clone(),
-                object: EntityRef::new("spring", "Service", field.type_name),
-                layer: "spring",
-                call_evidence: None,
-            });
+    if fidelity == Fidelity::High {
+        for declared_type in capture.projected_autowired_types() {
+            edges.push(autowired(class_name, declared_type));
         }
     }
 
     // Configuration -> BeanProduces
-    if class.configuration {
-        let config = EntityRef::new("spring", "Configuration", class_name);
-        for method in capture
-            .method_bean_names(true)
-            .chain(class.bean_names())
-        {
-            edges.push(SemanticEdge {
-                relation: SemanticRelation::BeanProduces,
-                subject: config.clone(),
-                object: EntityRef::new("spring", "Bean", method),
-                layer: "spring",
-                call_evidence: None,
-            });
-        }
+    for method in capture.projected_beans() {
+        edges.push(bean_produces(class_name, method));
     }
 
-    // ConfigurationProperties
     if class.configuration_properties {
-        edges.push(SemanticEdge {
-            relation: SemanticRelation::ConfigurationProperties,
-            subject: EntityRef::new("spring", "Configuration", class_name),
-            object: EntityRef::new("spring", "Properties", class_name),
-            layer: "spring",
-            call_evidence: None,
-        });
+        edges.push(configuration_properties(class_name));
     }
 
     edges
+}
+
+pub(crate) fn autowired(class: &str, declared_type: &str) -> SemanticEdge {
+    SemanticEdge {
+        relation: SemanticRelation::Autowired,
+        subject: EntityRef::new("spring", "Controller", class),
+        object: EntityRef::new("spring", "Service", declared_type),
+        layer: "spring",
+        call_evidence: None,
+    }
+}
+
+pub(crate) fn bean_produces(class: &str, method: &str) -> SemanticEdge {
+    SemanticEdge {
+        relation: SemanticRelation::BeanProduces,
+        subject: EntityRef::new("spring", "Configuration", class),
+        object: EntityRef::new("spring", "Bean", method),
+        layer: "spring",
+        call_evidence: None,
+    }
+}
+
+pub(crate) fn configuration_properties(class: &str) -> SemanticEdge {
+    SemanticEdge {
+        relation: SemanticRelation::ConfigurationProperties,
+        subject: EntityRef::new("spring", "Configuration", class),
+        object: EntityRef::new("spring", "Properties", class),
+        layer: "spring",
+        call_evidence: None,
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────

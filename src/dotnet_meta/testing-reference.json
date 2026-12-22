@@ -1,5 +1,4 @@
 {
-  "test_class": ["[TestClass]", "[TestClass("],
   "test_methods": [
     {"attribute": "[TestMethod]", "data_driven": false},
     {"attribute": "[DataTestMethod]", "data_driven": true}

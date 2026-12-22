@@ -284,7 +284,7 @@ def main():
     capture_revision = sha256(capture_bytes).hexdigest()
     capture_lines = capture_bytes.decode("utf-8").splitlines()
     header = capture_lines[0].split("\t") if capture_lines else []
-    if (len(header) != 5 or header[:2] != ["schema", "7"] or header[3] != "21"
+    if (len(header) != 5 or header[:2] not in (["schema", "7"], ["schema", "8"]) or header[3] != "21"
             or header[4] != compiler_inputs[demands]):
         raise RuntimeError("The compiler receipt does not pin Java release 21 and the selected demand input")
     witnessed_sources = {}

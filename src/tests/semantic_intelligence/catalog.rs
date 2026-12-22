@@ -26,7 +26,7 @@ fn semantic_catalog_clr_type_roles_reuse_exact_native_arity_across_activations()
     )).unwrap();
     let mut successor = embedded.clone();
     successor.revision = 2;
-    successor.descriptors[0].revision = 2;
+    successor.descriptors.iter_mut().find(|descriptor| descriptor.name == CLR_BASE_SLOT).unwrap().revision = 2;
     for rule in &mut successor.rules {
         if rule.descriptor == CLR_BASE_SLOT {
             rule.descriptor_revision = 2;
@@ -69,9 +69,27 @@ fn semantic_catalog_clr_type_roles_reuse_exact_native_arity_across_activations()
     assert_eq!(native_type_role(&second.plan, &ordinary, CLR_BASE_SLOT), Some("hub"));
     assert_eq!(native_type_role(&first.plan, &unsupported, CLR_BASE_SLOT), None);
     assert_eq!(native_type_role(&first.plan, &foreign, CLR_BASE_SLOT), None);
-    assert_ne!(first.plan.native_type_revision(CLR_BASE_SLOT), second.plan.native_type_revision(CLR_BASE_SLOT));
-    assert_eq!(first.plan.native_type_revision(crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT).unwrap().digest,
-        second.plan.native_type_revision(crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT).unwrap().digest);
+    assert_ne!(first.plan.clr_recipe_revision(CLR_BASE_SLOT), second.plan.clr_recipe_revision(CLR_BASE_SLOT));
+    assert_eq!(first.plan.clr_recipe_revision(crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT).unwrap().digest,
+        second.plan.clr_recipe_revision(crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT).unwrap().digest);
+    let mut ordinary = Sha256::new();
+    ordinary.update(b"clr-native-type-roles-v1");
+    for slot in [CLR_BASE_SLOT, crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT] {
+        ordinary.update(first.plan.clr_recipe_revision(slot).unwrap().digest);
+    }
+    let expected: [u8; 32] = ordinary.finalize().into();
+    assert_eq!(crate::dotnet_meta::semantic::native_role_digest(), expected);
+    #[cfg(feature = "angular")]
+    {
+        let mut enrolled = Sha256::new();
+        enrolled.update(b"clr-enrolled-type-roles-v1");
+        for (is_enrolled, slot) in [(1, CLR_BASE_SLOT), (0, crate::semantic_intelligence::catalog::CLR_ATTRIBUTE_SLOT)] {
+            enrolled.update([is_enrolled, 1]);
+            enrolled.update(first.plan.clr_recipe_revision(slot).unwrap().digest);
+        }
+        let expected: [u8; 32] = enrolled.finalize().into();
+        assert_eq!(crate::dotnet_meta::semantic::installed_clr_digest(true, false, false, false, Some(&first.plan)), expected);
+    }
     assert!(first.plan.resolve(CLR_TYPE_AUTHORITY, "Microsoft.AspNetCore.SignalR.Hub", CLR_BASE_SLOT,
         Output::NativeTypeClassification, |atom| if atom == &Atom::PackageExport { Evidence::Proved } else { Evidence::Unknown }).is_err());
     #[cfg(feature = "dotnet")]
@@ -133,6 +151,8 @@ fn semantic_catalog_clr_type_roles_reuse_exact_native_arity_across_activations()
                         csharp_authority: None,
                     }, None, |_| None, |_| Some(InstalledClrRolePlan {
                         scope: scope.clone(), base_enrolled: true, attribute_enrolled: false,
+                        entity_property_enrolled: false,
+                        written_invocation_enrolled: false,
                         plan, dependencies: vec![dependency.clone()],
                     }),
                 ).unwrap()

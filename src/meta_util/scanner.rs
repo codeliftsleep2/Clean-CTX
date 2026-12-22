@@ -1,18 +1,20 @@
 //! Depth-, delimiter-, string-, and comment-aware scanning primitives.
 
-/// Split `text` on `delim` (usually ',') at depth zero, respecting:
-/// - nested `()`, `[]`, `{}` groups
-/// - string literals ('...', "...", `...`) with escaped-quote handling
-/// - template-literal `${...}` interpolation
-///
-/// Returns trimmed, non-empty segments.
+/// Split into trimmed, non-empty top-level segments, respecting strings and nested groups.
 pub fn split_top_level(text: &str, delim: char) -> Vec<String> {
     let parts = split_top_level_borrowed(text, delim);
     parts.into_iter().map(str::to_owned).collect()
 }
 
-/// Borrow the same trimmed segments without copying the selected source.
 pub(crate) fn split_top_level_borrowed(text: &str, delim: char) -> Vec<&str> {
+    split_top_level_impl(text, delim, false)
+}
+/// Retain interior empty segments for positional selection.
+pub(crate) fn split_top_level_slots(text: &str, delim: char) -> Vec<&str> {
+    split_top_level_impl(text, delim, true)
+}
+
+fn split_top_level_impl(text: &str, delim: char, retain_empty: bool) -> Vec<&str> {
     let mut segments = Vec::new();
     let mut start = 0usize;
     let mut depth: i32 = 0;
@@ -32,9 +34,9 @@ pub(crate) fn split_top_level_borrowed(text: &str, delim: char) -> Vec<&str> {
                 skip_template(&mut chars, i);
             }
             c if c == delim && depth == 0 => {
-                let seg = text[start..i].trim();
-                if !seg.is_empty() {
-                    segments.push(seg);
+                let segment = text[start..i].trim();
+                if retain_empty || !segment.is_empty() {
+                    segments.push(segment);
                 }
                 start = i + delim.len_utf8();
             }
@@ -51,9 +53,7 @@ pub(crate) fn split_top_level_borrowed(text: &str, delim: char) -> Vec<&str> {
 /// Find the matching closing bracket for the bracket at `text[open_idx..]`.
 /// `open` must be `(`, `[`, or `{` and is the first char of `text`.
 ///
-/// Returns the byte index (relative to `text`) of the matching close bracket,
-/// or `None` if unbalanced.
-///
+/// Returns the matching bracket's byte index, or `None` if unbalanced.
 /// String-aware: parens/brackets inside string literals or template
 /// interpolations are ignored. Escaped quotes are handled.
 pub fn find_matching_brace(text: &str, open: char) -> Option<usize> {

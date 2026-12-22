@@ -25,7 +25,7 @@ pub fn extract_signalr(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
     let mut lines = Vec::new();
 
     // Detect Hub class
-    if !class_source.contains(super::detect::written_hub_base()) {
+    if !super::detect::written_hub_bases().iter().any(|base| class_source.contains(base.as_str())) {
         return None;
     }
 
@@ -57,12 +57,15 @@ pub fn extract_signalr(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
 
 /// Extract client interface from `Hub<T>` generic parameter.
 fn extract_client_interface(source: &str) -> Option<&str> {
-    let base = super::detect::written_hub_base();
-    let arguments = source
-        .match_indices(base)
-        .find_map(|(start, _)| source[start + base.len()..].strip_prefix('<'))?;
+    let bases = super::detect::written_hub_bases();
+    let (base, arguments) = source.match_indices(':').find_map(|(start, _)| {
+        bases.iter().find_map(|base| {
+            let arguments = source[start..].strip_prefix(base.as_str())?.strip_prefix('<')?;
+            Some((base, arguments))
+        })
+    })?;
     let (interface, _) = super::written_operands::type_list_tail(arguments)?;
-    let untyped = base.rsplit_once(' ')?.1;
+    let untyped = base.strip_prefix(": ")?;
     (!interface.is_empty() && interface != untyped).then_some(interface)
 }
 
@@ -94,6 +97,8 @@ pub(super) fn written_edge_methods(source: &str) -> impl Iterator<Item = &str> {
 fn extract_hub_methods(class_source: &str, _fidelity: Fidelity) -> Vec<String> {
     let mut methods = Vec::new();
     let profile = reference();
+    let client_target = std::cell::OnceCell::new();
+    let last_group_operation = std::cell::OnceCell::new();
     for (name, signature, parameters, rest) in written_public_signatures(class_source) {
         let Some((parameters, _)) = parameters.split_once(')') else {
             continue;
@@ -110,17 +115,22 @@ fn extract_hub_methods(class_source: &str, _fidelity: Fidelity) -> Vec<String> {
         })
         {
             methods.push(build_stream_line(name, stream_type));
-        } else if let Some(target) = detect_client_target(class_source) {
-            methods.push(build_hub_method_line(name, parameters, &target));
+        } else if let Some(target) = *client_target.get_or_init(|| detect_client_target(class_source)) {
+            methods.push(build_hub_method_line(name, parameters, target));
         }
-        methods.extend(extract_group_operations(rest));
+        let offset = class_source.len() - rest.len();
+        if last_group_operation.get_or_init(|| {
+            profile.group_operations.iter().filter_map(|pattern| class_source.rfind(*pattern)).max()
+        }).is_some_and(|last| last >= offset) {
+            methods.extend(extract_group_operation(rest, profile.groups));
+        }
         methods.extend(extract_user_operations(rest));
     }
     methods
 }
 
 /// Detect client invocation target (e.g., `Clients.All`, `Clients.Caller`, `Clients.User(id)`).
-fn detect_client_target(method_body: &str) -> Option<String> {
+fn detect_client_target(method_body: &str) -> Option<&str> {
     // Look for `Clients.` patterns
     if let Some((_, rest)) = method_body.split_once(reference().clients) {
 
@@ -128,7 +138,7 @@ fn detect_client_target(method_body: &str) -> Option<String> {
         let end = rest
             .find(|c: char| [';', '\n', '\r'].contains(&c))
             .unwrap_or(rest.len());
-        let target = rest[..end].trim().to_string();
+        let target = rest[..end].trim();
 
         if !target.is_empty() {
             return Some(target);
@@ -139,34 +149,19 @@ fn detect_client_target(method_body: &str) -> Option<String> {
 }
 
 /// Extract group management operations within a method.
-fn extract_group_operations(method_body: &str) -> Vec<String> {
-    let mut groups = Vec::new();
-
-    // Look for `Groups.AddToGroupAsync` or `Groups.RemoveFromGroupAsync`
-    let reference = reference();
-    if reference.group_operations.iter().any(|pattern| method_body.contains(*pattern))
-    {
-        // Extract group name (simplified)
-        if let Some((_, rest)) = method_body.split_once(reference.groups) {
-            if let Some(semicolon) = rest.find(';') {
-                let operation = rest[..semicolon].trim().to_string();
-                if let Some(group_name) = extract_group_name(&operation) {
-                    groups.push(build_group_line(&group_name));
-                }
-            }
-        }
-    }
-
-    groups
+fn extract_group_operation(method_body: &str, carrier: &str) -> Option<String> {
+    let (_, rest) = method_body.split_once(carrier)?;
+    let (operation, _) = rest.split_once(';')?;
+    extract_group_name(operation.trim()).map(build_group_line)
 }
 
 /// Extract group name from a Groups operation.
-fn extract_group_name(operation: &str) -> Option<String> {
+fn extract_group_name(operation: &str) -> Option<&str> {
     // Pattern: AddToGroupAsync(connectionId, "groupName")
     if let Some(pos) = operation.find("\"") {
         let rest = &operation[pos + 1..];
         if let Some(quote_end) = rest.find('"') {
-            return Some(rest[..quote_end].to_string());
+            return Some(&rest[..quote_end]);
         }
     }
 
@@ -174,17 +169,10 @@ fn extract_group_name(operation: &str) -> Option<String> {
 }
 
 /// Extract user targeting operations within a method.
-fn extract_user_operations(method_body: &str) -> Vec<String> {
-    let mut users = Vec::new();
-
-    // Look for `Clients.User(userId)`
-    if let Some((_, rest)) = method_body.split_once(reference().user)
-        && let Some((user_id, _)) = rest.split_once(')')
-    {
-        users.push(build_user_line(user_id.trim()));
-    }
-
-    users
+fn extract_user_operations(method_body: &str) -> Option<String> {
+    let (_, rest) = method_body.split_once(reference().user)?;
+    let (user_id, _) = rest.split_once(')')?;
+    Some(build_user_line(user_id.trim()))
 }
 
 /// Extract connection lifecycle events.

@@ -288,6 +288,7 @@ pub(crate) struct PrecomputedAngularEvidence<'a, 'operation> {
     pub initializers: Option<&'a [inject_evidence::ClassInitializerEvidence]>,
     pub forms: Option<form_shapes::FormShapeEvidence<'a, 'operation>>,
     pub typescript_tree: Option<&'a tree_sitter::Tree>,
+    pub invocations: Option<&'operation crate::ir::invocation_evidence::InvocationEvidenceView<'a>>,
     pub imports: Option<&'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'a>>,
     pub testing: Option<Option<testing::TestingShape>>,
 }
@@ -341,7 +342,7 @@ pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence<'a, 'operatio
     // Detect Signals independently — modern Angular components use
     // signal()/computed()/effect() without decorators.
     let signal_shape = if signals_enabled {
-        signals::extract_signal_shape_with_tree(source_code, precomputed.typescript_tree, precomputed.imports)
+        signals::extract_signal_shape_with_tree(source_code, precomputed.typescript_tree, precomputed.imports, precomputed.invocations)
     } else {
         None
     };

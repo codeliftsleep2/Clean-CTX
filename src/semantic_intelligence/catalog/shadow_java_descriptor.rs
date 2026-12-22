@@ -16,6 +16,32 @@ pub(super) fn field_descriptor_valid(descriptor: &str) -> bool {
     descriptor_field(descriptor) == Some("")
 }
 
+/// Match a parser-owned display head and array rank to an independently
+/// attributed compiler descriptor. Generic arguments are written evidence.
+#[cfg(feature = "spring_boot")]
+pub(crate) fn field_display_matches(descriptor: &str, head: &str, rank: usize) -> bool {
+    let element = descriptor.trim_start_matches('[');
+    if descriptor.len() - element.len() != rank {
+        return false;
+    }
+    if descriptor_field(element) != Some("") {
+        return false;
+    }
+    if let Some(binary) = element.strip_prefix('L').and_then(|name| name.strip_suffix(';')) {
+        if binary.rsplit('/').next() == Some(head) {
+            return true;
+        }
+        let Some(start) = binary.len().checked_sub(head.len()) else { return false };
+        let binary = binary.as_bytes();
+        return (start == 0 || matches!(binary[start - 1], b'/' | b'$'))
+            && binary[start..].iter().copied().zip(head.bytes()).all(|(actual, written)| {
+                let actual = if matches!(actual, b'/' | b'$') { b'.' } else { actual };
+                actual == written
+            });
+    }
+    descriptor_parameter_matches(element, head)
+}
+
 fn descriptor_parameter_matches(mut field: &str, mut erased: &str) -> bool {
     while let Some(element) = field.strip_prefix('[') {
         let Some(erased_element) = erased.strip_suffix("[]") else {

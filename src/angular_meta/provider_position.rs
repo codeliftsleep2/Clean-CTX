@@ -10,7 +10,7 @@ use crate::layers::meta::semantic::{EntityRef, SemanticRelation};
 #[path = "provider_position_evidence.rs"]
 pub(crate) mod evidence;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Position {
     Ordinary,
     View,
@@ -29,6 +29,7 @@ enum OwnerRole {
 struct PositionDefinition {
     field: &'static str,
     owners: Vec<OwnerRole>,
+    relation: SemanticRelation,
 }
 
 #[derive(serde::Deserialize)]
@@ -47,6 +48,13 @@ impl Position {
                     .expect("valid Angular provider position definitions");
             assert!(!positions.ordinary.field.is_empty() && !positions.view.field.is_empty());
             assert_ne!(positions.ordinary.field, positions.view.field);
+            assert_ne!(positions.ordinary.relation, positions.view.relation);
+            assert!([positions.ordinary.relation, positions.view.relation]
+                .iter()
+                .all(|relation| matches!(
+                    relation,
+                    SemanticRelation::RegistersProvider | SemanticRelation::RegistersViewProvider
+                )));
             positions
         });
         match self {
@@ -59,10 +67,14 @@ impl Position {
         self.definition().field
     }
     pub(super) fn relation(self) -> SemanticRelation {
-        match self {
-            Self::Ordinary => SemanticRelation::RegistersProvider,
-            Self::View => SemanticRelation::RegistersViewProvider,
-        }
+        self.definition().relation
+    }
+
+    #[cfg(feature = "angular")]
+    fn from_relation(relation: SemanticRelation) -> Option<Self> {
+        [Self::Ordinary, Self::View]
+            .into_iter()
+            .find(|position| position.relation() == relation)
     }
     /// Exact Angular owner identity and position policy, shared by every consumer.
     pub(super) fn owner_type(
@@ -94,50 +106,6 @@ impl Position {
         };
         self.definition().owners.contains(&role)
     }
-}
-
-/// Replay one exact position/terminal path, never an endpoint cross-product.
-pub(super) fn registration_token(
-    authority: &TypeScriptAuthority,
-    name: &str,
-    start: usize,
-    end: usize,
-    position: Position,
-) -> Option<EntityRef> {
-    let (owner, array) =
-        super::string_token_authority::provider_array_at(authority, name, position)?;
-    if owner.source != authority.source
-        || owner.source_hash != authority.source_hash
-        || array.end > owner.end
-    {
-        return None;
-    }
-    let entry = super::provider_composition::entry_at(
-        authority,
-        array,
-        position.owner_type(authority, owner).is_some(),
-        start,
-        end,
-    )?;
-    registration_entry(
-        authority,
-        (&owner.source, &owner.source_hash),
-        super::provider_composition::Entry {
-            source: &authority.source,
-            hash: &authority.source_hash,
-            facet: entry,
-            crossed: false,
-        },
-    )
-}
-
-pub(super) fn registration_entry(
-    authority: &TypeScriptAuthority,
-    owner: (&std::path::Path, &str),
-    occurrence: super::provider_composition::Entry<'_>,
-) -> Option<EntityRef> {
-    let selected = super::provider_pair_authority::select_provider(occurrence.facet)?;
-    registration_selected(authority, owner, occurrence, selected).map(|(token, _)| token)
 }
 
 /// Preserve the independently qualified registration and, when established,
@@ -188,20 +156,19 @@ pub(super) fn registration_selected(
 }
 
 #[cfg(feature = "angular")]
-pub(crate) fn admits_registration(
-    authority: &TypeScriptAuthority,
+pub(crate) fn admits_registration<'a>(
+    authority: &'a TypeScriptAuthority,
     edge: &SemanticEdge,
     imported_projection: &mut Option<Vec<SemanticEdge>>,
+    local: &mut super::provider_pair_authority::LocalPairReplay<'a>,
 ) -> bool {
-    let position = match edge.relation {
-        SemanticRelation::RegistersViewProvider => Position::View,
-        SemanticRelation::RegistersProvider => Position::Ordinary,
-        _ => return false,
+    let Some(position) = Position::from_relation(edge.relation) else {
+        return false;
     };
     if edge.layer != "angular" {
         return false;
     }
-    let Some((owner, array)) =
+    let Some((owner, _)) =
         super::string_token_authority::provider_array_at(authority, &edge.subject.name, position)
     else {
         return false;
@@ -224,14 +191,7 @@ pub(crate) fn admits_registration(
         imported_projection
             .get_or_insert_with(|| super::provider_imported::project_admission(authority)),
         edge,
-    ) || super::provider_composition::entries(
-        authority,
-        array,
-        position.owner_type(authority, owner).is_some(),
-    )
-    .iter()
-    .any(|entry| {
-        registration_token(authority, &owner.name, entry.start, entry.end, position)
-            .is_some_and(|token| same(&token, &edge.object))
+    ) || local.at(authority, &owner.name, position).is_some_and(|selected| {
+        selected.registrations(authority, None).any(|(token, _)| same(token, &edge.object))
     })
 }

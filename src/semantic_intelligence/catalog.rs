@@ -17,13 +17,17 @@ use crate::semantic_intelligence::{
     candidates::{CandidateIndex, EstablishedClaim},
     recognition::Evidence,
 };
-pub(crate) use model::{Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, MEMBER_RELATIONSHIP_SLOT, MemberRecipe, Output, Package};
+pub(crate) use model::{Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, CLR_ENTITY_PROPERTY_SLOT, CLR_WRITTEN_INVOCATION_SLOT, MEMBER_RELATIONSHIP_SLOT, MemberRecipe, Output, Package};
 #[cfg(feature = "angular")]
 pub(crate) use model::RouteGuardRole;
 #[cfg(feature = "csharp")]
-pub(crate) use model::{AttributeRole, BaseRole, CLR_TYPE_AUTHORITY};
+pub(crate) use model::{AttributeRole, BaseRole, CLR_TYPE_AUTHORITY, CLR_WRITTEN_AUTHORITY, PropertyRecipe};
+#[cfg(feature = "csharp")]
+pub(crate) use model::WrittenGenericRecipe;
 #[cfg(any(test, all(feature = "angular", feature = "spring_boot")))]
 pub(crate) use model::{Cardinality, Definition, Descriptor, Endpoint};
+#[cfg(all(feature = "angular", feature = "spring_boot"))]
+pub(crate) use model::HttpRoutePolicy;
 use compile::{compile_package, index_definition_revisions};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -57,6 +61,12 @@ type EndpointSlots = BTreeMap<
 
 #[derive(Default)]
 struct ProjectionDefinitions {
+    #[cfg(feature = "csharp")]
+    written_generic_recipes: BTreeMap<String, WrittenGenericRecipe>,
+    #[cfg(feature = "csharp")]
+    property_recipes: BTreeMap<String, PropertyRecipe>,
+    #[cfg(feature = "csharp")]
+    property_demands: crate::ir::csharp_resolution::PropertyArgumentDemands,
     recipes: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     targets: BTreeMap<String, crate::layers::meta::http::EndpointRecipeTarget>,
     members: BTreeMap<String, MemberRecipe>,
@@ -65,9 +75,15 @@ struct ProjectionDefinitions {
 }
 
 pub(crate) struct Plan<Claim> {
+    #[cfg(feature = "csharp")]
+    written_generic_recipes: BTreeMap<String, WrittenGenericRecipe>,
     packages: BTreeMap<String, Index<Claim>>,
     outputs: BTreeMap<String, Output>,
     definition_revisions: BTreeMap<String, ClassificationRevision>,
+    #[cfg(feature = "csharp")]
+    property_recipes: BTreeMap<String, PropertyRecipe>,
+    #[cfg(feature = "csharp")]
+    property_demands: crate::ir::csharp_resolution::PropertyArgumentDemands,
     #[cfg(any(feature = "typescript", test))]
     member_recipes: BTreeMap<String, MemberRecipe>,
     #[cfg(all(feature = "angular", feature = "spring_boot"))]
@@ -84,7 +100,7 @@ pub(crate) struct Plan<Claim> {
     http_endpoints: EndpointSlots,
     #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
     http_endpoint_demands: EndpointDemands,
-    #[cfg(all(feature = "angular", feature = "csharp"))]
+    #[cfg(all(feature = "angular", any(feature = "csharp", feature = "spring_boot")))]
     http_methods: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_domains: BTreeMap<u64, model::HttpRoutePolicy>,
@@ -117,11 +133,21 @@ fn identifier(value: &str) -> bool {
 impl<Claim: Eq> Plan<Claim> {
     #[cfg(all(feature = "angular", feature = "spring_boot"))]
     pub(crate) fn has_jvm_annotation_roles(&self) -> bool {
-        self.outputs.values().any(|output| matches!(output, Output::JvmAnnotationClassification(_)))
+        use crate::semantic_intelligence::JvmAnnotationTarget::{Type, Method, Field};
+        [Type, Method, Field].into_iter().any(|target| self.jvm_role_revision(target).is_some())
     }
     #[cfg(all(feature = "angular", feature = "spring_boot"))]
     pub(crate) fn jvm_role_recipe(&self, claim: &str) -> Option<&crate::spring_meta::annotations::JvmRoleRecipe> {
         self.jvm_roles.get(claim)
+    }
+
+    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    pub(crate) fn jvm_role_revision(
+        &self,
+        target: crate::semantic_intelligence::JvmAnnotationTarget,
+    ) -> Option<ClassificationRevision> {
+        let slot = crate::spring_meta::annotations::native_role_slot(target);
+        self.definition_revision(slot, Output::JvmAnnotationClassification(target))
     }
     #[cfg(feature = "angular")]
     pub(crate) fn has_http_slots(&self) -> bool {
@@ -178,7 +204,7 @@ impl<Claim: Eq> Plan<Claim> {
             )?;
         }
         if outputs.values().any(|output| match output {
-            Output::Classification | Output::NativeTypeClassification | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) => false,
+            Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) => false,
             Output::HttpConsumerToEndpoint(http) => {
                 !http_domains.contains_key(&http.domain_revision)
             }
@@ -230,9 +256,15 @@ impl<Claim: Eq> Plan<Claim> {
         let mvc_action_digests =
             endpoints.mvc_action_digests(&http_domains, &outputs, &definition_revisions)?;
         Ok(Self {
+            #[cfg(feature = "csharp")]
+            written_generic_recipes: endpoints.written_generic_recipes,
             packages,
             outputs,
             definition_revisions,
+            #[cfg(feature = "csharp")]
+            property_recipes: endpoints.property_recipes,
+            #[cfg(feature = "csharp")]
+            property_demands: endpoints.property_demands,
             #[cfg(any(feature = "typescript", test))]
             member_recipes: endpoints.members,
             #[cfg(all(feature = "angular", feature = "spring_boot"))]
@@ -249,7 +281,7 @@ impl<Claim: Eq> Plan<Claim> {
             http_endpoints,
             #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
             http_endpoint_demands,
-            #[cfg(all(feature = "angular", feature = "csharp"))]
+            #[cfg(all(feature = "angular", any(feature = "csharp", feature = "spring_boot")))]
             http_methods: endpoints.recipes,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_domains,
@@ -335,7 +367,7 @@ impl<Claim: Eq> Plan<Claim> {
             .map(move |slot| (slot.as_str(), self.outputs[slot]))
     }
 
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     pub(crate) fn contains_slot(&self, package: &str, export: &str, slot: &str) -> bool {
         self.packages
             .get(package)
@@ -349,25 +381,21 @@ impl<Claim: Eq> Plan<Claim> {
 
     #[cfg(feature = "typescript")]
     pub(crate) fn classification_revision(&self, slot: &str) -> Option<ClassificationRevision> {
-        (self.outputs.get(slot) == Some(&Output::Classification))
-            .then(|| self.definition_revisions.get(slot).copied())
-            .flatten()
+        self.definition_revision(slot, Output::Classification)
+    }
+
+    fn definition_revision(&self, slot: &str, output: Output) -> Option<ClassificationRevision> {
+        (self.outputs.get(slot) == Some(&output)).then(|| self.definition_revisions.get(slot).copied()).flatten()
     }
 
     #[cfg(feature = "angular")]
     pub(crate) fn member_revision(&self) -> Option<ClassificationRevision> {
-        let slot = MEMBER_RELATIONSHIP_SLOT;
-        (self.outputs.get(slot) == Some(&Output::MemberRelationships))
-            .then(|| self.definition_revisions.get(slot).copied())
-            .flatten()
+        self.definition_revision(MEMBER_RELATIONSHIP_SLOT, Output::MemberRelationships)
     }
 
     #[cfg(feature = "angular")]
     pub(crate) fn route_guard_revision(&self, role: RouteGuardRole) -> Option<ClassificationRevision> {
-        let slot = role.slot();
-        (self.outputs.get(slot) == Some(&Output::RouteGuardMembership(role)))
-            .then(|| self.definition_revisions.get(slot).copied())
-            .flatten()
+        self.definition_revision(role.slot(), Output::RouteGuardMembership(role))
     }
 
     #[cfg(feature = "angular")]
@@ -388,10 +416,25 @@ impl<Claim: Eq> Plan<Claim> {
     }
 
     #[cfg(feature = "csharp")]
-    pub(crate) fn native_type_revision(&self, slot: &str) -> Option<ClassificationRevision> {
-        (self.outputs.get(slot) == Some(&Output::NativeTypeClassification))
+    pub(crate) fn clr_recipe_revision(&self, slot: &str) -> Option<ClassificationRevision> {
+        self.outputs.get(slot).is_some_and(|output| output.requires_native_type_identity() || *output == Output::WrittenGenericInvocation)
             .then(|| self.definition_revisions.get(slot).copied())
             .flatten()
+    }
+
+    #[cfg(feature = "csharp")]
+    pub(crate) fn written_generic_recipe(&self, claim: &str) -> Option<&WrittenGenericRecipe> {
+        self.written_generic_recipes.get(claim)
+    }
+
+    #[cfg(feature = "csharp")]
+    pub(crate) fn property_recipe(&self, claim: &str) -> Option<&PropertyRecipe> {
+        self.property_recipes.get(claim)
+    }
+
+    #[cfg(feature = "csharp")]
+    pub(crate) fn property_demands(&self) -> &crate::ir::csharp_resolution::PropertyArgumentDemands {
+        &self.property_demands
     }
 
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -436,8 +479,10 @@ impl<Claim: Eq> Plan<Claim> {
             return Err(Refusal::MissingProof);
         }
         let index = self.packages.get(package).ok_or(Refusal::MissingProof)?;
-        let required = if output == Output::NativeTypeClassification {
+        let required = if output.requires_native_type_identity() {
             Atom::NativeTypeIdentity
+        } else if output == Output::WrittenGenericInvocation {
+            Atom::WrittenInvocationIdentity
         } else {
             Atom::PackageExport
         };
@@ -485,27 +530,11 @@ fn index_endpoint_demands(
     demands
 }
 
-impl Plan<String> {
-    /// Evaluate written compatibility without establishing a native export.
-    /// Any rule that requires native evidence stays unknown.
-    #[cfg(feature = "typescript")]
-    pub(crate) fn written_member_recipe(
-        &self,
-        package: &str,
-        export: &str,
-    ) -> Option<&MemberRecipe> {
-        let slot = MEMBER_RELATIONSHIP_SLOT;
-        if self.outputs.get(slot) != Some(&Output::MemberRelationships) {
-            return None;
-        }
-        let resolved = self
-            .packages
-            .get(package)?
-            .resolve_unique(export, slot, || Ok(|_: &Atom| Evidence::Unknown))
-            .ok()?;
-        self.member_recipe(&resolved.primary.claim)
-    }
+#[cfg(feature = "typescript")]
+#[path = "catalog/written_recipes.rs"]
+mod written_recipes;
 
+impl Plan<String> {
     #[cfg(any(feature = "typescript", test))]
     pub(crate) fn member_recipe(&self, claim: &str) -> Option<&MemberRecipe> {
         self.member_recipes.get(claim)

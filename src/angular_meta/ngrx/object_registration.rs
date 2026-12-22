@@ -7,22 +7,17 @@ use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 pub(crate) const MAP_LAYER: &str = "ngrx-reducer-map-registration-evidence";
 pub(crate) const MAP_ENTITY_TYPE: &str = "ObjectMap";
 
+#[cfg(all(test, feature = "angular"))]
 pub(crate) fn evidence(source_id: &str, source: &str) -> Vec<SemanticEdge> {
     parse(source).map_or_else(Vec::new, |tree| {
-        evidence_in_tree(source_id, source, tree.root_node(), None)
+        let root = tree.root_node();
+        let imports = ValueImportIndex::new(source_id, source, root);
+        registrations(source_id, source, root, &imports)
     })
 }
 
-pub(super) fn evidence_in_tree(
-    source_id: &str,
-    source: &str,
-    root: tree_sitter::Node<'_>,
-    shared: Option<&ValueImportIndex<'_, '_>>,
-) -> Vec<SemanticEdge> {
-    let local = ValueImportIndex::new(source_id, source, root);
-    let imports = shared
-        .filter(|imports| imports.matches_owner(source_id, source, root))
-        .unwrap_or(&local);
+#[cfg(all(test, feature = "angular"))]
+fn registrations(source_id: &str, source: &str, root: tree_sitter::Node<'_>, imports: &ValueImportIndex<'_, '_>) -> Vec<SemanticEdge> {
     let mut output = Vec::new();
     walk_calls(root, &mut |call| {
         output.extend(registration(call, source_id, source, root, imports));
@@ -30,46 +25,50 @@ pub(super) fn evidence_in_tree(
     output
 }
 
-pub(crate) fn hydration_terms(source_id: &str, source: &str) -> Vec<String> {
+pub(crate) fn collect_registrations(
+    source_id: &str,
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    imports: &ValueImportIndex<'_, '_>,
+) -> Vec<ResolvedValue> {
+    let mut registrations = Vec::new();
+    walk_calls(root, &mut |call| {
+        registrations.extend(
+            resolve_registration(call, source_id, source, root, imports)
+                .map(|(_, _, value)| value),
+        );
+    });
+    registrations
+}
+
+pub(super) fn hydration_terms(source_id: &str, registrations: &[ResolvedValue]) -> Vec<String> {
     let mut terms = vec![super::factory_profile::store_registration().to_owned()];
-    if let Some(tree) = parse(source) {
-        let root = tree.root_node();
-        let imports = ValueImportIndex::new(source_id, source, root);
-        walk_calls(root, &mut |call| {
-            if let Some((_, _, argument)) = registration_call(call, source, &imports)
-                && let Some(resolved) = resolve_value(source_id, source, root, argument, &imports)
-            {
-                terms.push(resolved.name.clone());
-                if let Some(path) = resolve_relative_path(source_id, &resolved.module)
-                    && let Ok(map_source) = std::fs::read_to_string(path)
-                {
-                    terms.extend(
-                        crate::ir::typescript_object_members::referenced_value_names(&map_source),
-                    );
-                }
-            }
-        });
+    let mut paths = std::collections::HashSet::new();
+    for resolved in registrations {
+        terms.push(resolved.name.clone());
+        if let Some(path) = resolve_relative_path(source_id, &resolved.module)
+            && paths.insert(path.clone())
+            && let Ok(map_source) = std::fs::read_to_string(path)
+        {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|counts| {
+                counts.ngrx_hydration_map_scans += 1;
+            });
+            terms.extend(crate::ir::typescript_object_members::referenced_value_names(&map_source));
+        }
     }
-    terms.sort();
-    terms.dedup();
     terms
 }
 
-pub(crate) fn has_registration(source_id: &str, source: &str) -> bool {
-    evidence(source_id, source).into_iter().next().is_some()
-}
-
-fn registration(
+pub(super) fn registration(
     call: tree_sitter::Node<'_>,
     source_id: &str,
     source: &str,
     root: tree_sitter::Node<'_>,
     imports: &ValueImportIndex<'_, '_>,
 ) -> Vec<SemanticEdge> {
-    let Some((api, recipe, argument)) = registration_call(call, source, imports) else {
-        return Vec::new();
-    };
-    let Some(resolved) = resolve_value(source_id, source, root, argument, imports) else {
+    let Some((api, recipe, resolved)) = resolve_registration(call, source_id, source, root, imports)
+    else {
         return Vec::new();
     };
     let mut kinds = vec![(MAP_ENTITY_TYPE, MAP_LAYER, "typescript")];
@@ -95,6 +94,17 @@ fn registration(
             call_evidence: None,
         })
         .collect()
+}
+
+fn resolve_registration<'source>(
+    call: tree_sitter::Node<'_>,
+    source_id: &str,
+    source: &'source str,
+    root: tree_sitter::Node<'_>,
+    imports: &ValueImportIndex<'_, '_>,
+) -> Option<(&'source str, super::factory_profile::Registration, ResolvedValue)> {
+    let (api, recipe, argument) = registration_call(call, source, imports)?;
+    Some((api, recipe, resolve_value(source_id, source, root, argument, imports)?))
 }
 
 fn registration_call<'tree, 'source>(
@@ -136,7 +146,7 @@ fn registration_call<'tree, 'source>(
     (argument.kind() == "identifier").then_some((api, recipe, argument))
 }
 
-struct ResolvedValue {
+pub(crate) struct ResolvedValue {
     name: String,
     module: String,
     declaration: Option<SourceSpan>,
@@ -167,7 +177,7 @@ fn resolve_value(
     })
 }
 
-fn parse(source: &str) -> Option<tree_sitter::Tree> {
+pub(crate) fn parse(source: &str) -> Option<tree_sitter::Tree> {
     let language = crate::compression::language::safe_typescript_language()?;
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).ok()?;

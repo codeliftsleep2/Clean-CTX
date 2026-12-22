@@ -28,6 +28,94 @@ fn render(source: &str, fidelity: Fidelity) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(feature = "typescript")]
+#[test]
+fn issue_192_reactive_forms_spread_after_group_operand_preserves_fields() {
+    let source = "import { FormGroup, FormControl } from '@angular/forms';\n\
+        const refused = new FormGroup(...options, { hidden: new FormControl('') });\n\
+        const established = new FormGroup(/* fields */ { visible: new FormControl('') }, ...options);";
+    let output = render(source, Fidelity::High);
+    assert!(output.contains("Φform:established ctrls=[visible]"), "{output}");
+    assert!(!output.contains("hidden"), "{output}");
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn issue_192_reactive_forms_validator_operands_end_at_spread() {
+    let source = "import { FormControl, Validators } from '@angular/forms';\n\
+        const refused = new FormControl(...options, Validators.email);\n\
+        const established = new FormControl('', /* operand */ Validators.required, ...options);";
+    let output = render(source, Fidelity::High);
+    assert!(output.contains("Φvalidator:established → [required]"), "{output}");
+    assert!(!output.contains("Φvalidator:refused"), "{output}");
+    let written_source = source.replace("/* operand */ ", "");
+    let regions = crate::meta_util::LexicalRegions::new(&written_source);
+    let written = super::extract_with_root(&written_source, &regions, None, None)
+        .unwrap().render(Fidelity::High);
+    assert!(written.contains("Φvalidator:established"), "{written}");
+    assert!(!written.contains("Φvalidator:refused"), "{written}");
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn issue_192_reactive_forms_tuple_validators_preserve_elisions() {
+    let source = "import { FormGroup, Validators } from '@angular/forms';\n\
+        const form = new FormGroup({ visible: [, Validators.required, ...rest],\n\
+            refused: [...rest, Validators.email] });";
+    let output = render(source, Fidelity::High);
+    assert!(output.contains("Φvalidator:visible → [required]"), "{output}");
+    assert!(!output.contains("Φvalidator:refused"), "{output}");
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let written = super::extract_with_root(source, &regions, None, None)
+        .unwrap().render(Fidelity::High);
+    assert_eq!(written, output);
+}
+
+#[test]
+fn issue_192_reactive_validators_require_complete_operands() {
+    let source = "import { FormGroup, FormControl, Validators } from '@angular/forms';\n\
+        form = new FormGroup({ tuple: ['', Validators.email].concat(extra),\n\
+            array: new FormControl('', [Validators.email].concat(extra)),\n\
+            composed: new FormControl('', Validators.compose([Validators.email]) || fallback),\n\
+            exact: new FormControl('', [Validators.required]) });";
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let written = super::extract_with_root(source, &regions, None, None)
+        .unwrap()
+        .render(Fidelity::High);
+    assert!(written.contains("Φvalidator:exact → [required]"), "{written}");
+    assert!(!written.contains("→ [email]"), "{written}");
+    #[cfg(feature = "typescript")]
+    assert_eq!(render(source, Fidelity::High), written);
+}
+
+#[test]
+fn issue_192_written_form_array_uses_only_its_elements_argument() {
+    let source = "import { FormArray, FormGroup } from '@angular/forms';\n\
+        items = new FormArray([new FormGroup({ visible: [''] }), wrap(new FormGroup({ wrapped: [''] }))],\n\
+            new FormGroup({ hidden: [''] }));";
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let output = super::extract_with_root(source, &regions, None, None)
+        .unwrap().render(Fidelity::High);
+    assert!(output.contains("Φarray:items ctrls=[visible]"), "{output}");
+    assert!(!output.contains("hidden"), "{output}");
+    assert!(!output.contains("wrapped"), "{output}");
+    #[cfg(feature = "typescript")]
+    assert_eq!(render(source, Fidelity::High), output);
+}
+
+#[test]
+fn issue_192_written_form_group_refuses_competing_fields_only() {
+    let source = "import { FormGroup } from '@angular/forms';\n\
+        form = new FormGroup({ first: [''], competing: [''], 'competing': [''], last: cond ? 'a' : 'b' });";
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let output = super::extract_with_root(source, &regions, None, None)
+        .unwrap().render(Fidelity::High);
+    assert!(output.contains("ctrls=[first,last]"), "{output}");
+    assert!(!output.contains("competing"), "{output}");
+    #[cfg(feature = "typescript")]
+    assert_eq!(render(source, Fidelity::High), output);
+}
+
 fn builder_source(body: &str) -> String {
     format!(
         "import {{ FormBuilder, Validators }} from '@angular/forms';\n\
@@ -356,6 +444,8 @@ fn marker_vocabulary_implements_shared_phi_contract() {
     use crate::angular_meta::phi::PhiMarker;
     assert_eq!(ReactiveFormKind::Form.marker_prefix(), "Φform:");
     assert_eq!(expand_phi("Φarray"), Some("FormArray"));
+    assert_eq!(expand_phi("Φform"), Some("FormGroup"));
+    assert_eq!(expand_phi("Φcontrol"), Some("FormControl"));
 }
 
 #[test]

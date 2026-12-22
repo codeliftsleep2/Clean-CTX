@@ -138,6 +138,8 @@ impl SemanticCompilationArtifact {
                 source,
                 #[cfg(feature = "spring_boot")]
                 &semantic_edges,
+                #[cfg(feature = "spring_boot")]
+                &std::mem::take(&mut compiler.java_metadata),
             );
         }
 
@@ -382,10 +384,10 @@ impl SemanticCompilationArtifact {
     }
 
     #[cfg(feature = "csharp")]
-    pub(crate) fn project_exact_csharp_calls(
+    fn project_exact_csharp_calls(
         &self,
         authority: &[crate::ir::csharp_exact_calls::Declaration],
-    ) -> Result<Vec<SemanticEdge>, String> {
+    ) -> Result<(Vec<SemanticEdge>, crate::ir::invocation_evidence::InvocationEvidenceView<'_>), String> {
         let Some(evidence) = self.invocation_evidence.as_ref() else {
             return Err(format!(
                 "C# artifact lacks structured invocation evidence: {}",
@@ -418,7 +420,7 @@ impl SemanticCompilationArtifact {
             &self.identity.canonical_owner,
             authority,
         ));
-        Ok(edges)
+        Ok((edges, evidence))
     }
 
     #[cfg(all(feature = "csharp", test))]
@@ -468,7 +470,7 @@ impl SemanticCompilationArtifact {
     ) -> Result<Vec<SemanticEdge>, String> {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|s| s.artifact_projection_owners += 1);
-        let mut edges = self.project_exact_csharp_calls(authority)?;
+        let (mut edges, invocations) = self.project_exact_csharp_calls(authority)?;
         edges.retain(|edge| {
             if edge.subject.domain != "dotnet" {
                 return true;
@@ -505,12 +507,11 @@ impl SemanticCompilationArtifact {
                 self.canonical_owner(),
             ),
         );
-        edges.extend(
-            crate::dotnet_meta::semantic::project_resolved_automapper_edges(
-                roles,
-                self.canonical_owner(),
-            ),
+        let mappings = crate::dotnet_meta::semantic::project_resolved_automapper_edges(
+            roles, self.canonical_owner(),
         );
+        crate::dotnet_meta::semantic::trace_written_mapping_operands(roles, &invocations, &mappings);
+        edges.extend(mappings);
         edges.extend(
             crate::dotnet_meta::semantic::project_resolved_signalr_edges(
                 roles,

@@ -21,7 +21,7 @@ pub(super) mod aspnet_http_profile;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
 #[cfg(feature = "csharp")]
-mod known_types;
+pub(super) mod known_types;
 #[cfg(feature = "csharp")]
 pub(crate) use known_types::{known_csharp_type_identities, native_role_digest};
 #[cfg(feature = "csharp")]
@@ -30,7 +30,13 @@ use known_types::BaseRole;
 #[cfg(feature = "csharp")]
 mod role_decisions;
 #[cfg(feature = "csharp")]
-pub(crate) use role_decisions::RoleDecisions;
+mod property_relationships;
+#[cfg(feature = "csharp")]
+mod written_invocations;
+#[cfg(feature = "csharp")]
+pub(crate) use written_invocations::trace_written_mapping_operands;
+#[cfg(feature = "csharp")]
+pub(crate) use role_decisions::{RoleDecisions, embedded_property_demand};
 #[cfg(all(feature = "csharp", feature = "angular"))]
 pub(crate) use role_decisions::{InstalledClrRolePlan, installed_clr_digest};
 #[cfg(all(test, feature = "csharp"))]
@@ -75,7 +81,7 @@ pub(crate) fn project_resolved_mstest_edges(
 pub(crate) fn is_resolved_dbcontext(
     class: &crate::ir::csharp_resolution::CSharpResolvedClass,
 ) -> bool {
-    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).base() == Some(BaseRole::DbContext)
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan()), None).base() == Some(BaseRole::DbContext)
 }
 
 #[cfg(feature = "csharp")]
@@ -99,6 +105,7 @@ pub(crate) fn project_resolved_dbcontext_edges(
             })
     }) {
         edges.push(dbcontext_role(&class.native.owner, Some(file)));
+        let entity_start = edges.len();
         for part in class.native.raw_parts.iter().filter(|part| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[0] += 1);
@@ -114,23 +121,28 @@ pub(crate) fn project_resolved_dbcontext_edges(
                     }),
             );
         }
+        if tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE)
+            && classes.entity_property_plan.is_some()
+        {
+            property_relationships::trace_parity(classes, class, file, &edges[entity_start..]);
+        }
     }
     edges
 }
 
 #[cfg(all(test, feature = "csharp"))]
 fn is_resolved_automapper_profile(class: &crate::ir::csharp_resolution::CSharpResolvedClass) -> bool {
-    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).base() == Some(BaseRole::MappingProfile)
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan()), None).base() == Some(BaseRole::MappingProfile)
 }
 
 #[cfg(all(test, feature = "csharp"))]
 fn is_resolved_signalr_hub(class: &crate::ir::csharp_resolution::CSharpResolvedClass) -> bool {
-    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).base() == Some(BaseRole::Hub)
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan()), None).base() == Some(BaseRole::Hub)
 }
 
 #[cfg(all(test, feature = "csharp"))]
 pub(crate) fn is_resolved_aspnet_controller(class: &crate::ir::csharp_resolution::CSharpResolvedClass) -> bool {
-    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan())).is_controller()
+    ClassRoleDecision::new(class, Some(known_types::plan()), Some(known_types::plan()), None).is_controller()
 }
 
 #[cfg(feature = "csharp")]
@@ -265,24 +277,12 @@ pub(crate) fn project_resolved_automapper_edges(
             part.file == file
         }) {
             for (source, destination) in super::automapper::written_mappings(&part.source) {
-                let mut source_entity = EntityRef::new("dotnet", "Entity", source);
-                source_entity.file = Some(file.to_string());
-                edges.push(SemanticEdge {
-                    relation: SemanticRelation::MapsFrom,
-                    subject: profile.clone(),
-                    object: source_entity,
-                    layer: "dotnet",
-                    call_evidence: None,
-                });
-                let mut destination_entity = EntityRef::new("dotnet", "Entity", destination);
-                destination_entity.file = Some(file.to_string());
-                edges.push(SemanticEdge {
-                    relation: SemanticRelation::MapsTo,
-                    subject: profile.clone(),
-                    object: destination_entity,
-                    layer: "dotnet",
-                    call_evidence: None,
-                });
+                edges.push(written_invocations::mapping_edge(
+                    profile.clone(), SemanticRelation::MapsFrom, source, file,
+                ));
+                edges.push(written_invocations::mapping_edge(
+                    profile.clone(), SemanticRelation::MapsTo, destination, file,
+                ));
             }
         }
     }

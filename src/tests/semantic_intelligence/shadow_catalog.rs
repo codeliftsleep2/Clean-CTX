@@ -2,6 +2,70 @@ use super::*;
 use crate::semantic_intelligence::catalog::builtin_roles;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+
+#[cfg(feature = "spring_boot")]
+#[test]
+fn issue_192_jvm_role_reload_preserves_enrollment_after_descriptor_removal() {
+    use crate::semantic_intelligence::{catalog::Output, JvmAnnotationTarget};
+    let home = tempfile::tempdir().unwrap();
+    let workspace = home.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let owner = workspace.join("Service.java");
+    std::fs::write(&owner, "class Service {}").unwrap();
+    let profile = home.path().join("profile.json");
+    let package = home.path().join("package.json");
+    let ticket = home.path().join("ticket");
+    let target = JvmAnnotationTarget::Type;
+    let mut initial = builtin_roles("spring", "example:spring", "spring:annotation-type", &[("api.Service", "\"service\"")]);
+    initial.descriptors[0].output = Output::JvmAnnotationClassification(target);
+    let mut successor = builtin_roles("spring", "example:spring", "spring:other", &[("api.Service", "other")]);
+    successor.revision = 2;
+    let old = Revision { namespace: "spring".into(), revision: 1 };
+    let new = Revision { namespace: "spring".into(), revision: 2 };
+    let old_bytes = serde_json::to_vec(&initial).unwrap();
+    let new_bytes = serde_json::to_vec(&successor).unwrap();
+    let old_hash: [u8; 32] = Sha256::digest(&old_bytes).into();
+    let new_hash: [u8; 32] = Sha256::digest(&new_bytes).into();
+    let write = |revision: &Revision, bytes: &[u8]| {
+        let config = json!({
+            "schema": 1, "workspace": workspace, "database": home.path().join("catalog.sqlite"),
+            "expected_epoch": revision.revision, "expected_packages": [revision],
+            "approved": [{"revision": &old, "sha256": old_hash}, {"revision": &new, "sha256": new_hash}],
+            "revoked": [], "max_packages": 1, "max_package_bytes": 4096,
+            "max_candidates_per_key": 1, "max_expression_nodes": 2
+        });
+        std::fs::write(&profile, serde_json::to_vec(&config).unwrap()).unwrap();
+        std::fs::write(&package, bytes).unwrap();
+    };
+    let activate_revision = |initialize| activate(Command { profile: profile.clone(), initialize, packages: vec![package.clone()] }).unwrap();
+    write(&old, &old_bytes);
+    assert_eq!(activate_revision(true), 1);
+    std::fs::write(&ticket, "1").unwrap();
+    let reader = reload::Reader::open(&profile, Some(ticket.clone())).unwrap();
+    let owner = owner.to_str().unwrap();
+    assert!(reader.may_have_java_capture(owner));
+    let old_pin = reader.pin(owner).unwrap();
+    assert!(reader.jvm_role_plan(&old_pin).has_jvm_annotation_roles());
+    let old_revision = reader.jvm_role_plan(&old_pin).jvm_role_revision(target).unwrap();
+    assert_eq!(old_revision.package, 1);
+    assert_eq!(old_revision.descriptor, 1);
+    assert!(reader.jvm_role_plan(&old_pin).jvm_role_revision(JvmAnnotationTarget::Method).is_none());
+
+    write(&new, &new_bytes);
+    assert_eq!(activate_revision(false), 2);
+    std::fs::write(&ticket, "2").unwrap();
+    let new_pin = reader.pin(owner).unwrap();
+    assert_eq!(new_pin.active.epoch, 2);
+    assert!(!reader.jvm_role_plan(&new_pin).has_jvm_annotation_roles());
+    assert!(reader.jvm_role_plan(&new_pin).jvm_role_revision(target).is_none());
+    assert_eq!(reader.jvm_role_plan(&old_pin).jvm_role_revision(target), Some(old_revision));
+    assert!(reader.jvm_role_plan(&old_pin).has_jvm_annotation_roles());
+    let unenrolled = reload::Reader::open(&profile, None).unwrap();
+    assert!(!unenrolled.may_have_java_capture(owner));
+    let unenrolled_pin = unenrolled.pin(owner).unwrap();
+    assert!(unenrolled.jvm_role_plan(&unenrolled_pin).has_jvm_annotation_roles());
+}
+
 #[test]
 fn semantic_catalog_shadow_enrollment_pins_trust_scope_and_compares_native_roles() {
     let home = tempfile::tempdir().unwrap();

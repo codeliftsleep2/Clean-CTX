@@ -15,6 +15,12 @@ pub(crate) struct AncestryObligations {
     pub(crate) requirements: Vec<CSharpAncestryObligation>,
 }
 
+pub(crate) struct ResolvedCompilation<Obligations> {
+    pub(crate) classes: Vec<CSharpResolvedClass>,
+    pub(crate) dependencies: Obligations,
+    pub(crate) property_dependencies: Obligations,
+}
+
 /// Original canonical identity/scope and the current resolver disposition.
 /// Acquisition attaches the existing production partition; names extracted
 /// from this value are only candidate hints.
@@ -50,26 +56,44 @@ pub(crate) fn ancestry_obligations(
     seed: &str,
     known_external: &[CSharpTypeIdentity],
 ) -> AncestryObligations {
-    index_and_owner_obligations(units, seed, known_external).1
+    index_and_owner_obligations(units, seed, known_external, PropertyDemand::None).1
 }
 
-pub(crate) fn resolve_units_and_owner_obligations(
+/// Independently qualify property dependency closure without rebuilding the
+/// admitted source index or changing ancestry completeness semantics.
+pub(crate) fn dependency_obligations(
     units: &[CSharpCompilationUnit],
     seed: &str,
     known_external: &[CSharpTypeIdentity],
-) -> (Vec<CSharpResolvedClass>, AncestryObligations) {
-    let (index, obligations) = index_and_owner_obligations(units, seed, known_external);
-    (
-        resolve_indexed_units(units, known_external, &index),
-        obligations,
-    )
+    demand: PropertyDemand<'_>,
+) -> (AncestryObligations, AncestryObligations) {
+    let (_, ancestry, properties) = index_and_owner_obligations(units, seed, known_external, demand);
+    (ancestry, properties)
+}
+
+pub(crate) fn resolve_units_and_owner_obligations<'a>(
+    units: &[CSharpCompilationUnit],
+    seed: &str,
+    known_external: &[CSharpTypeIdentity],
+    property_demand: impl Fn(&str) -> PropertyDemand<'a>,
+) -> ResolvedCompilation<AncestryObligations> {
+    let (index, obligations, _) = index_and_owner_obligations(units, seed, known_external, PropertyDemand::None);
+    let mut property_obligations = AncestryObligations::default();
+    let classes = resolve_indexed_units(units, known_external, &index, property_demand, |input, properties| {
+        if input.part.file == seed {
+            record_property_obligations(input, properties, &mut property_obligations);
+        }
+    });
+    sort_property_obligations(&mut property_obligations);
+    ResolvedCompilation { classes, dependencies: obligations, property_dependencies: property_obligations }
 }
 
 fn index_and_owner_obligations(
     units: &[CSharpCompilationUnit],
     seed: &str,
     known_external: &[CSharpTypeIdentity],
-) -> (CSharpSourceSymbolIndex, AncestryObligations) {
+    demand: PropertyDemand<'_>,
+) -> (CSharpSourceSymbolIndex, AncestryObligations, AncestryObligations) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|c| c.a4.symbol_builds[0] += 1);
     let mut inputs = OriginalInputs::default();
@@ -83,19 +107,95 @@ fn index_and_owner_obligations(
     #[cfg(test)]
     inputs.observe_storage();
     let obligations = collect_obligations(&inputs, seed, known_external, &index);
-    (index, obligations)
+    let mut properties = AncestryObligations::default();
+    if !matches!(demand, PropertyDemand::None)
+        && !matches!(demand, PropertyDemand::Selected(demands) if demands.is_empty())
+    {
+        for key in inputs.seeds(seed) {
+            if !matches!(index.get(key), Some(CSharpSymbolComposition::Resolved(_))) {
+                continue;
+            }
+            for input in inputs.family(key).iter().filter(|input| input.part.file == seed) {
+                let resolved = property_inputs::resolve(input, known_external, &index, demand);
+                record_property_obligations(input, &resolved, &mut properties);
+            }
+        }
+    }
+    sort_property_obligations(&mut properties);
+    (index, obligations, properties)
 }
 
-pub(crate) fn resolve_units_and_obligations(
+pub(crate) fn resolve_units_and_obligations<'a>(
     units: &[CSharpCompilationUnit],
     files: &[&str],
     external: &[CSharpTypeIdentity],
-) -> (
-    Vec<CSharpResolvedClass>,
-    BTreeMap<String, AncestryObligations>,
-) {
+    property_demand: impl Fn(&str) -> PropertyDemand<'a>,
+) -> ResolvedCompilation<BTreeMap<String, AncestryObligations>> {
     let (index, obligations) = index_and_obligations(units, files, external);
-    (resolve_indexed_units(units, external, &index), obligations)
+    let mut property_obligations = BTreeMap::<String, AncestryObligations>::new();
+    let classes = resolve_indexed_units(units, external, &index, property_demand, |input, properties| {
+        if !properties.is_empty() {
+            record_property_obligations(input, properties, property_obligations.entry(input.part.file.clone()).or_default());
+        }
+    });
+    for obligations in property_obligations.values_mut() {
+        sort_property_obligations(obligations);
+    }
+    ResolvedCompilation { classes, dependencies: obligations, property_dependencies: property_obligations }
+}
+
+fn sort_property_obligations(obligations: &mut AncestryObligations) {
+    obligations.requirements.sort_by(|left, right| {
+        (&left.owner, &left.file, left.span.start_byte, left.span.end_byte, &left.written_base)
+            .cmp(&(&right.owner, &right.file, right.span.start_byte, right.span.end_byte, &right.written_base))
+    });
+}
+
+/// Record only acquired property operands. The same obligation model is used
+/// for base and attribute queries; the shadow caller owns publication gating.
+fn record_property_obligations(input: &ClassInput, properties: &[ResolvedProperty], obligations: &mut AncestryObligations) {
+    if properties.is_empty() {
+        return;
+    }
+    let mut scope = input.scope.clone();
+    scope.containing_type_path.push(input.part.key.name.clone());
+    for property in properties {
+        record_operand(input, &scope, &property.written_type, property.type_span, &property.type_resolution, obligations);
+        for argument in property.arguments.iter().filter(|argument| argument.requested) {
+            record_operand(input, &scope, &argument.written, argument.span, &argument.resolution, obligations);
+        }
+    }
+}
+
+fn record_operand(
+    input: &ClassInput,
+    scope: &Scope,
+    written: &str,
+    span: CSharpSourceSpan,
+    resolution: &CSharpResolution<CSharpTypeIdentity>,
+    obligations: &mut AncestryObligations,
+) {
+    hint(written, &mut obligations.discovery_terms);
+    for target in super::super::aliases::alias_dependency_targets(written, &scope.aliases) {
+        hint(&target, &mut obligations.discovery_terms);
+    }
+    match resolution {
+        CSharpResolution::Resolved { identity, evidence, .. } => {
+            obligations.discovery_terms.insert(identity.terminal_name.clone());
+            obligations.owners.extend(evidence.iter().map(|proof| proof.file.clone()));
+        }
+        CSharpResolution::Ambiguous(_) => { obligations.reasons.insert("dependency_ambiguous"); }
+        CSharpResolution::Unsupported(_) => { obligations.reasons.insert("dependency_unsupported"); }
+        CSharpResolution::Unresolved(_) => { obligations.reasons.insert("dependency_unresolved"); }
+    }
+    obligations.requirements.push(CSharpAncestryObligation {
+        owner: input.part.key.clone(),
+        file: input.part.file.clone(),
+        span,
+        written_base: written.to_owned(),
+        scope: scope.clone(),
+        disposition: resolution.clone(),
+    });
 }
 
 #[cfg(test)]

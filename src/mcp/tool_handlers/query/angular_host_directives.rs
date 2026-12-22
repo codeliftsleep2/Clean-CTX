@@ -1,7 +1,6 @@
 //! Direct written host directive relationships over admitted declaration evidence.
 use crate::angular_meta::{
-    class_role_authority as roles, decorators::ClassKind,
-    module_metadata::visibility::standalone_owner,
+    class_role_authority as roles, decorators::ClassKind, module_metadata::metadata_fields,
 };
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_resolution::{
@@ -116,10 +115,11 @@ pub(super) fn exposures(
     if hop.entry.kind() != "object" {
         return result;
     }
-    for key in ["inputs", "outputs"] {
-        let mut written = false;
-        let array = property(hop.entry, source, key, &mut written);
-        if written {
+    let fields = &metadata_fields().host_directives;
+    let selections = properties(hop.entry, source, [fields.inputs, fields.outputs]);
+    for (selection, key) in selections.into_iter().zip(["inputs", "outputs"]) {
+        if selection.observed {
+            let array = selection.value();
             let members = bindings.entry(hop.target.clone()).or_insert_with(|| {
                 super::angular_host_exposure::bindings(
                     index,
@@ -200,7 +200,7 @@ pub(super) fn scan<'a, 'tree>(
     let entries = property_status(
         object,
         source,
-        "hostDirectives",
+        metadata_fields().host_directives.field,
         &mut result.observed,
         &mut unsupported,
     );
@@ -208,12 +208,13 @@ pub(super) fn scan<'a, 'tree>(
         result.unresolved = unsupported || result.observed;
         return result;
     };
+    let mut target_roles = HashMap::new();
     let mut cursor = entries.walk();
     for entry in entries
         .named_children(&mut cursor)
         .filter(|node| node.kind() != "comment")
     {
-        let Some(hop) = resolve(index, targets, authority, source, entry, owner) else {
+        let Some(hop) = resolve(index, targets, authority, source, entry, owner, &mut target_roles) else {
             result.unresolved = true;
             continue;
         };
@@ -229,9 +230,10 @@ fn resolve<'a, 'tree>(
     source: &str,
     entry: Node<'tree>,
     owner: &'a DeclarationId,
+    target_roles: &mut HashMap<*const TypeScriptAuthority, roles::RoleEvidence<'a>>,
 ) -> Option<Hop<'a, 'tree>> {
     let reference = if entry.kind() == "object" {
-        property(entry, source, "directive", &mut false)?
+        property(entry, source, metadata_fields().host_directives.directive, &mut false)?
     } else {
         entry
     };
@@ -244,10 +246,13 @@ fn resolve<'a, 'tree>(
             .entry(file.clone())
             .or_insert_with(|| index.retained_typescript_authority(&file)))?
     };
-    if proof.source != target.source
-        || proof.source_hash != target.source_hash
-        || roles::declaration_role(proof, target) != Some(ClassKind::Directive)
-        || standalone_owner(proof, target) != Some(true)
+    if proof.source != target.source || proof.source_hash != target.source_hash {
+        return None;
+    }
+    let roles = target_roles.entry(std::ptr::from_ref(proof))
+        .or_insert_with(|| roles::RoleEvidence::new(proof));
+    if roles.declaration(target) != Some(ClassKind::Directive)
+        || roles.standalone(target) != Some(true)
     {
         return None;
     }
@@ -277,45 +282,79 @@ fn property_status<'tree>(
     observed: &mut bool,
     unsupported: &mut bool,
 ) -> Option<Node<'tree>> {
+    let [selection] = properties(object, source, [name]);
+    *observed |= selection.observed;
+    *unsupported |= selection.unsupported;
+    selection.value()
+}
+
+#[derive(Clone, Copy, Default)]
+struct PropertySelection<'tree> {
+    selected: Option<Node<'tree>>,
+    observed: bool,
+    unsupported: bool,
+}
+
+impl<'tree> PropertySelection<'tree> {
+    fn value(self) -> Option<Node<'tree>> {
+        (!self.unsupported).then_some(self.selected).flatten()
+    }
+}
+
+fn properties<'tree, const N: usize>(
+    object: Node<'tree>,
+    source: &str,
+    names: [&str; N],
+) -> [PropertySelection<'tree>; N] {
+    let mut slots = [PropertySelection::default(); N];
     if object.kind() != "object" {
-        return None;
+        return slots;
     }
-    let mut selected = None;
     let mut cursor = object.walk();
-    for member in object
-        .named_children(&mut cursor)
-        .filter(|node| node.kind() != "comment")
-    {
-        if member.kind() == "shorthand_property_identifier" {
-            let key = member.utf8_text(source.as_bytes()).ok()?;
-            *observed |= key == name;
-            *unsupported |= key == name || key.contains('\\');
-            continue;
-        }
-        let Some(key) = member
-            .child_by_field_name("key")
-            .filter(|_| member.kind() == "pair")
-        else {
-            *unsupported = true;
+    for member in object.named_children(&mut cursor).filter(|node| node.kind() != "comment") {
+        let shorthand = member.kind() == "shorthand_property_identifier";
+        let key = if shorthand {
+            Some(member)
+        } else if member.kind() == "pair" {
+            member.child_by_field_name("key")
+        } else {
+            None
+        };
+        let Some(key) = key else {
+            slots.iter_mut().for_each(|slot| slot.unsupported = true);
             continue;
         };
-        let raw = key.utf8_text(source.as_bytes()).ok()?;
-        let key = match key.kind() {
-            "property_identifier" if !raw.contains('\\') => Some(raw.to_owned()),
-            "string" => decode(raw),
-            _ => None,
+        let Ok(raw) = key.utf8_text(source.as_bytes()) else {
+            slots.iter_mut().for_each(|slot| slot.selected = None);
+            return slots;
         };
-        match key.as_deref() {
-            Some(key) if key == name => {
-                *observed = true;
-                *unsupported |= selected.is_some();
-                selected = member.child_by_field_name("value");
+        let decoded;
+        let name = match key.kind() {
+            "property_identifier" | "shorthand_property_identifier" if !raw.contains('\\') => raw,
+            "string" => {
+                let Some(value) = decode(raw) else {
+                    slots.iter_mut().for_each(|slot| slot.unsupported = true);
+                    continue;
+                };
+                decoded = value;
+                &decoded
             }
-            Some(_) => {}
-            None => *unsupported = true,
+            _ => {
+                slots.iter_mut().for_each(|slot| slot.unsupported = true);
+                continue;
+            }
+        };
+        for (slot, wanted) in slots.iter_mut().zip(names) {
+            if name == wanted {
+                slot.observed = true;
+                slot.unsupported |= shorthand || slot.selected.is_some();
+                if !shorthand {
+                    slot.selected = member.child_by_field_name("value");
+                }
+            }
         }
     }
-    if *unsupported { None } else { selected }
+    slots
 }
 
 fn target<'a>(

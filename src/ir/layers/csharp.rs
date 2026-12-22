@@ -33,7 +33,7 @@ use std::collections::HashMap;
 pub(crate) const CANONICAL_PRODUCER_GENERATION: u32 = 5;
 /// Increment when C# canonical facts change meaning for projection.
 #[cfg(feature = "csharp")]
-pub(crate) const SEMANTIC_INPUT_GENERATION: u32 = 8;
+pub(crate) const SEMANTIC_INPUT_GENERATION: u32 = 9;
 
 /// True when `head` (a declaration head, never a full body) carries `word`
 /// as a standalone modifier token. Splits on non-identifier characters so

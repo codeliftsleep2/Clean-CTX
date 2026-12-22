@@ -51,18 +51,10 @@ fn resolve_alias(
     visited: &mut HashSet<String>,
 ) -> CSharpResolution<CSharpTypeIdentity> {
     let (head, suffix) = alias_head_and_suffix(written);
-    let matching = aliases
-        .directives
-        .iter()
-        .filter(|directive| directive.alias == head)
-        .collect::<Vec<_>>();
-    let Some(max_depth) = matching.iter().map(|directive| directive.scope_depth).max() else {
+    let selected = selected_aliases(aliases, head);
+    if selected.is_empty() {
         return resolve_explicit_type_reference(written, known_external, source_symbols);
-    };
-    let selected = matching
-        .into_iter()
-        .filter(|directive| directive.scope_depth == max_depth)
-        .collect::<Vec<_>>();
+    }
     if selected.len() != 1 {
         return CSharpResolution::Ambiguous(CSharpResolutionReason::DuplicateAlias);
     }
@@ -99,10 +91,48 @@ fn resolve_alias(
     result
 }
 
+fn selected_aliases<'a>(aliases: &'a CSharpAliasContext, head: &str) -> Vec<&'a CSharpAliasDirective> {
+    let mut selected = Vec::<&CSharpAliasDirective>::new();
+    for directive in aliases.directives.iter().filter(|directive| directive.alias == head) {
+        if selected.first().is_some_and(|previous| previous.scope_depth > directive.scope_depth) {
+            continue;
+        }
+        if selected.first().is_some_and(|previous| previous.scope_depth < directive.scope_depth) {
+            selected.clear();
+        }
+        selected.push(directive);
+    }
+    selected
+}
+
+/// Discover only alias targets reachable from a written operand. These remain
+/// candidate hints even when the underlying alias or type resolution refuses.
+pub(super) fn alias_dependency_targets(written: &str, aliases: &CSharpAliasContext) -> Vec<String> {
+    let (head, _) = alias_head_and_suffix(written);
+    if !aliases.directives.iter().any(|directive| directive.alias == head) {
+        return Vec::new();
+    }
+    let mut pending = vec![written.to_owned()];
+    let mut visited = HashSet::new();
+    let mut targets = Vec::new();
+    while let Some(reference) = pending.pop() {
+        let (head, suffix) = alias_head_and_suffix(&reference);
+        if !visited.insert(head.to_owned()) {
+            continue;
+        }
+        for directive in selected_aliases(aliases, head) {
+            let target = format!("{}{}", directive.target.trim(), suffix.unwrap_or_default());
+            pending.push(target.clone());
+            targets.push(target);
+        }
+    }
+    targets
+}
+
 fn alias_head_and_suffix(written: &str) -> (&str, Option<&str>) {
     match alias_suffix(written) {
-        Some(index) => (&written[..index], Some(&written[index..])),
-        None => (written, None),
+        Some(index) => (written[..index].trim(), Some(&written[index..])),
+        None => (written.trim(), None),
     }
 }
 

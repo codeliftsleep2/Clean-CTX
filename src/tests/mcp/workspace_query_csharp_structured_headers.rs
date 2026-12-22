@@ -415,8 +415,8 @@ fn csharp_structured_headers_version_existing_producer_keys() {
     );
     assert_eq!(
         crate::ir::layers::csharp::SEMANTIC_INPUT_GENERATION,
-        8,
-        "declaration provenance corrects shared C# compilation inputs"
+        9,
+        "parser-owned attribute spans and declaration ownership change C# semantic inputs"
     );
     assert_eq!(
         crate::ir::semantic_projection::CSHARP_SEMANTIC_PROJECTION_GENERATION,

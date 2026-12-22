@@ -100,21 +100,27 @@ fn valid_formly_arrays_require_the_exact_written_type() {
     let source = r#"
 import type { FormlyFieldConfig as Field, FormlyFieldConfig as ShadowField } from '@ngx-formly/core';
 import { FormlyFieldConfig } from './foreign';
+import type { FormlyFieldConfig as Ambiguous } from '@ngx-formly/core';
+import type { OtherConfig as Ambiguous } from './foreign';
 const typed: Field[] = [{key:'typed'}];
 const structural = [{key:'satisfied'}] satisfies Field[];
 const generic: ReadonlyArray<Field> = [{key:'generic'}];
+const parameterized: Field<string>[] = [{key:'parameterized'}];
 const fields: FormlyFieldConfig[] = [{key:'foreign'}];
+const ambiguous: Ambiguous[] = [{key:'competing'}];
 function scoped() {
   type ShadowField = { key: string };
   const nested: ShadowField[] = [{key:'shadowed'}];
 }
 "#;
+    crate::work_observations_af_perf_002::reset();
     let output = render(source, Fidelity::High);
-    for included in ["typed", "satisfied", "generic"] {
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_written_type_import_index_builds, 1);
+    for included in ["typed", "satisfied", "generic", "parameterized"] {
         assert!(output.contains(&format!("Φffield:{included}")), "{output}");
     }
     assert!(
-        !output.contains("foreign") && !output.contains("shadowed"),
+        !output.contains("foreign") && !output.contains("shadowed") && !output.contains("competing"),
         "{output}"
     );
 }
@@ -381,4 +387,41 @@ fn issue_192_forms_applicability_and_rendering_share_native_capture() {
         ),
         (0, 0, 0)
     );
+}
+#[test]
+fn issue_192_formly_profile_selects_nested_fields_on_the_same_syntax() {
+    use super::{extract_with_profile, profile};
+    let source = "import '@ngx-formly/core';\nconst revisedFields = [{key: 'parent', fieldGroup: [{key: 'child', replacement: 'email'}]}];";
+    let revised = include_str!("../../angular_meta/formly-reference.json")
+        .replace("\"name\":\"type\"", "\"name\":\"replacement\"")
+        .replace("\"name\":\"fields\"", "\"name\":\"revisedFields\"");
+    let revised = profile::Profile::compile(&revised).unwrap();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&crate::compression::language::safe_typescript_language().unwrap()).unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    for root in [Some(tree.root_node()), None] {
+        assert!(extract_with_profile(source, &regions, true, root, profile::profile()).is_none());
+        let shape = extract_with_profile(source, &regions, true, root, &revised).unwrap();
+        assert_eq!(shape.fields[0].children[0].field_type.as_deref(), Some("email"));
+    }
+}
+
+#[test]
+fn issue_192_formly_does_not_project_prefixes_of_dynamic_operands() {
+    let source = "import '@ngx-formly/core';\nconst fields = [{key: 'parent', type: 'text', fieldGroup: [{key: 'child'}].concat(other), expressions: {hide: hidden} || other}];";
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::compression::language::safe_typescript_language().unwrap())
+        .unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    for root in [Some(tree.root_node()), None] {
+        let shape = super::extract_with_profile(source, &regions, true, root, super::profile::profile()).unwrap();
+        let field = &shape.fields[0];
+        assert_eq!(field.key.as_deref(), Some("parent"));
+        assert_eq!(field.field_type.as_deref(), Some("text"));
+        assert!(field.children.is_empty());
+        assert!(field.expressions.is_empty());
+    }
 }

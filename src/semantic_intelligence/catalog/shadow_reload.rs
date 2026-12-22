@@ -7,13 +7,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(feature = "csharp")]
+pub(super) type ClrRoleEnrollment = (bool, bool, bool, bool);
+
 pub(super) struct Reader {
     scope: crate::workspace::scope::WorkspaceScope,
     class_roles_enrolled: bool,
     members_enrolled: bool,
     guards_enrolled: bool,
+    #[cfg(feature = "spring_boot")]
+    jvm_roles_enrolled: bool,
     #[cfg(feature = "csharp")]
-    clr_roles_enrolled: (bool, bool),
+    clr_roles_enrolled: ClrRoleEnrollment,
     #[cfg(feature = "csharp")]
     mvc_actions: Option<super::MvcActionEnrollment>,
     source: Source,
@@ -43,6 +48,16 @@ impl Reader {
         self.scope.admits(owner)
     }
 
+    #[cfg(feature = "spring_boot")]
+    pub(super) fn may_have_java_capture(&self, owner: &str) -> bool {
+        self.admits(owner) && match &self.source {
+            Source::Fixed(active) => active.java_captures.get(owner)
+                .is_some_and(super::java::Capture::may_project_metadata),
+            // A successor may enroll a receipt before the comparison pins it.
+            Source::Refresh(_) => true,
+        }
+    }
+
     #[cfg(feature = "csharp")]
     pub(super) fn mvc_action_enrolled(&self, owner: &str) -> bool {
         self.mvc_actions
@@ -59,10 +74,14 @@ impl Reader {
         let class_roles_enrolled = initial.active.plan.declares_classification(super::SLOT);
         let members_enrolled = initial.active.plan.member_revision().is_some();
         let guards_enrolled = initial.active.plan.route_guard_digest().is_some();
+        #[cfg(feature = "spring_boot")]
+        let jvm_roles_enrolled = initial.active.plan.has_jvm_annotation_roles();
         #[cfg(feature = "csharp")]
         let clr_roles_enrolled = (
-            initial.active.plan.native_type_revision(super::super::CLR_BASE_SLOT).is_some(),
-            initial.active.plan.native_type_revision(super::super::CLR_ATTRIBUTE_SLOT).is_some(),
+            initial.active.plan.clr_recipe_revision(super::super::CLR_BASE_SLOT).is_some(),
+            initial.active.plan.clr_recipe_revision(super::super::CLR_ATTRIBUTE_SLOT).is_some(),
+            initial.active.plan.clr_recipe_revision(super::super::CLR_ENTITY_PROPERTY_SLOT).is_some(),
+            initial.active.plan.clr_recipe_revision(super::super::CLR_WRITTEN_INVOCATION_SLOT).is_some(),
         );
         #[cfg(feature = "csharp")]
         let mvc_actions = initial
@@ -92,6 +111,8 @@ impl Reader {
             class_roles_enrolled,
             members_enrolled,
             guards_enrolled,
+            #[cfg(feature = "spring_boot")]
+            jvm_roles_enrolled,
             #[cfg(feature = "csharp")]
             clr_roles_enrolled,
             #[cfg(feature = "csharp")]
@@ -101,6 +122,15 @@ impl Reader {
 
     pub(super) fn pin(&self, source: &str) -> Option<Arc<Shadow>> {
         self.pin_qualified(source).ok()
+    }
+
+    #[cfg(feature = "spring_boot")]
+    pub(super) fn jvm_role_plan<'a>(&self, shadow: &'a Shadow) -> &'a super::super::Plan<String> {
+        if self.jvm_roles_enrolled {
+            shadow.active.plan.as_ref()
+        } else {
+            crate::spring_meta::annotations::native_role_plan()
+        }
     }
 
     pub(super) fn pin_qualified(&self, source: &str) -> Result<Arc<Shadow>, Refusal> {
@@ -178,9 +208,9 @@ impl Reader {
     }
 
     #[cfg(feature = "csharp")]
-    pub(super) fn clr_role_scope(&self, owner: &str) -> Option<(&crate::workspace::scope::WorkspaceScope, (bool, bool))> {
-        let (base, attribute) = self.clr_roles_enrolled;
-        ((base || attribute) && self.admits(owner)).then_some((&self.scope, self.clr_roles_enrolled))
+    pub(super) fn clr_role_scope(&self, owner: &str) -> Option<(&crate::workspace::scope::WorkspaceScope, ClrRoleEnrollment)> {
+        let (base, attribute, property, invocation) = self.clr_roles_enrolled;
+        ((base || attribute || property || invocation) && self.admits(owner)).then_some((&self.scope, self.clr_roles_enrolled))
     }
 
     pub(super) fn activation_dependencies(

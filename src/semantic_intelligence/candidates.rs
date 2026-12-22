@@ -135,7 +135,7 @@ impl<Key: Ord, Slot: Ord, Claim: Eq, Origin, Atom> CandidateIndex<Key, Slot, Cla
         Ok(Self { rules })
     }
 
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", feature = "csharp"))]
     pub(crate) fn contains_slot<Q: Ord + ?Sized, S: Ord + ?Sized>(&self, key: &Q, slot: &S) -> bool
     where
         Key: Borrow<Q>,

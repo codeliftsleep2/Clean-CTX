@@ -1,12 +1,14 @@
 //! Structured Angular member-signal and functional-inject interpretation.
 
-use super::member_authority::{MemberRecipes, signal_api};
+use super::member_authority::{MemberRecipes, owner_type, signal_api, signal_callee};
 use crate::semantic_intelligence::catalog::{MemberRecipe, Plan};
 use crate::ir::invocation_evidence::{
     DeclarationContextKind, InvocationEvidenceView, InvocationOccurrence, SourceSpan, WrittenCallee,
 };
 use crate::ir::typescript_resolution::member_declarations::MemberDeclaration;
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+use std::collections::BTreeMap;
 
 type SignalProjection<'a> = (
     &'static str,
@@ -19,6 +21,7 @@ type SignalProjection<'a> = (
 struct MemberProjection<'a> {
     plan: Option<Option<&'a Plan<String>>>,
     recipes: MemberRecipes<'a>,
+    written_owners: BTreeMap<(usize, usize), Option<&'static str>>,
 }
 
 #[cfg(test)]
@@ -27,7 +30,7 @@ pub(crate) fn project(
     source: &str,
     evidence: &InvocationEvidenceView<'_>,
 ) -> Vec<SemanticEdge> {
-    project_with_authority(source_id, source, evidence, None, None, None, None)
+    project_with_authority(source_id, source, evidence, None, None, (None, None), None)
 }
 
 pub(crate) fn project_with_authority(
@@ -36,7 +39,10 @@ pub(crate) fn project_with_authority(
     evidence: &InvocationEvidenceView<'_>,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
     mut decisions: Option<&mut super::class_role_authority::RoleDecisions<'_, '_>>,
-    syntax: Option<&tree_sitter::Tree>,
+    (syntax, imports): (
+        Option<&tree_sitter::Tree>,
+        Option<&ValueImportIndex<'_, '_>>,
+    ),
     member_plan: Option<Option<&Plan<String>>>,
 ) -> Vec<SemanticEdge> {
     let parsed;
@@ -64,15 +70,24 @@ pub(crate) fn project_with_authority(
     if root.has_error() {
         return Vec::new();
     }
+    let fallback;
+    let imports = if let Some(imports) = imports.filter(|index| index.matches_owner(source_id, source, root)) {
+        imports
+    } else {
+        fallback = ValueImportIndex::new(source_id, source, root);
+        &fallback
+    };
     let mut edges = Vec::new();
-    let mut functional_roles = std::collections::BTreeMap::new();
+    let mut functional_roles = BTreeMap::new();
+    let mut written_roles = BTreeMap::new();
     let mut members = MemberProjection {
         plan: member_plan,
         recipes: MemberRecipes::new(),
+        written_owners: BTreeMap::new(),
     };
     for call in evidence.occurrences() {
         if let Some((owner_type, owner, member, kind, member_evidence)) = signal_call(
-            source_id,
+            imports,
             source,
             root,
             call,
@@ -112,7 +127,7 @@ pub(crate) fn project_with_authority(
                 edges.push(edge);
             }
         } else if let Some((owner_type, owner, token)) =
-            functional_inject(source_id, source, root, evidence, call)
+            functional_inject(source_id, source, root, imports, evidence, call, &mut written_roles)
         {
             edges.push(SemanticEdge {
                 relation: SemanticRelation::Injects,
@@ -127,7 +142,7 @@ pub(crate) fn project_with_authority(
 }
 
 fn signal_call<'a>(
-    source_id: &str,
+    imports: &ValueImportIndex<'_, '_>,
     source: &str,
     root: tree_sitter::Node<'_>,
     call: &InvocationOccurrence,
@@ -171,25 +186,13 @@ fn signal_call<'a>(
         if members.plan.is_some() {
             return None;
         }
-        let (binding_span, imported_name, kind) = match call.callee() {
-            WrittenCallee::Free { terminal } => {
-                let name = slice(source, *terminal)?;
-                (*terminal, name, signal_api(name, false)?)
-            }
-            WrittenCallee::Member { receiver, terminal }
-                if slice(source, *terminal)? == "required" =>
-            {
-                let name = slice(source, *receiver)?;
-                (*receiver, name, signal_api(name, true)?)
-            }
-            _ => return None,
-        };
-        let binding = crate::ir::typescript_value_import_binding::bind_named_value_import(
-            source_id,
-            source,
-            binding_span,
-        )?;
-        if binding.module_specifier != "@angular/core" || binding.imported_name != imported_name {
+        let (binding_span, required) = signal_callee(source, call.callee(), false)?;
+        let imported_name = slice(source, binding_span)?;
+        let kind = signal_api(imported_name, required)?;
+        let binding = imports.bind_named(binding_span, false, false)?;
+        if binding.module_specifier != super::class_role_reference::CORE
+            || binding.imported_name != imported_name
+        {
             return None;
         }
         kind
@@ -205,7 +208,13 @@ fn signal_call<'a>(
                 Some(evidence),
             )
         }
-        None => (angular_declaration_type(source_id, source, class)?, None),
+        None => {
+            let owner = members
+                .written_owners
+                .entry((class.start_byte(), class.end_byte()))
+                .or_insert_with(|| angular_declaration_type(imports, class));
+            ((*owner)?, None)
+        }
     };
     Some((owner_type, owner, member, kind, member_evidence))
 }
@@ -214,17 +223,17 @@ fn functional_inject(
     source_id: &str,
     source: &str,
     root: tree_sitter::Node<'_>,
+    imports: &ValueImportIndex<'_, '_>,
     evidence: &InvocationEvidenceView<'_>,
     call: &InvocationOccurrence,
+    roles: &mut BTreeMap<(usize, usize), Option<&'static str>>,
 ) -> Option<(&'static str, String, String)> {
     let inject = super::inject_reference::identity();
     let terminal = match call.callee() {
         WrittenCallee::Free { terminal } if slice(source, *terminal)? == inject.name => *terminal,
         _ => return None,
     };
-    let inject_import = crate::ir::typescript_value_import_binding::bind_named_value_import(
-        source_id, source, terminal,
-    )?;
+    let inject_import = imports.bind_named(terminal, false, false)?;
     if inject_import.module_specifier != inject.module || inject_import.imported_name != inject.name {
         return None;
     }
@@ -237,12 +246,15 @@ fn functional_inject(
     }
     let declaration = exact_node(root, context.declaration())?;
     let role_declaration = ancestor(declaration, "variable_declarator").unwrap_or(declaration);
-    let (owner_type, _) = functional_role(source_id, source, role_declaration)?;
+    let role_span = (role_declaration.start_byte(), role_declaration.end_byte());
+    let owner_type = (*roles.entry(role_span).or_insert_with(|| {
+        functional_role(source_id, source, root, role_declaration)
+    }))?;
     let owner = slice(source, context.written_name()?)?.to_owned();
     let argument = call.arguments().first()?;
     let argument_node = exact_node(root, argument.span())?;
     let token = crate::angular_meta::provider_semantics::reference_identity(
-        source_id,
+        imports,
         source,
         root,
         argument_node,
@@ -255,8 +267,9 @@ fn functional_inject(
 fn functional_role(
     source_id: &str,
     source: &str,
+    root: tree_sitter::Node<'_>,
     declaration: tree_sitter::Node<'_>,
-) -> Option<(&'static str, String)> {
+) -> Option<&'static str> {
     let mut found = Vec::new();
     collect_identifiers(declaration, &mut found);
     for identifier in found {
@@ -266,21 +279,24 @@ fn functional_role(
         };
         let span = SourceSpan::new(identifier.start_byte(), identifier.end_byte()).ok()?;
         let binding =
-            crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import(
-                source_id, source, span,
+            crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree(
+                source_id, source, span, root,
             )?;
         if binding.module_specifier() == role.entry && binding.imported_symbol_name() == written {
-            return Some((role.kind, written.to_owned()));
+            return Some(role.kind);
         }
     }
     None
 }
 
 fn angular_declaration_type(
-    source_id: &str,
-    source: &str,
+    imports: &ValueImportIndex<'_, '_>,
     class: tree_sitter::Node<'_>,
 ) -> Option<&'static str> {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.angular_written_member_owner_evaluations += 1;
+    });
     let decorator_owner = crate::angular_meta::provider_semantics::decorator_owner(class);
     let mut cursor = decorator_owner.walk();
     decorator_owner
@@ -292,17 +308,11 @@ fn angular_declaration_type(
                 .filter(|node| node.kind() == "call_expression")?;
             let function = call.child_by_field_name("function")?;
             let span = SourceSpan::new(function.start_byte(), function.end_byte()).ok()?;
-            let binding = crate::ir::typescript_value_import_binding::bind_named_value_import(
-                source_id, source, span,
-            )?;
-            if binding.module_specifier != "@angular/core" {
+            let binding = imports.bind_named(span, false, false)?;
+            if binding.module_specifier != super::class_role_reference::CORE {
                 return None;
             }
-            match binding.imported_name.as_str() {
-                "Component" => Some("Component"),
-                "Directive" => Some("Directive"),
-                _ => None,
-            }
+            super::class_role_reference::written_role(&binding.imported_name).and_then(owner_type)
         })
 }
 fn exact_node<'tree>(

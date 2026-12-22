@@ -31,10 +31,13 @@ pub(crate) fn admit(
     else {
         return shape;
     };
-    let local = ValueImportIndex::new(source_id, source, root);
-    let imports = shared
-        .filter(|imports| imports.matches_owner(source_id, source, root))
-        .unwrap_or(&local);
+    let local;
+    let imports = if let Some(imports) = shared.filter(|index| index.matches_owner(source_id, source, root)) {
+        imports
+    } else {
+        local = ValueImportIndex::new(source_id, source, root);
+        &local
+    };
     let source_hash = evidence.source_hash();
     for call in evidence.occurrences() {
         let Some(receiver) = store_receiver(call, evidence, imports) else {

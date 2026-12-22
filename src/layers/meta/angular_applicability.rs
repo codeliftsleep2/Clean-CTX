@@ -59,6 +59,7 @@ fn applies<'a, 'operation>(
         || crate::angular_meta::ngrx::has_ngrx_imports(context.source)
         || crate::angular_meta::ngrx::discriminants::has_switch_action_type_handlers(
             context.source,
+            context.typescript_tree,
         )
         || crate::angular_meta::signals::has_signal_imports(context.source)
         || reactive_forms_enabled && forms.reactive().is_some()

@@ -24,6 +24,12 @@ fn detects_computed_imports() {
 }
 
 #[test]
+fn interop_export_requires_its_configured_module_in_the_import_gate() {
+    assert!(!has_signal_imports("import { toSignal } from '@angular/core';"));
+    assert!(has_signal_imports("import { toSignal } from '@angular/core/rxjs-interop';"));
+}
+
+#[test]
 fn exact_signal_imports_cover_core_and_interop_as_a_group() {
     let source = r#"
 import {signal as state, effect as watch, linkedSignal as linked} from '@angular/core';
@@ -50,6 +56,24 @@ class Example {
         crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds,
         1
     );
+    let (capture, tree) = crate::ir::invocation_evidence::collect_typescript_source_with_tree(source).unwrap();
+    let view = capture.view(capture.source_id(), source).unwrap();
+    let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(view.source_id(), source, tree.root_node());
+    crate::work_observations_af_perf_002::reset();
+    let retained = super::extract_signal_shape_with_tree(source, Some(&tree), Some(&imports), Some(&view)).unwrap();
+    assert_eq!(retained.render(Fidelity::High), shape.render(Fidelity::High));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds, 0);
+    let lookups = crate::work_observations_af_perf_002::snapshot().angular_signal_call_node_lookups;
+    assert!(lookups > 0 && lookups < view.occurrences().len());
+    let expanded = format!("{source}\n{}", "core.unrelated();\n".repeat(32));
+    let (capture, expanded_tree) = crate::ir::invocation_evidence::collect_typescript_source_with_tree(&expanded).unwrap();
+    let expanded_view = capture.view(capture.source_id(), &expanded).unwrap();
+    let expanded_imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(expanded_view.source_id(), &expanded, expanded_tree.root_node());
+    crate::work_observations_af_perf_002::reset();
+    let expanded_shape = super::extract_signal_shape_with_tree(&expanded, Some(&expanded_tree), Some(&expanded_imports), Some(&expanded_view)).unwrap();
+    assert_eq!(expanded_shape.render(Fidelity::High), shape.render(Fidelity::High));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().angular_signal_call_node_lookups, lookups);
+    assert!(!view.borrows_source(&expanded));
     let facts: Vec<_> = shape
         .signals
         .iter()

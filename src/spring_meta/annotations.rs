@@ -6,9 +6,9 @@
 // reparsing. Field-level declarations are delegated to `annotations::fields`.
 
 use crate::compression::Fidelity;
-use crate::layers::meta::http::Method;
-use crate::semantic_intelligence::compile_reference;
-use crate::meta_util::{borrow_call_expression, split_top_level};
+use crate::layers::meta::http::{EndpointRecipe, Method};
+use crate::semantic_intelligence::compile_reference_rows;
+use crate::meta_util::{borrow_call_expression, split_top_level_borrowed};
 use crate::spring_meta::markers::{
     RequestMappingMapping, build_autowired_line, build_bean_line, build_configuration_line,
     build_configuration_properties_line, build_repository_line, build_service_line,
@@ -18,9 +18,12 @@ use crate::spring_meta::markers::{
 mod capture;
 mod fields;
 mod recipe;
+mod route_operands;
 pub(crate) use recipe::{JvmProjection, JvmRoleRecipe};
 pub(crate) use capture::Capture;
 use fields::{FieldAnnotations, collect_field_annotations};
+#[cfg(feature = "spring_boot")]
+pub(crate) use fields::trace_captured_fields;
 
 /// Result of [`extract_annotations`]: the Φ marker lines.
 pub struct AnnotationsResult {
@@ -104,7 +107,7 @@ pub(crate) fn project_annotations(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AnnotationKind {
     RestController,
@@ -127,7 +130,8 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
     let len = bytes.len();
     let mut i = 0;
 
-    while let Some(recipe) = next_written_annotation(head, &mut i) {
+    while let Some(name) = next_written_annotation(head, &mut i) {
+        let (recipe, endpoint) = classify_annotation(name);
         while i < len && (bytes[i] == b' ' || bytes[i] == b'\t' || bytes[i] == b'\n') {
             i += 1;
         }
@@ -142,8 +146,8 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
         }
         annotations.push(Annotation {
             arg,
-            kind: recipe.role,
-            projection: recipe.projection,
+            recipe,
+            endpoint,
             request_mappings: Default::default(),
         });
     }
@@ -154,8 +158,8 @@ pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
 #[derive(Debug, Clone)]
 pub(crate) struct Annotation<'a> {
     pub(crate) arg: &'a str,
-    pub(crate) kind: AnnotationKind,
-    pub(super) projection: Option<JvmProjection>,
+    recipe: JvmRoleRecipe,
+    endpoint: Option<&'static EndpointRecipe>,
     request_mappings: std::cell::OnceCell<Vec<RequestMappingMapping>>,
 }
 
@@ -166,36 +170,55 @@ impl Annotation<'_> {
             crate::work_observations_af_perf_002::update(|counts| {
                 counts.spring_class_route_decodes += 1;
             });
-            match self.kind {
-                AnnotationKind::Verb(method) => decode_verb_mappings(method, self.arg),
+            match self.recipe.role {
+                AnnotationKind::Verb(method) => decode_verb_mappings(method, self.arg, self.endpoint),
                 _ => parse_request_mappings(self.arg),
             }
         })
     }
 }
 
-fn next_written_annotation(source: &str, cursor: &mut usize) -> Option<JvmRoleRecipe> {
+fn next_written_annotation<'a>(source: &'a str, cursor: &mut usize) -> Option<&'a str> {
     let bytes = source.as_bytes();
     while let Some(offset) = bytes.get(*cursor..)?.iter().position(|&byte| byte == b'@') {
         let start = *cursor + offset + 1;
         *cursor = start;
         while bytes
             .get(*cursor)
-            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$'))
+            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$' | b'.'))
         {
             *cursor += 1;
         }
         if *cursor > start {
-            return Some(classify_annotation(&source[start..*cursor]));
+            return Some(&source[start..*cursor]);
         }
     }
     None
 }
 
-fn classify_annotation(name: &str) -> JvmRoleRecipe {
-    annotation_profile().get(name).map_or(
-        JvmRoleRecipe { role: AnnotationKind::Other, projection: None },
-        |row| JvmRoleRecipe { role: row.kind, projection: row.native.as_ref().and_then(|native| native.projection) },
+fn classify_annotation(name: &str) -> (JvmRoleRecipe, Option<&'static EndpointRecipe>) {
+    let terminal = name.rsplit('.').next().unwrap_or(name);
+    annotation_profile().get(terminal).filter(|row| {
+        name == terminal || row.native.as_ref().is_some_and(|native| native.annotation == name)
+            || row.http_annotation == Some(name)
+    }).map_or(
+        (JvmRoleRecipe { role: AnnotationKind::Other, projection: None }, None),
+        |row| {
+            #[cfg(all(feature = "angular", feature = "spring_boot"))]
+            if row.native.is_some() {
+                return (native_profile::written_role(terminal)
+                    .unwrap_or(JvmRoleRecipe { role: AnnotationKind::Other, projection: None }), None);
+            }
+            #[cfg(all(feature = "angular", feature = "spring_boot"))]
+            if row.http_annotation.is_some() && matches!(row.kind, AnnotationKind::Verb(_)) {
+                let endpoint = native_profile::written_http_recipe(terminal);
+                return (JvmRoleRecipe {
+                    role: endpoint.map_or(AnnotationKind::Other, |recipe| AnnotationKind::Verb(recipe.method)),
+                    projection: None,
+                }, endpoint);
+            }
+            (JvmRoleRecipe { role: row.kind, projection: row.native.as_ref().and_then(|native| native.projection) }, None)
+        },
     )
 }
 
@@ -213,6 +236,7 @@ struct WrittenAnnotation<'a> {
     kind: AnnotationKind,
     #[serde(borrow)]
     native: Option<NativeAnnotation<'a>>,
+    http_annotation: Option<&'a str>,
 }
 
 #[derive(serde::Deserialize)]
@@ -246,10 +270,35 @@ pub(crate) fn native_role_allowed(kind: AnnotationKind, target: crate::semantic_
 type AnnotationProfile = std::collections::BTreeMap<&'static str, WrittenAnnotation<'static>>;
 
 fn annotation_profile() -> &'static AnnotationProfile {
-    static PROFILE: std::sync::OnceLock<AnnotationProfile> = std::sync::OnceLock::new();
+    &written_profile().annotations
+}
+
+pub(super) fn weak_import_qualifier() -> &'static str {
+    written_profile().weak_import_qualifier
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenProfileSource<'a> {
+    weak_import_qualifier: &'a str,
+    #[serde(borrow)]
+    annotations: Vec<WrittenAnnotation<'a>>,
+}
+
+struct WrittenProfile {
+    weak_import_qualifier: &'static str,
+    annotations: AnnotationProfile,
+}
+
+fn written_profile() -> &'static WrittenProfile {
+    static PROFILE: std::sync::OnceLock<WrittenProfile> = std::sync::OnceLock::new();
     PROFILE.get_or_init(|| {
-        compile_reference(
-            include_str!("annotations/written-reference.json"),
+        let source: WrittenProfileSource<'static> =
+            serde_json::from_str(include_str!("annotations/written-reference.json"))
+                .expect("valid written Spring annotation reference");
+        assert!(!source.weak_import_qualifier.trim().is_empty());
+        let annotations = compile_reference_rows(
+            source.annotations,
             |row: WrittenAnnotation<'static>| {
                 let name = row.pattern.strip_prefix('@')?;
                 let name = name.strip_suffix('(').unwrap_or(name);
@@ -260,12 +309,20 @@ fn annotation_profile() -> &'static AnnotationProfile {
                 {
                     return None;
                 }
+                if let Some(annotation) = row.http_annotation
+                    && (annotation.rsplit('.').next() != Some(name)
+                        || !matches!(row.kind, AnnotationKind::Verb(_) | AnnotationKind::RequestMapping)
+                        || row.native.is_some())
+                {
+                    return None;
+                }
                 Some((name, row))
             },
         )
         .expect("valid written Spring annotation reference profile")
         .into_iter()
-        .collect()
+        .collect();
+        WrittenProfile { weak_import_qualifier: source.weak_import_qualifier, annotations }
     })
 }
 
@@ -275,7 +332,33 @@ mod native_profile;
 #[cfg(all(feature = "angular", feature = "spring_boot"))]
 pub(crate) use native_profile::native_role_plan;
 
-fn decode_verb_mappings(method: Method, arguments: &str) -> Vec<RequestMappingMapping> {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenRouteOperands {
+    path: Vec<String>,
+    method: String,
+    method_prefix: String,
+    artifact: String,
+    allow_equal_path_aliases: bool,
+}
+
+fn written_route_operands() -> &'static WrittenRouteOperands {
+    static OPERANDS: std::sync::OnceLock<WrittenRouteOperands> = std::sync::OnceLock::new();
+    OPERANDS.get_or_init(|| {
+        let mut operands: WrittenRouteOperands = serde_json::from_str(include_str!("annotations/written-route-operands.json"))
+            .expect("valid written route operand definitions");
+        crate::layers::meta::http::normalize_path_members(&mut operands.path)
+            .expect("valid written path aliases");
+        assert!(!operands.method.trim().is_empty() && !operands.path.contains(&operands.method)
+            && !operands.method_prefix.trim().is_empty() && !operands.artifact.trim().is_empty());
+        operands
+    })
+}
+
+fn decode_verb_mappings(method: Method, arguments: &str, endpoint: Option<&EndpointRecipe>) -> Vec<RequestMappingMapping> {
+    if let Some(mappings) = route_operands::java_mappings(arguments, Some(method), endpoint) {
+        return mappings;
+    }
     let mut mappings = Vec::new();
     let mut push_mapping = |path: &str| {
         mappings.push(RequestMappingMapping {
@@ -286,15 +369,20 @@ fn decode_verb_mappings(method: Method, arguments: &str) -> Vec<RequestMappingMa
     if let Some(path) = mapping_literal(arguments) {
         push_mapping(path);
     }
-    visit_mapping_fields(arguments, |key, value| {
-        if matches!(key, "value" | "path") {
+    visit_mapping_fields(arguments, endpoint, |operand, value| {
+        if matches!(operand, MappingOperand::Path) {
             push_mapping(value);
         }
     });
     mappings
 }
 
-fn visit_mapping_fields(arguments: &str, mut visit: impl FnMut(&str, &str)) {
+enum MappingOperand {
+    Path,
+    Method,
+}
+
+fn visit_mapping_fields<'a>(arguments: &'a str, endpoint: Option<&EndpointRecipe>, mut visit: impl FnMut(MappingOperand, &'a str)) {
     let arguments = arguments.trim();
     let Some(body) = arguments
         .strip_prefix('{')
@@ -302,10 +390,19 @@ fn visit_mapping_fields(arguments: &str, mut visit: impl FnMut(&str, &str)) {
     else {
         return;
     };
-    for part in split_top_level(body, ',') {
-        if let Some((key, value)) = part.trim().split_once(':') {
-            visit(key.trim(), unquote(value.trim()));
-        }
+    let operands = written_route_operands();
+    let paths = endpoint.map_or(operands.path.as_slice(), |recipe| recipe.path_members.as_slice());
+    for part in split_top_level_borrowed(body, ',') {
+        let Some((key, value)) = part.trim().split_once(':') else { continue };
+        let key = key.trim();
+        let operand = if paths.binary_search_by(|name| name.as_str().cmp(key)).is_ok() {
+            MappingOperand::Path
+        } else if key == operands.method {
+            MappingOperand::Method
+        } else {
+            continue;
+        };
+        visit(operand, unquote(value.trim()));
     }
 }
 
@@ -317,21 +414,26 @@ fn mapping_literal(arguments: &str) -> Option<&str> {
 }
 
 fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
-    let mut path = mapping_literal(arguments).map(str::to_owned);
+    if let Some(mappings) = route_operands::java_mappings(arguments, None, None) {
+        return mappings;
+    }
+    let mut path = mapping_literal(arguments);
     let mut method = None;
-    visit_mapping_fields(arguments, |key, value| match key {
-        "value" | "path" => path = Some(value.to_owned()),
-        "method" => method = Some(value.to_owned()),
-        _ => {}
+    visit_mapping_fields(arguments, None, |operand, value| match operand {
+        MappingOperand::Path => path = Some(value),
+        MappingOperand::Method => method = Some(value),
     });
-    path.map(|path| RequestMappingMapping { method, path })
+    path.map(|path| RequestMappingMapping {
+        method: method.map(str::to_owned),
+        path: path.to_owned(),
+    })
         .into_iter()
         .collect()
 }
 
 fn visit_method_annotations<'a>(
     body: &'a str,
-    mut visit: impl FnMut(&'a str, JvmRoleRecipe, &'a str),
+    mut visit: impl FnMut(&'a str, JvmRoleRecipe, Option<&'static EndpointRecipe>, &'a str),
 ) {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| {
@@ -342,8 +444,9 @@ fn visit_method_annotations<'a>(
     let len = bytes.len();
     let mut i = 0;
 
-    while let Some(recipe) = next_written_annotation(body, &mut i) {
-        if recipe.projects_bean() || matches!(recipe.role, AnnotationKind::Verb(_)) {
+    while let Some(name) = next_written_annotation(body, &mut i) {
+        let (recipe, endpoint) = classify_annotation(name);
+        if recipe.projects_bean() || matches!(recipe.role, AnnotationKind::Verb(_) | AnnotationKind::RequestMapping) {
             // Extract annotation arguments
             let mut arg = "";
             if i < len && bytes[i] == b'(' {
@@ -392,7 +495,7 @@ fn visit_method_annotations<'a>(
                         }
                         let method_name = body[j..name_end].trim();
                         if !method_name.is_empty() {
-                            visit(method_name, recipe, arg);
+                            visit(method_name, recipe, endpoint, arg);
                         }
                         break;
                     }

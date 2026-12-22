@@ -7,26 +7,84 @@ use std::path::Path;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct MetadataFields {
+pub(crate) struct MetadataFields {
     pub(super) declarations: &'static str,
     pub(super) imports: &'static str,
     pub(super) exports: &'static str,
     pub(super) standalone: &'static str,
     pub(super) standalone_default_major: u32,
+    pub(crate) selector: &'static str,
+    pub(crate) pipe_name: &'static str,
+    pub(crate) template: &'static str,
+    pub(crate) template_url: &'static str,
+    pub(crate) host_directives: HostDirectiveFields,
 }
 
-pub(super) fn metadata_fields() -> &'static MetadataFields {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HostDirectiveFields {
+    pub(crate) field: &'static str,
+    pub(crate) directive: &'static str,
+    pub(crate) inputs: &'static str,
+    pub(crate) outputs: &'static str,
+}
+
+pub(crate) fn metadata_fields() -> &'static MetadataFields {
     static FIELDS: std::sync::OnceLock<MetadataFields> = std::sync::OnceLock::new();
     FIELDS.get_or_init(|| {
         let fields: MetadataFields = serde_json::from_str(include_str!("module_metadata/field-reference.json"))
             .expect("valid embedded Angular module fields");
         let mut distinct = std::collections::BTreeSet::new();
-        assert!([fields.declarations, fields.imports, fields.exports, fields.standalone]
+        assert!([fields.declarations, fields.imports, fields.exports, fields.standalone,
+            fields.selector, fields.pipe_name, fields.template, fields.template_url, fields.host_directives.field]
             .into_iter()
+            .all(|name| !name.is_empty() && distinct.insert(name)));
+        let host = &fields.host_directives;
+        distinct.clear();
+        assert!([host.directive, host.inputs, host.outputs].into_iter()
             .all(|name| !name.is_empty() && distinct.insert(name)));
         assert!(fields.standalone_default_major > 0);
         fields
     })
+}
+
+/// Select exactly one written metadata operand without interpreting its value.
+#[cfg(feature = "angular")]
+pub(crate) fn written_field<'tree>(
+    object: tree_sitter::Node<'tree>,
+    source: &str,
+    names: &[&str],
+) -> Option<(usize, tree_sitter::Node<'tree>)> {
+    use crate::ir::typescript_resolution::string_value::decode;
+    if object.kind() != "object" {
+        return None;
+    }
+    let mut selected = None;
+    let mut cursor = object.walk();
+    for member in object.named_children(&mut cursor) {
+        let key = match member.kind() {
+            "comment" => continue,
+            "shorthand_property_identifier" => member,
+            "pair" => member.child_by_field_name("key")?,
+            _ => return None,
+        };
+        let written = key.utf8_text(source.as_bytes()).ok()?;
+        let decoded;
+        let name = match key.kind() {
+            "property_identifier" | "shorthand_property_identifier" if !written.contains('\\') => written,
+            "string" => {
+                decoded = decode(written)?;
+                &decoded
+            }
+            _ => return None,
+        };
+        if let Some(index) = names.iter().position(|candidate| *candidate == name)
+            && selected.replace((index, member.child_by_field_name("value")?)).is_some()
+        {
+            return None;
+        }
+    }
+    selected
 }
 
 #[cfg(feature = "angular")]

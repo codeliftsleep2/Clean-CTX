@@ -1,7 +1,10 @@
 //! Structured C# declaration identity and Class base-list lowering.
 
 use super::{CapturedNode, CoreOp, PassContext};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+type ByteRange = (usize, usize);
+type AttributeMembers = HashMap<ByteRange, BTreeMap<ByteRange, String>>;
 
 /// Compilation-local source declarations, recorded before provenance is projected away.
 #[derive(Debug, Default)]
@@ -9,23 +12,48 @@ pub(crate) struct CSharpDeclarationInputs {
     pub methods: HashMap<(usize, usize), (String, String)>,
     pub class_arities: HashMap<(usize, usize), usize>,
     pub attribute_strings: HashMap<(usize, usize), (usize, usize)>,
+    pub attribute_type_operands: HashMap<ByteRange, ByteRange>,
+    pub attribute_members: AttributeMembers,
+    pub attribute_member_strings: HashMap<ByteRange, ByteRange>,
     pub attributes_without_arguments: HashSet<(usize, usize)>,
     pub explicitly_targeted_attributes: HashSet<(usize, usize)>,
     pub method_targeted_attributes: HashSet<(usize, usize)>,
     pub type_targeted_attributes: HashSet<(usize, usize)>,
+    pub property_targeted_attributes: HashSet<(usize, usize)>,
+    pub field_targeted_attributes: HashSet<(usize, usize)>,
+    pub attribute_names: HashMap<ByteRange, String>,
     pub attribute_owners: HashMap<(usize, usize), (usize, usize)>,
+    pub property_captures: Vec<CapturedNode>,
+    #[cfg(feature = "dotnet")]
+    pub compilation_unit: Option<crate::ir::csharp_resolution::CSharpCompilationUnit>,
 }
 
 impl CSharpDeclarationInputs {
     pub(super) fn prepare_captures(&mut self, captures: &mut Vec<CapturedNode>) {
+        #[cfg(feature = "dotnet")]
+        {
+            self.compilation_unit = None;
+        }
         apply_csharp_declaration_names(captures);
         self.collect_class_arities(captures);
         self.collect_attribute_evidence(captures);
+        self.property_captures = captures
+            .extract_if(.., |capture| {
+                capture.name.starts_with("csharp.property_")
+                    || capture.name.starts_with("csharp.field_")
+                    || matches!(capture.name.as_str(), "csharp.generic_class" | "csharp.class_type_parameter")
+            })
+            .collect();
         captures.retain(|capture| {
             !capture.name.starts_with("csharp.attribute_string")
+                && !capture.name.starts_with("csharp.attribute_type_operand")
+                && !capture.name.starts_with("csharp.attribute_member_")
                 && capture.name != "csharp.attribute_explicit_target"
                 && capture.name != "csharp.attribute_method_target"
                 && capture.name != "csharp.attribute_type_target"
+                && capture.name != "csharp.attribute_property_target"
+                && capture.name != "csharp.attribute_field_target"
+                && capture.name != "csharp.attribute_name_owner"
                 && capture.name != "csharp.attribute_without_arguments"
                 && capture.name != "_attribute_arguments"
                 && capture.name != "csharp.method_attribute_owner"
@@ -36,10 +64,16 @@ impl CSharpDeclarationInputs {
     pub(super) fn collect_attribute_evidence(&mut self, captures: &[CapturedNode]) {
         self.attribute_owners.clear();
         self.attribute_strings.clear();
+        self.attribute_type_operands.clear();
+        self.attribute_members.clear();
+        self.attribute_member_strings.clear();
         self.attributes_without_arguments.clear();
         self.explicitly_targeted_attributes.clear();
         self.method_targeted_attributes.clear();
         self.type_targeted_attributes.clear();
+        self.property_targeted_attributes.clear();
+        self.field_targeted_attributes.clear();
+        self.attribute_names.clear();
 
         // Query match identities link each payload to its parser-owned declaration.
         let owners: HashMap<_, _> = captures
@@ -49,18 +83,32 @@ impl CSharpDeclarationInputs {
                     cap.name.as_str(),
                     "csharp.method_attribute_owner"
                         | "csharp.class_attribute_owner"
+                        | "csharp.property_attribute_owner"
+                        | "csharp.attribute_name_owner"
                         | "csharp.attribute_string_owner"
+                        | "csharp.attribute_type_operand_owner"
+                        | "csharp.attribute_member_owner"
+                        | "csharp.attribute_member_string_owner"
                 )
             })
             .map(|cap| (cap.match_index, (cap.start_byte, cap.end_byte)))
+            .collect();
+        let member_names: HashMap<_, _> = captures.iter()
+            .filter(|capture| capture.name == "csharp.attribute_member_name")
+            .map(|capture| (capture.match_index, capture.raw_text.as_str()))
             .collect();
 
         for cap in captures {
             let span = (cap.start_byte, cap.end_byte);
             match cap.name.as_str() {
-                "csharp.method_attribute" | "csharp.class_attribute" => {
+                "csharp.method_attribute" | "csharp.class_attribute" | "csharp.property_attribute" => {
                     if let Some(&owner) = owners.get(&cap.match_index) {
                         self.attribute_owners.insert(span, owner);
+                    }
+                }
+                "csharp.attribute_name" => {
+                    if let Some(&owner) = owners.get(&cap.match_index) {
+                        self.attribute_names.insert(owner, cap.raw_text.clone());
                     }
                 }
                 "csharp.attribute_string" | "csharp.attribute_string_empty" => {
@@ -76,6 +124,27 @@ impl CSharpDeclarationInputs {
                 "csharp.attribute_without_arguments" => {
                     self.attributes_without_arguments.insert(span);
                 }
+                "csharp.attribute_type_operand" => {
+                    if let Some(&owner) = owners.get(&cap.match_index) {
+                        self.attribute_type_operands.insert(owner, span);
+                    }
+                }
+                "csharp.attribute_member_value" => {
+                    if let (Some(&owner), Some(&name)) =
+                        (owners.get(&cap.match_index), member_names.get(&cap.match_index))
+                    {
+                        self.attribute_members.entry(owner).or_default()
+                            .entry(span).or_insert_with(|| name.trim_start_matches('@').to_owned());
+                    }
+                }
+                "csharp.attribute_member_string" => {
+                    if let Some(&owner) = owners.get(&cap.match_index) {
+                        self.attribute_member_strings.insert(owner, span);
+                    }
+                }
+                "csharp.attribute_member_string_empty" => {
+                    self.attribute_member_strings.insert(span, (span.0 + 1, span.1 - 1));
+                }
                 "csharp.attribute_explicit_target" => {
                     self.explicitly_targeted_attributes.insert(span);
                 }
@@ -84,6 +153,12 @@ impl CSharpDeclarationInputs {
                 }
                 "csharp.attribute_type_target" => {
                     self.type_targeted_attributes.insert(span);
+                }
+                "csharp.attribute_property_target" => {
+                    self.property_targeted_attributes.insert(span);
+                }
+                "csharp.attribute_field_target" => {
+                    self.field_targeted_attributes.insert(span);
                 }
                 _ => {}
             }

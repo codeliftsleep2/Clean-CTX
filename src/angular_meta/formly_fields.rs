@@ -1,18 +1,18 @@
 //! Shared qualified field selection for native and written Formly shapes.
 use super::{
     FormlyField, is_identifier,
-    profile::{Role, profile},
+    profile::{Profile, Role},
 };
 use crate::{
-    angular_meta::util::find_matching_brace, meta_util::split_top_level_borrowed,
+    meta_util::{exact_delimited_body, split_top_level_borrowed},
     semantic_intelligence::WrittenProperty,
 };
 use std::{borrow::Cow, collections::BTreeMap};
 
-pub(super) fn parse_field_array(array: &str) -> Vec<FormlyField> {
+pub(super) fn parse_field_array(array: &str, profile: &Profile) -> Vec<FormlyField> {
     split_top_level_borrowed(array, ',')
         .into_iter()
-        .filter_map(parse_field_object)
+        .filter_map(|object| parse_field_object(object, profile))
         .collect()
 }
 
@@ -29,26 +29,27 @@ impl ShapeValue<'_, '_> {
         }
     }
 
-    fn children(self) -> Vec<FormlyField> {
+    fn children(self, profile: &Profile) -> Vec<FormlyField> {
         match self {
             Self::Native(node, source) if node.kind() == "array" => {
-                native_field_array(node, source)
+                native_field_array(node, source, profile)
             }
-            Self::Written(value) => parse_array_value(&value),
+            Self::Written(value) => parse_array_value(&value, profile),
             _ => Vec::new(),
         }
     }
 
-    fn expressions(self) -> Vec<String> {
+    fn expressions(self, profile: &Profile) -> Vec<String> {
         match self {
             Self::Native(node, source) if node.kind() == "object" => unique_expression_targets(
+                profile,
                 node.named_children(&mut node.walk())
                     .filter_map(|property| {
                         let key = native_property_name(property)?;
                         static_property_name(source.get(key.byte_range())?)
                     }),
             ),
-            Self::Written(value) => expression_targets(&value),
+            Self::Written(value) => expression_targets(&value, profile),
             _ => Vec::new(),
         }
     }
@@ -66,7 +67,7 @@ fn native_property_name(property: tree_sitter::Node<'_>) -> Option<tree_sitter::
     }
 }
 
-pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str) -> Vec<FormlyField> {
+pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str, profile: &Profile) -> Vec<FormlyField> {
     array
         .named_children(&mut array.walk())
         .filter(|child| child.kind() == "object")
@@ -85,7 +86,7 @@ pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str) -> 
                 let Some(role) = source
                     .get(key.byte_range())
                     .and_then(static_property_name)
-                    .and_then(|name| profile().property(&name))
+                    .and_then(|name| profile.property(&name))
                 else {
                     continue;
                 };
@@ -95,22 +96,16 @@ pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str) -> 
                     .map(|value| (position, ShapeValue::Native(value, source)));
                 selected.entry(role).or_default().record(value);
             }
-            materialize_field(selected)
+            materialize_field(selected, profile)
         })
         .collect()
 }
 
-fn parse_field_object(object: &str) -> Option<FormlyField> {
-    if !object.starts_with('{') {
-        return None;
-    }
-    let close = find_matching_brace(object, '{')?;
-    if !object[close + 1..].trim().is_empty() {
-        return None;
-    }
+fn parse_field_object(object: &str, profile: &Profile) -> Option<FormlyField> {
+    let body = exact_delimited_body(object, '{')?;
 
     let mut selected = SelectedProperties::new();
-    for (position, property) in split_top_level_borrowed(&object[1..close], ',')
+    for (position, property) in split_top_level_borrowed(body, ',')
         .into_iter()
         .enumerate()
     {
@@ -121,7 +116,7 @@ fn parse_field_object(object: &str) -> Option<FormlyField> {
         let Some(name) = parts.first().and_then(|name| static_property_name(name)) else {
             continue;
         };
-        let Some(role) = profile().property(&name) else {
+        let Some(role) = profile.property(&name) else {
             continue;
         };
         let value = match parts.get(1..) {
@@ -134,21 +129,21 @@ fn parse_field_object(object: &str) -> Option<FormlyField> {
             .or_default()
             .record(value.map(|value| (position, ShapeValue::Written(value))));
     }
-    materialize_field(selected)
+    materialize_field(selected, profile)
 }
 
-fn materialize_field(mut selected: SelectedProperties<'_, '_>) -> Option<FormlyField> {
+fn materialize_field(mut selected: SelectedProperties<'_, '_>, profile: &Profile) -> Option<FormlyField> {
     // The required key qualifies independently of every optional operand.
     let mut take = |role| selected.remove(&role).and_then(WrittenProperty::unique);
     let key = take(Role::Key).and_then(|(_, value)| value.text().and_then(static_literal))?;
     let field_type = take(Role::Type).and_then(|(_, value)| value.text().and_then(static_literal));
-    let children = take(Role::Children).map_or_else(Vec::new, |(_, value)| value.children());
+    let children = take(Role::Children).map_or_else(Vec::new, |(_, value)| value.children(profile));
     let mut expression_slots = Vec::new();
     if let Some((position, _)) = take(Role::Presence) {
-        expression_slots.push((position, vec![profile().presence.to_owned()]));
+        expression_slots.push((position, vec![profile.presence.to_owned()]));
     }
     if let Some((position, value)) = take(Role::Expressions) {
-        expression_slots.push((position, value.expressions()));
+        expression_slots.push((position, value.expressions(profile)));
     }
     expression_slots.sort_by_key(|(position, _)| *position);
     let expressions = expression_slots
@@ -166,27 +161,17 @@ fn materialize_field(mut selected: SelectedProperties<'_, '_>) -> Option<FormlyF
     })
 }
 
-fn parse_array_value(value: &str) -> Vec<FormlyField> {
-    let value = value.trim();
-    if !value.starts_with('[') {
-        return Vec::new();
-    }
-    let Some(close) = find_matching_brace(value, '[') else {
-        return Vec::new();
-    };
-    parse_field_array(&value[1..close])
+fn parse_array_value(value: &str, profile: &Profile) -> Vec<FormlyField> {
+    exact_delimited_body(value, '[').map_or_else(Vec::new, |body| parse_field_array(body, profile))
 }
 
-fn expression_targets(value: &str) -> Vec<String> {
-    let value = value.trim();
-    if !value.starts_with('{') {
-        return Vec::new();
-    }
-    let Some(close) = find_matching_brace(value, '{') else {
+fn expression_targets(value: &str, profile: &Profile) -> Vec<String> {
+    let Some(body) = exact_delimited_body(value, '{') else {
         return Vec::new();
     };
     unique_expression_targets(
-        split_top_level_borrowed(&value[1..close], ',')
+        profile,
+        split_top_level_borrowed(body, ',')
             .into_iter()
             .filter_map(|property| {
                 let parts = split_top_level_borrowed(property, ':');
@@ -195,10 +180,10 @@ fn expression_targets(value: &str) -> Vec<String> {
     )
 }
 
-fn unique_expression_targets(targets: impl Iterator<Item = String>) -> Vec<String> {
+fn unique_expression_targets(profile: &Profile, targets: impl Iterator<Item = String>) -> Vec<String> {
     let mut selected = BTreeMap::<String, WrittenProperty<usize>>::new();
     for (position, target) in targets.enumerate() {
-        if profile().expression_target(&target) {
+        if profile.expression_target(&target) {
             selected.entry(target).or_default().record(Some(position));
         }
     }

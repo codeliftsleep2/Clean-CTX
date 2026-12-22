@@ -52,7 +52,11 @@ fn edges(source: &str) -> Vec<crate::layers::meta::semantic::SemanticEdge> {
 #[test]
 fn structured_signal_initializers_publish_input_output_and_model_relations() {
     let source = "import { Component, input, model, output } from '@angular/core';\n@Component({}) class Panel { title = input<string>(); requiredTitle = input.required<string>(); changed = output<string>(); selected = model(false); }";
+    crate::work_observations_af_perf_002::reset();
     let edges = edges(source);
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(counts.typescript_value_import_index_builds, 1);
+    assert_eq!(counts.angular_written_member_owner_evaluations, 1);
     let relations = |name: &str| {
         edges
             .iter()
@@ -95,6 +99,40 @@ fn structured_signals_reach_the_production_compiler_boundary() {
 }
 
 #[test]
+fn issue_192_written_members_and_providers_share_operation_imports() {
+    use crate::{
+        compression::Fidelity,
+        layers::{LayerRegistry, meta::MetaLayerContext},
+        meta_util::LexicalRegions,
+        work_observations_af_perf_002 as work,
+    };
+    use std::path::Path;
+
+    let owner = "@Component({ providers: [Target] }) class Host { title = input(''); }";
+    let source = format!(
+        "import {{ Component, input }} from '@angular/core'; import {{ Target }} from './target';\n{owner}"
+    );
+    let (evidence, tree) =
+        crate::ir::invocation_evidence::collect_typescript_source_with_tree(&source).unwrap();
+    let view = evidence.view("standalone-typescript", &source).unwrap();
+    let captures = [("Host".to_owned(), owner.to_owned())];
+    let regions = LexicalRegions::new(&source);
+    let mut context = MetaLayerContext::new(
+        &source, Path::new("host.ts"), &[], &captures, Fidelity::High, None, &regions,
+    );
+    context.typescript_tree = Some(&tree);
+    context.invocation_evidence = Some(&view);
+
+    work::reset();
+    let (_, edges, _) = LayerRegistry::default().evaluate_meta_layers_context(&context);
+    assert!(edges.iter().any(|edge| edge.relation == SemanticRelation::HasInput
+        && edge.object.name == "title"));
+    assert!(edges.iter().any(|edge| edge.relation == SemanticRelation::RegistersProvider
+        && edge.object.name == "Target"));
+    assert_eq!(work::snapshot().typescript_value_import_index_builds, 1);
+}
+
+#[test]
 fn same_spelling_local_receiver_and_nested_signal_calls_are_negative() {
     let source = "import { Component } from '@angular/core';\nfunction input<T>() { return 1; }\n@Component({}) class Panel { local = input<string>(); receiver = api.input(); nested = wrap(input()); }";
     assert!(edges(source).is_empty());
@@ -128,15 +166,18 @@ fn functional_guard_authorities_are_joined() {
         .expect("exact callable declaration node");
     let role_declaration =
         super::ancestor(declaration, "variable_declarator").unwrap_or(declaration);
-    let role = super::functional_role(source_id, source, role_declaration)
+    let role = super::functional_role(source_id, source, tree.root_node(), role_declaration)
         .expect("Angular functional role import authority");
-    assert_eq!(role.0, "Guard");
+    assert_eq!(role, "Guard");
+    let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(
+        source_id, source, tree.root_node(),
+    );
     let argument = call.arguments().first().expect("inject token argument");
     let argument_node =
         super::exact_node(tree.root_node(), argument.span()).expect("exact inject token node");
     assert_eq!(
         crate::angular_meta::provider_semantics::reference_identity(
-            source_id,
+            &imports,
             source,
             tree.root_node(),
             argument_node,
@@ -144,10 +185,15 @@ fn functional_guard_authorities_are_joined() {
         .as_deref(),
         Some("AuditService")
     );
-    assert!(
-        super::functional_inject(source_id, source, tree.root_node(), &view, call).is_some(),
-        "final functional inject projection"
-    );
+    let mut roles = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        assert!(
+            super::functional_inject(source_id, source, tree.root_node(), &imports, &view, call, &mut roles)
+                .is_some(),
+            "final functional inject projection"
+        );
+    }
+    assert_eq!(roles.values().copied().collect::<Vec<_>>(), [Some("Guard")]);
 }
 #[test]
 fn functional_guard_inject_joins_role_owner_and_resolved_token() {

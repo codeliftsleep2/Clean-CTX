@@ -201,7 +201,16 @@ class CollectAnnotations {
         }
         requireCurrent(demandFile.witness());
         // Text fields are base64 UTF-8 so paths and identity cannot split records.
-        System.out.printf("schema\t7\t%s\t%s\t%s%n", encode(Runtime.version().toString()), args[2], demandFile.witness().hash());
+        // Shared annotation syntax can be attributed to several field declarations.
+        // Each consecutive annotation/owner/member group remains independently
+        // attributed, with one written span shared by its compiler field owners.
+        var annotationStarts = new HashSet<Integer>();
+        boolean sharedAnnotation = false;
+        for (var occurrence : occurrences) {
+            sharedAnnotation |= !annotationStarts.add(occurrence.start());
+        }
+        System.out.printf("schema\t%d\t%s\t%s\t%s%n", sharedAnnotation ? 8 : 7,
+            encode(Runtime.version().toString()), args[2], demandFile.witness().hash());
         System.out.printf("source\t%s\t%s%n", encode(source.path().toString()), source.hash());
         for (var snapshot : sources.values()) {
             var peer = snapshot.witness();

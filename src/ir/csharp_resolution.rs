@@ -18,16 +18,20 @@ mod compilation;
 pub(crate) mod evaluated_references;
 #[cfg(feature = "dotnet")]
 pub(crate) use compilation::resolve_compilation_class_ancestry;
-#[cfg(all(test, feature = "dotnet"))]
+#[cfg(test)]
 pub(crate) use compilation::resolve_compilation_units;
+#[cfg(test)]
+pub(crate) use compilation::resolve_compilation_units_for_properties;
 #[cfg(feature = "csharp")]
 pub(crate) use compilation::{
-    AncestryObligations, ancestry_obligations, resolve_units_and_obligations,
+    AncestryObligations, ancestry_obligations, dependency_obligations, resolve_units_and_obligations,
     resolve_units_and_owner_obligations,
 };
 pub(crate) use compilation::{
     CSharpCompilationUnit, CSharpResolvedAttribute, CSharpResolvedClass, collect_compilation_unit,
 };
+#[cfg(feature = "csharp")]
+pub(crate) use compilation::{PropertyArgumentDemands, PropertyDemand, ResolvedProperty};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CSharpSourceSpan {
@@ -121,23 +125,10 @@ pub(crate) fn collect_syntax_facts(captures: &[CapEntry]) -> CSharpSyntaxFacts {
                 kind: CSharpTypeReferenceKind::BaseType,
                 span,
             }),
-            "csharp.attribute" => {
-                let raw = capture.raw_text.trim();
-                let written = raw.split_once('(').map_or(raw, |(name, _)| name).trim();
-                if !written.is_empty() {
-                    let leading = capture
-                        .raw_text
-                        .find(written)
-                        .expect("written attribute name is a source subslice");
-                    facts.attributes.push(CSharpAttributeReferenceFact {
-                        written: written.to_string(),
-                        span: CSharpSourceSpan {
-                            start_byte: capture.start_byte + leading,
-                            end_byte: capture.start_byte + leading + written.len(),
-                        },
-                    });
-                }
-            }
+            "csharp.attribute_name" => facts.attributes.push(CSharpAttributeReferenceFact {
+                written: capture.raw_text.clone(),
+                span,
+            }),
             "import.root" => {
                 let written = capture.raw_text.trim();
                 let rest = written.strip_prefix("using ").unwrap_or(written);
@@ -288,7 +279,7 @@ pub fn resolve_explicit_type_reference(
     let written = written.trim();
     let (written, basis) = if let Some(qualified) = written.strip_prefix("global::") {
         (qualified, CSharpResolutionBasis::GlobalQualified)
-    } else if written.contains("::") {
+    } else if written.split('<').next().is_some_and(|head| head.contains("::")) {
         return CSharpResolution::Unsupported(
             CSharpResolutionReason::UnsupportedAliasQualifiedName,
         );
@@ -298,7 +289,7 @@ pub fn resolve_explicit_type_reference(
     let Some((path, generic_arity)) = parse_explicit_type_path(written) else {
         return CSharpResolution::Unsupported(CSharpResolutionReason::MalformedTypeReference);
     };
-    if path.len() < 2 {
+    if path.len() < 2 && basis != CSharpResolutionBasis::GlobalQualified {
         return CSharpResolution::Unsupported(CSharpResolutionReason::UnsupportedSimpleName);
     }
 
@@ -346,7 +337,7 @@ pub fn resolve_ordinary_import_type_reference(
     source_symbols: &crate::ir::csharp_symbols::CSharpSourceSymbolIndex,
 ) -> CSharpResolution<CSharpTypeIdentity> {
     let written = written.trim();
-    if written.contains('.') || written.contains("::") {
+    if written.split('<').next().is_some_and(|head| head.contains('.') || head.contains("::")) {
         return CSharpResolution::Unsupported(CSharpResolutionReason::UnsupportedQualifiedName);
     }
     let Some((name, generic_arity)) = parse_named_segment(written) else {
@@ -514,18 +505,20 @@ fn parse_explicit_type_path(written: &str) -> Option<(Vec<String>, usize)> {
 }
 
 fn parse_non_generic_segment(segment: &str) -> Option<String> {
+    let segment = segment.trim();
     (!segment.contains('<') && !segment.contains('>') && is_identifier(segment))
         .then(|| segment.to_string())
 }
 
 fn parse_named_segment(segment: &str) -> Option<(String, usize)> {
+    let segment = segment.trim();
     let Some(open) = segment.find('<') else {
         return is_identifier(segment).then(|| (segment.to_string(), 0));
     };
     if !segment.ends_with('>') {
         return None;
     }
-    let name = &segment[..open];
+    let name = segment[..open].trim_end();
     if !is_identifier(name) {
         return None;
     }

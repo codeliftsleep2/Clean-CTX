@@ -31,10 +31,11 @@ fn r2_explicit_resolution_unifies_external_source_generic_and_nested_identity() 
     let widget = part(&["Example", "Models"], &[], "Widget", 0, "Widget.cs");
     let box_type = part(&["Example", "Models"], &[], "Box", 1, "Box.cs");
     let nested = part(&["Example"], &["Outer"], "Inner", 0, "Outer.cs");
+    let global = part(&[], &[], "GlobalBox", 1, "GlobalBox.cs");
     let ambiguous_one = part(&["Example"], &[], "Duplicate", 0, "One.cs");
     let ambiguous_two = part(&["Example"], &[], "Duplicate", 0, "Two.cs");
     let index =
-        CSharpSourceSymbolIndex::build([widget, box_type, nested, ambiguous_one, ambiguous_two]);
+        CSharpSourceSymbolIndex::build([widget, box_type, nested, global, ambiguous_one, ambiguous_two]);
     let external = [CSharpTypeIdentity::known_external("External.Api.Contract")];
 
     for written in ["Example.Models.Widget", "global::Example.Models.Widget"] {
@@ -51,6 +52,7 @@ fn r2_explicit_resolution_unifies_external_source_generic_and_nested_identity() 
     for written in [
         "Example.Models.Box<string>",
         "Example.Models.Box<(string Name, int[,] Values)>",
+        "Example.Models.Box <global::Example.Models.Widget>",
     ] {
         let CSharpResolution::Resolved { identity, .. } =
             resolve_explicit_type_reference(written, &external, &index)
@@ -60,6 +62,10 @@ fn r2_explicit_resolution_unifies_external_source_generic_and_nested_identity() 
         assert_eq!(identity.qualified_name, "Example.Models.Box");
         assert_eq!(identity.generic_arity, 1);
     }
+    assert!(matches!(
+        resolve_explicit_type_reference("global::GlobalBox<Example.Models.Widget>", &external, &index),
+        CSharpResolution::Resolved { identity, .. } if identity.qualified_name == "GlobalBox" && identity.generic_arity == 1
+    ));
     assert!(!matches!(
         resolve_explicit_type_reference("Example.Models.Box<(int[,), int]>", &external, &index),
         CSharpResolution::Resolved { .. }

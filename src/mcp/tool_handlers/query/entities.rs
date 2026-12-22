@@ -226,26 +226,35 @@ fn try_prepare_entities_in_file(
     let source_hash = state.cache_read().compute_hash(source.as_bytes());
     let fidelity = semantic_fidelity(args, state)?;
     let workspace_fidelity = crate::workspace::index::SemanticFidelity::for_request(fidelity);
-    let has_object_actions =
-        crate::angular_meta::ngrx::discriminants::has_object_string_actions(&source);
-    let has_object_switch =
-        crate::angular_meta::ngrx::discriminants::has_switch_action_type_handlers(&source);
-    let has_ngrx_registration =
-        crate::angular_meta::ngrx::object_registration::has_registration(&canonical_path, &source);
-    if has_object_actions || has_object_switch || has_ngrx_registration {
-        for term in
-            crate::angular_meta::ngrx::object_actions::hydration_terms(&canonical_path, &source)
-        {
-            context.hydrate(
-                state,
-                "entities_in_file",
-                &term,
-                workspace_root,
-                crate::mcp::tool_handlers::hydration::HydrationRequirement::Semantic(
-                    workspace_fidelity,
-                ),
-            )?;
-        }
+    use crate::angular_meta::ngrx::{discriminants, object_registration};
+    let (has_object_actions, has_object_switch, has_ngrx_registration, terms) =
+        object_registration::parse(&source).map_or_else(|| (false, false, false, Vec::new()), |tree| {
+            let root = tree.root_node();
+            let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(&canonical_path, &source, root);
+            let actions = discriminants::has_object_string_actions(&source, root);
+            let switches = discriminants::has_switch_action_type_handlers(&source, Some(&tree));
+            let registrations =
+                object_registration::collect_registrations(&canonical_path, &source, root, &imports);
+            let has_registration = !registrations.is_empty();
+            let terms = if actions || switches || has_registration {
+                crate::angular_meta::ngrx::object_actions::hydration_terms(
+                    &canonical_path, &source, root, &imports, &registrations,
+                )
+            } else {
+                Vec::new()
+            };
+            (actions, switches, has_registration, terms)
+        });
+    for term in terms {
+        context.hydrate(
+            state,
+            "entities_in_file",
+            &term,
+            workspace_root,
+            crate::mcp::tool_handlers::hydration::HydrationRequirement::Semantic(
+                workspace_fidelity,
+            ),
+        )?;
     }
     #[cfg(feature = "angular")]
     if crate::mcp::tool_handlers::core::is_angular_template(state, workspace_root, &resolved_path) {

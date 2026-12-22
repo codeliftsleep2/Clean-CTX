@@ -51,7 +51,14 @@ impl SemanticDependency {
     pub(crate) fn revisions_current<'a>(
         revisions: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
     ) -> bool {
-        let mut observed = std::collections::HashMap::new();
+        Self::revisions_current_in(revisions, &mut std::collections::HashMap::new())
+    }
+
+    /// Share observations across dependency groups within one operation.
+    pub(crate) fn revisions_current_in<'a>(
+        revisions: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+        observed: &mut std::collections::HashMap<&'a str, Option<String>>,
+    ) -> bool {
         revisions.into_iter().all(|(path, expected)| {
             observed
                 .entry(path)
@@ -61,13 +68,12 @@ impl SemanticDependency {
         })
     }
 
+    pub(crate) fn revision(&self) -> (&str, Option<&str>) {
+        (self.file_path.as_str(), self.source_hash.as_deref())
+    }
+
     pub(crate) fn all_current(dependencies: &[Self]) -> bool {
-        Self::revisions_current(dependencies.iter().map(|dependency| {
-            (
-                dependency.file_path.as_str(),
-                dependency.source_hash.as_deref(),
-            )
-        }))
+        Self::revisions_current(dependencies.iter().map(Self::revision))
     }
 
     /// Confirm that every required revision was recorded before consulting
@@ -388,6 +394,34 @@ impl MemberRelationship {
             call_evidence: None,
         }
     }
+}
+
+#[cfg(feature = "angular")]
+type ExactEndpointKey<'a> = (
+    &'a crate::layers::meta::semantic::EntityRef,
+    &'a Option<String>,
+    &'a Option<crate::layers::meta::canonical_endpoint::CanonicalEndpoint>,
+);
+#[cfg(feature = "angular")]
+pub(crate) type ExactEdgeKey<'a> = (SemanticRelation, &'static str, ExactEndpointKey<'a>, ExactEndpointKey<'a>);
+
+#[cfg(feature = "angular")]
+pub(crate) fn exact_edge_key(edge: &SemanticEdge) -> ExactEdgeKey<'_> {
+    (
+        edge.relation,
+        edge.layer,
+        (&edge.subject, &edge.subject.file, &edge.subject.canonical),
+        (&edge.object, &edge.object.file, &edge.object.canonical),
+    )
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn admits_exact_subset<'a>(
+    projected: &[SemanticEdge],
+    edges: impl Iterator<Item = &'a SemanticEdge>,
+) -> bool {
+    let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
+    edges.into_iter().all(|edge| edge.call_evidence.is_none() && expected.contains(&exact_edge_key(edge)))
 }
 
 #[cfg(test)]

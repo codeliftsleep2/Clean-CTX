@@ -4,8 +4,9 @@ use crate::compression::Fidelity;
 use crate::config::CleanCtxConfig;
 use crate::layers::meta::semantic::SemanticEdge;
 #[derive(Default)]
-pub(super) struct ProjectionEvidence<'a> {
+pub(super) struct ProjectionEvidence<'a, 'source, 'operation> {
     typescript_tree: Option<&'a tree_sitter::Tree>,
+    imports: Option<&'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'source>>,
     installed_roles: Option<&'a crate::angular_meta::class_role_authority::InstalledRolePlan>,
     #[cfg(feature = "typescript")]
     typescript_authority: Option<&'a crate::ir::typescript_resolution::TypeScriptAuthority>,
@@ -27,9 +28,12 @@ pub(super) fn extract_non_testing_edges(
     fidelity: Fidelity,
     config: Option<&CleanCtxConfig>,
     declaring_path: Option<&std::path::Path>,
-    evidence: ProjectionEvidence<'_>,
+    evidence: ProjectionEvidence<'_, '_, '_>,
 ) -> Vec<SemanticEdge> {
     let meta_config = config.and_then(|value| value.meta_layers.get("angular"));
+    let source_id = evidence.invocations.map(|view| view.source_id())
+        .or_else(|| declaring_path.and_then(std::path::Path::to_str))
+        .unwrap_or("<memory>");
     let mut edges = Vec::new();
     let mut module_dependencies = evidence.module_dependencies;
     let mut roles = evidence.typescript_authority.map(|authority| {
@@ -149,17 +153,14 @@ pub(super) fn extract_non_testing_edges(
                         dependencies.extend(projection.dependencies);
                     }
                 }
-                let source_id = declaring_path
-                    .map(|path| path.to_string_lossy())
-                    .unwrap_or_else(|| std::borrow::Cow::Borrowed("<memory>"));
                 edges.extend(crate::angular_meta::provider_semantics::project_with_role(
-                    &source_id,
+                    source_id,
                     source,
                     class_name,
                     kind,
                     evidence.typescript_authority,
                     native_role,
-                    evidence.typescript_tree,
+                    (evidence.typescript_tree, evidence.imports),
                 ));
                 if let Some(path) = declaring_path
                     && let Some(edge) = crate::angular_meta::semantic::component_template_edge(
@@ -199,19 +200,19 @@ pub(super) fn extract_non_testing_edges(
     }
 
     if let Some(invocations) = evidence.invocations {
-        let source_id = declaring_path
+        let enrollment_source = declaring_path
             .map(|path| path.to_string_lossy())
             .unwrap_or_else(|| std::borrow::Cow::Borrowed("<memory>"));
         edges.extend(
             crate::angular_meta::member_semantics::project_with_authority(
-                &source_id,
+                source_id,
                 source,
                 invocations,
                 evidence.typescript_authority,
                 roles.as_mut(),
-                evidence.typescript_tree,
+                (evidence.typescript_tree, evidence.imports),
                 evidence.installed_roles
-                    .filter(|roles| roles.scope.admits(&source_id))
+                    .filter(|roles| roles.scope.admits(&enrollment_source))
                     .and_then(|roles| roles.current_member_plan()),
             ),
         );
@@ -280,12 +281,11 @@ pub(super) fn extract_non_testing_edges(
             &routes.eager_owned,
             &routes.lazy_owned,
             &routes.children_owned,
-            &routes.guard_owned,
-            &routes.kinds_owned,
+            guards.is_none().then_some((routes.guard_owned.as_slice(), routes.kinds_owned.as_slice())),
             &routes.resolver_owned,
-        ).into_iter().filter(|edge| guards.is_none() || !crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)));
+        ));
         #[cfg(not(feature = "typescript"))]
-        edges.extend(shape.to_semantic_edges_resolver_ownership(&[], &[], &[], &[], &[], &[]));
+        edges.extend(shape.to_semantic_edges_resolver_ownership(&[], &[], &[], Some((&[], &[])), &[]));
     }
 
     #[cfg(feature = "typescript")]
@@ -468,6 +468,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                 is_angular: precomputed_angular,
                 initializers: context.angular_initializers,
                 typescript_tree: context.typescript_tree,
+                invocations: context.invocation_evidence,
                 imports,
                 testing: Some(testing_shape),
                 forms: Some(forms.unwrap_or_else(|| crate::angular_meta::form_shapes::FormShapeEvidence::new(context.source, context.lexical_regions, context.typescript_tree).with_imports(imports))),
@@ -496,6 +497,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
         Some(context.path),
         ProjectionEvidence {
             typescript_tree: context.typescript_tree,
+            imports,
             installed_roles: context.installed_angular_roles,
             #[cfg(feature = "typescript")]
             typescript_authority: context.typescript_authority,

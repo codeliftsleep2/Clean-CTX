@@ -21,14 +21,6 @@ fn structure(authority: &TypeScriptAuthority, value: &ExpressionFacet) -> bool {
 }
 
 #[cfg(feature = "angular")]
-pub(super) fn unique<'a>(
-    fields: &'a [(String, ExpressionFacet)],
-    name: &str,
-) -> Option<&'a ExpressionFacet> {
-    crate::semantic_intelligence::typescript::select_field(fields, name).ok()
-}
-
-#[cfg(feature = "angular")]
 fn root<'a>(authority: &'a TypeScriptAuthority, facet: &'a DeclarationFacet) -> Option<&'a DeclarationId> {
     let id = &facet.declaration;
     let (package, export) = super::bootstrap_references::route_type();
@@ -85,7 +77,7 @@ fn objects<'a>(
             continue;
         };
         // Spreads/computed/duplicate relevant fields cannot establish a unique object.
-        let [path, providers, children, component, lazy_component, lazy_children, resolve] =
+        let ([path, providers, children, component, lazy_component, lazy_children, resolve], opaque_field) =
             crate::semantic_intelligence::typescript::select_fields(
                 fields,
                 [
@@ -98,7 +90,7 @@ fn objects<'a>(
                     recipe.resolve,
                 ],
             );
-        if fields.iter().any(|(name, _)| name.is_empty())
+        if opaque_field
             || [&path, &providers, &children].iter().any(|selection| {
                 matches!(selection, Err(crate::semantic_intelligence::Refusal::CompetingProof))
             })
@@ -250,7 +242,9 @@ pub(crate) fn compile_routes(
             result.eager_owned = super::route_components::owned_objects(&routes);
             result.lazy_owned = super::route_lazy_components::owned_objects(&routes);
             result.children_owned = super::route_load_children::owned_objects(&routes);
-            super::route_guards::record_ownership(&routes, &mut result);
+            if guards.is_none() {
+                super::route_guards::record_ownership(&routes, &mut result);
+            }
             result.resolver_owned = super::route_resolvers::owned_objects(&routes);
         }
         let resolver = super::route_resolvers::project_selected(authority, &routes);

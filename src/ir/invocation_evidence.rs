@@ -12,15 +12,24 @@ pub(crate) use collect::collect_invocations;
 pub(crate) use collect::collect_typescript_source;
 pub(crate) use collect::collect_typescript_source_with_tree;
 
+/// Select from ordered written arguments without collecting the prefix.
+pub(crate) fn exact_positional_iter<T>(
+    arguments: impl Iterator<Item = T>,
+    index: usize,
+    mut is_expanding: impl FnMut(&T) -> bool,
+) -> Option<T> {
+    arguments.take_while(|argument| !is_expanding(argument)).nth(index)
+}
+
 /// An expanding argument at or before the requested slot prevents an exact
 /// positional join. Arguments after that slot do not affect the selection.
 #[cfg(feature = "angular")]
 pub(crate) fn exact_positional_argument<T>(
     arguments: &[T],
     index: usize,
-    is_expanding: impl FnMut(&T) -> bool,
+    mut is_expanding: impl FnMut(&T) -> bool,
 ) -> Option<&T> {
-    PositionalArguments::new(arguments, is_expanding).get(index)
+    exact_positional_iter(arguments.iter(), index, |argument| is_expanding(argument))
 }
 
 /// Incrementally prove the written prefix shared by positional demands for
@@ -377,7 +386,33 @@ pub(crate) struct InvocationEvidenceView<'a> {
     source: &'a str,
 }
 
+/// Validated written generic operands of one exact invocation. The type text
+/// is syntax evidence; native type and target resolution remain independent.
+#[cfg(any(feature = "csharp", test))]
+pub(crate) struct WrittenTypeArguments<'a> {
+    source: &'a str,
+    spans: &'a [SourceSpan],
+}
+
+#[cfg(any(feature = "csharp", test))]
+impl<'a> WrittenTypeArguments<'a> {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<(SourceSpan, &'a str)> {
+        let span = *self.spans.get(index)?;
+        Some((span, self.source.get(span.start_byte()..span.end_byte())?))
+    }
+}
+
 impl<'a> InvocationEvidenceView<'a> {
+    #[cfg(feature = "angular")]
+    pub(crate) fn borrows_source(&self, source: &str) -> bool {
+        std::ptr::eq(self.source, source)
+    }
+
     #[cfg(feature = "angular")]
     pub(crate) fn source_hash(&self) -> &str {
         self.evidence.source_hash()
@@ -414,11 +449,51 @@ impl<'a> InvocationEvidenceView<'a> {
         &occurrences[index..]
     }
 
-    #[cfg(feature = "typescript")]
+    #[cfg(any(feature = "typescript", test))]
     pub(crate) fn unique_occurrence_at_span(&self, span: SourceSpan) -> Option<&InvocationOccurrence> {
         let (call, rest) = self.occurrences_from_span(span).split_first()?;
         (call.span() == span && rest.first().is_none_or(|next| next.span() != span))
             .then_some(call)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn written_type_arguments(&self, invocation: SourceSpan) -> Option<WrittenTypeArguments<'_>> {
+        let call = self.unique_occurrence_at_span(invocation)?;
+        self.validate_written_type_arguments(call)
+    }
+
+    /// For consumers already walking the retained occurrences in source order.
+    #[cfg(feature = "csharp")]
+    pub(crate) fn written_type_arguments_at(&self, index: usize) -> Option<WrittenTypeArguments<'_>> {
+        let occurrences = self.occurrences();
+        let call = occurrences.get(index)?;
+        let span = call.span();
+        if index.checked_sub(1).and_then(|previous| occurrences.get(previous)).is_some_and(|previous| previous.span() == span)
+            || occurrences.get(index + 1).is_some_and(|next| next.span() == span)
+        {
+            return None;
+        }
+        self.validate_written_type_arguments(call)
+    }
+
+    #[cfg(any(feature = "csharp", test))]
+    fn validate_written_type_arguments<'b>(&'b self, call: &'b InvocationOccurrence) -> Option<WrittenTypeArguments<'b>> {
+        let invocation = call.span();
+        let reference = call.callee().reference_span()?;
+        if !invocation.contains(reference) {
+            return None;
+        }
+        let end = call.arguments().first().map_or(invocation.end_byte(), |argument| argument.span().start_byte());
+        let mut previous = reference.end_byte();
+        for span in call.type_arguments() {
+            if span.start_byte() < previous || span.start_byte() >= span.end_byte()
+                || span.end_byte() > end || !invocation.contains(*span) || self.slice(*span).is_err()
+            {
+                return None;
+            }
+            previous = span.end_byte();
+        }
+        Some(WrittenTypeArguments { source: self.source, spans: call.type_arguments() })
     }
 
     pub(crate) fn slice(&self, span: SourceSpan) -> Result<&'a str, EvidenceSliceError> {

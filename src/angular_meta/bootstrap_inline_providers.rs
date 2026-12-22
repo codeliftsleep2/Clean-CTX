@@ -3,7 +3,7 @@ use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::ir::typescript_resolution::declaration_facets::{
     ExpressionFacet, ExpressionValue, InvocationFacet,
 };
-use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+use crate::layers::meta::semantic::{EntityRef, SemanticEdge};
 
 pub(super) fn project_call(
     authority: &TypeScriptAuthority,
@@ -20,7 +20,7 @@ pub(super) fn project_call(
         subject,
         value,
         false,
-        SemanticRelation::RegistersProvider,
+        super::provider_position::Position::Ordinary.relation(),
         true,
     )
 }

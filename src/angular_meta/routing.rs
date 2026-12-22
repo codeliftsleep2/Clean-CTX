@@ -13,6 +13,8 @@
 // compacted class. Non-Routing files pay zero overhead (import-gate
 // detection via `@angular/router`).
 
+type WrittenGuardOwnership<'a> = (&'a [(usize, usize)], &'a [((usize, usize), &'static str)]);
+
 use crate::angular_meta::phi::PhiMarker;
 use crate::compression::Fidelity;
 use std::path::Path;
@@ -230,8 +232,7 @@ impl RouteShape {
             owned,
             lazy_owned,
             children_owned,
-            guard_owned,
-            kinds_owned,
+            Some((guard_owned, kinds_owned)),
             &[],
         )
     }
@@ -240,8 +241,7 @@ impl RouteShape {
         owned: &[(usize, usize)],
         lazy_owned: &[(usize, usize)],
         children_owned: &[(usize, usize)],
-        guard_owned: &[(usize, usize)],
-        kinds_owned: &[((usize, usize), &'static str)],
+        written_guards: Option<WrittenGuardOwnership<'_>>,
         resolver_owned: &[(usize, usize)],
     ) -> Vec<crate::layers::meta::semantic::SemanticEdge> {
         use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
@@ -255,7 +255,7 @@ impl RouteShape {
                 && !owned.contains(&route.eager_object_span)
             {
                 edges.push(SemanticEdge {
-                    relation: SemanticRelation::RouteMapsTo,
+                    relation: fields::fields().component_relation,
                     subject: route_entity.clone(),
                     object: EntityRef::new("angular", "Component", comp),
                     layer: "angular",
@@ -267,7 +267,7 @@ impl RouteShape {
                 && !lazy_owned.contains(&route.eager_object_span)
             {
                 edges.push(SemanticEdge {
-                    relation: SemanticRelation::RouteMapsTo,
+                    relation: fields::fields().component_relation,
                     subject: route_entity.clone(),
                     object: EntityRef::new("angular", target.entity_type, &target.name),
                     layer: "angular",
@@ -279,7 +279,7 @@ impl RouteShape {
                 && !children_owned.contains(&route.eager_object_span)
             {
                 edges.push(SemanticEdge {
-                    relation: SemanticRelation::LoadsChildren,
+                    relation: fields::fields().children_relation,
                     subject: route_entity.clone(),
                     object: EntityRef::new("angular", target.entity_type, &target.name),
                     layer: "angular",
@@ -287,25 +287,26 @@ impl RouteShape {
                 });
             }
 
-            // Route → GuardedBy → Guard
-            let mut offset = 0;
-            for (index, (field, count)) in written_guard_fields().into_iter().zip(route.guard_counts).enumerate() {
-                let suppressed = (index == 0
-                    && guard_owned.contains(&route.eager_object_span))
-                    || kinds_owned.contains(&(route.eager_object_span, field));
-                for guard in &route.guards[offset..offset + count] {
-                    if suppressed {
-                        continue;
+            if let Some((guard_owned, kinds_owned)) = written_guards {
+                let mut offset = 0;
+                for (index, (field, count)) in written_guard_fields().into_iter().zip(route.guard_counts).enumerate() {
+                    let suppressed = (index == 0
+                        && guard_owned.contains(&route.eager_object_span))
+                        || kinds_owned.contains(&(route.eager_object_span, field));
+                    for guard in &route.guards[offset..offset + count] {
+                        if suppressed {
+                            continue;
+                        }
+                        edges.push(SemanticEdge {
+                            relation: SemanticRelation::GuardedBy,
+                            subject: route_entity.clone(),
+                            object: EntityRef::new("angular", "Guard", guard),
+                            layer: "angular",
+                            call_evidence: None,
+                        });
                     }
-                    edges.push(SemanticEdge {
-                        relation: SemanticRelation::GuardedBy,
-                        subject: route_entity.clone(),
-                        object: EntityRef::new("angular", "Guard", guard),
-                        layer: "angular",
-                        call_evidence: None,
-                    });
+                    offset += count;
                 }
-                offset += count;
             }
 
             // Route → ResolvedBy → Resolver
@@ -315,7 +316,7 @@ impl RouteShape {
                 .filter(|_| !resolver_owned.contains(&route.eager_object_span))
             {
                 edges.push(SemanticEdge {
-                    relation: SemanticRelation::ResolvedBy,
+                    relation: fields::fields().resolver_relation,
                     subject: route_entity.clone(),
                     object: EntityRef::new("angular", "Resolver", resolver),
                     layer: "angular",

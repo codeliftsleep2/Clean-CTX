@@ -40,7 +40,7 @@ pub(crate) fn decode_request_recipe(claim: &str) -> Option<RequestRecipe> {
 
 /// Endpoint claims may select versioned annotation members as independent
 /// written route evidence. A bare method token carries no route selection.
-#[derive(serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EndpointRecipe {
     pub(crate) method: Method,
@@ -53,7 +53,7 @@ pub(crate) struct EndpointRecipe {
     pub(crate) allow_equal_path_aliases: bool,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum EndpointRecipeTarget {
     #[default]
@@ -84,15 +84,18 @@ impl EndpointRecipe {
         let mut recipe: Self = serde_json::from_str(claim).ok()?;
         // Aliases are an unordered set. Normalize the compiled operand
         // selector while retaining the original catalog claim for provenance.
-        recipe.path_members.sort_unstable();
-        if recipe.path_members.is_empty()
-            || recipe.path_members.windows(2).any(|pair| pair[0] == pair[1])
-            || recipe.path_members.iter().any(|member| member.trim().is_empty())
-        {
-            return None;
-        }
+        normalize_path_members(&mut recipe.path_members)?;
         Some(recipe)
     }
+}
+
+/// Normalize the unordered membership of named path operands.
+pub(crate) fn normalize_path_members(members: &mut [String]) -> Option<()> {
+    members.sort_unstable();
+    (!members.is_empty()
+        && !members.windows(2).any(|pair| pair[0] == pair[1])
+        && members.iter().all(|member| !member.is_empty() && !member.chars().any(char::is_whitespace)))
+        .then_some(())
 }
 
 #[derive(

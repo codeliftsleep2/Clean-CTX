@@ -397,20 +397,3 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
     }
     edges
 }
-#[cfg(feature = "angular")]
-pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) -> bool {
-    let same = |a: &EntityRef, b: &EntityRef| {
-        a.domain == b.domain
-            && a.entity_type == b.entity_type
-            && a.name == b.name
-            && a.file == b.file
-            && a.canonical == b.canonical
-    };
-    projected.iter().any(|expected| {
-        expected.relation == edge.relation
-            && expected.layer == edge.layer
-            && edge.call_evidence.is_none()
-            && same(&expected.subject, &edge.subject)
-            && same(&expected.object, &edge.object)
-    })
-}

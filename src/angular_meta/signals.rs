@@ -15,7 +15,7 @@
 
 use crate::angular_meta::phi::PhiMarker;
 use crate::compression::Fidelity;
-use crate::ir::invocation_evidence::SourceSpan;
+use crate::ir::invocation_evidence::{InvocationEvidenceView, SourceSpan};
 
 // ---------------------------------------------------------------------------
 // SignalKind — single source of truth for Signals marker vocabulary
@@ -172,39 +172,59 @@ struct SignalRecipe<'a> {
     module: &'a str,
     name: &'a str,
     kind: SignalKind,
-    #[serde(default)]
-    allow_registration: bool,
+    contexts: Vec<SignalContext>,
 }
 
-fn signal_recipes() -> &'static std::collections::BTreeMap<&'static str, SignalRecipe<'static>> {
-    type Recipes = std::collections::BTreeMap<&'static str, SignalRecipe<'static>>;
-    static RECIPES: std::sync::OnceLock<Recipes> = std::sync::OnceLock::new();
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SignalContext {
+    FieldInitializer,
+    VariableInitializer,
+    ThisAssignment,
+    ExpressionStatement,
+}
+
+type SignalExports = std::collections::BTreeMap<&'static str, SignalRecipe<'static>>;
+type SignalRecipes = std::collections::BTreeMap<&'static str, SignalExports>;
+
+fn signal_recipes() -> &'static SignalRecipes {
+    static RECIPES: std::sync::OnceLock<SignalRecipes> = std::sync::OnceLock::new();
     RECIPES.get_or_init(|| {
-        crate::semantic_intelligence::compile_reference(
+        let rows = crate::semantic_intelligence::compile_reference(
             include_str!("signal-reference.json"),
-            |recipe: SignalRecipe<'static>| Some((recipe.name, recipe)),
-        )
-        .expect("valid embedded signal recipes")
-        .into_iter()
-        .collect()
+            |recipe: SignalRecipe<'static>| {
+                let contexts = &recipe.contexts;
+                (!recipe.module.trim().is_empty() && !contexts.is_empty()
+                    && contexts.iter().enumerate().all(|(index, context)| !contexts[..index].contains(context)))
+                    .then_some((recipe.name, recipe))
+            },
+        ).expect("valid embedded signal recipes");
+        let mut recipes = SignalRecipes::new();
+        for (name, recipe) in rows {
+            recipes.entry(recipe.module).or_default().insert(name, recipe);
+        }
+        recipes
     })
 }
 
 /// Check the existing inexpensive import gate before acquiring syntax.
 /// Exact value binding remains necessary for the emitted marker.
 pub fn has_signal_imports(source: &str) -> bool {
-    source.contains("@angular/core") && signal_recipes().keys().any(|name| source.contains(*name))
+    signal_recipes().iter().any(|(module, exports)| {
+        source.contains(*module) && exports.keys().any(|name| source.contains(*name))
+    })
 }
 
 /// Extract written signal initialization and effect registration markers.
 pub fn extract_signal_shape(source: &str, _fidelity: Fidelity) -> Option<SignalShape> {
-    extract_signal_shape_with_tree(source, None, None)
+    extract_signal_shape_with_tree(source, None, None, None)
 }
 
 pub(crate) fn extract_signal_shape_with_tree<'source, 'tree>(
     source: &'source str,
     captured_tree: Option<&'tree tree_sitter::Tree>,
     shared: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'tree>>,
+    invocations: Option<&InvocationEvidenceView<'_>>,
 ) -> Option<SignalShape> {
     if !has_signal_imports(source) {
         return None;
@@ -212,7 +232,11 @@ pub(crate) fn extract_signal_shape_with_tree<'source, 'tree>(
     if let (Some(tree), Some(imports)) = (captured_tree, shared)
         && imports.matches(source, tree.root_node())
     {
-        return project_signals(source, tree.root_node(), imports);
+        let root = tree.root_node();
+        return match invocations.filter(|view| view.borrows_source(source)) {
+            Some(view) => project_retained_signals(source, root, imports, view),
+            None => project_signals(source, root, imports),
+        };
     }
     let local_tree = if captured_tree.is_none() {
         let mut parser = tree_sitter::Parser::new();
@@ -230,6 +254,31 @@ pub(crate) fn extract_signal_shape_with_tree<'source, 'tree>(
         root,
     );
     project_signals(source, root, &imports)
+}
+
+fn project_retained_signals(
+    source: &str,
+    root: tree_sitter::Node<'_>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
+    view: &InvocationEvidenceView<'_>,
+) -> Option<SignalShape> {
+    let signals: Vec<_> = view.occurrences().iter().filter_map(|call| {
+        let reference = call.callee().reference_span()?;
+        let (module, export) = imports.bind_callee(reference, matches!(call.callee(), crate::ir::invocation_evidence::WrittenCallee::Member { .. }))?;
+        let recipe = signal_recipes().get(module)?.get(export)?;
+        let span = call.span();
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.angular_signal_call_node_lookups += 1);
+        let mut node = root.named_descendant_for_byte_range(span.start_byte(), span.end_byte())?;
+        while node.start_byte() == span.start_byte() && node.end_byte() == span.end_byte() {
+            if node.kind() == "call_expression" {
+                return project_signal_call(source, node, recipe);
+            }
+            node = node.parent()?;
+        }
+        None
+    }).collect();
+    (!signals.is_empty()).then_some(SignalShape { signals })
 }
 
 fn project_signals(
@@ -254,8 +303,18 @@ fn signal_declaration(
     imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     call: tree_sitter::Node<'_>,
 ) -> Option<SignalDecl> {
-    if call.kind() != "call_expression"
-        || call
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let callee = call.child_by_field_name("function")?;
+    let span = SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?;
+    let (module, export) = imports.bind_callee(span, callee.kind() == "member_expression")?;
+    let recipe = signal_recipes().get(module)?.get(export)?;
+    project_signal_call(source, call, recipe)
+}
+
+fn project_signal_call(source: &str, call: tree_sitter::Node<'_>, recipe: &SignalRecipe<'_>) -> Option<SignalDecl> {
+    if call
             .children(&mut call.walk())
             .any(|child| matches!(child.kind(), "optional_chain" | "?."))
     {
@@ -263,7 +322,7 @@ fn signal_declaration(
     }
     let owner = call.parent()?;
     let bytes = source.as_bytes();
-    let name = match owner.kind() {
+    let (context, name) = match owner.kind() {
         "public_field_definition" | "variable_declarator"
             if owner.child_by_field_name("value") == Some(call) =>
         {
@@ -271,7 +330,12 @@ fn signal_declaration(
             if !matches!(name.kind(), "identifier" | "property_identifier") {
                 return None;
             }
-            Some(name.utf8_text(bytes).ok()?)
+            let context = if owner.kind() == "public_field_definition" {
+                SignalContext::FieldInitializer
+            } else {
+                SignalContext::VariableInitializer
+            };
+            (context, Some(name.utf8_text(bytes).ok()?))
         }
         "assignment_expression" if owner.child_by_field_name("right") == Some(call) => {
             let lhs = owner.child_by_field_name("left")?;
@@ -281,19 +345,12 @@ fn signal_declaration(
             {
                 return None;
             }
-            Some(member.utf8_text(bytes).ok()?)
+            (SignalContext::ThisAssignment, Some(member.utf8_text(bytes).ok()?))
         }
-        "expression_statement" => None,
+        "expression_statement" => (SignalContext::ExpressionStatement, None),
         _ => return None,
     };
-    let callee = call.child_by_field_name("function")?;
-    let span = SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?;
-    let (module, export) = imports.bind_callee(span, callee.kind() == "member_expression")?;
-    let recipe = signal_recipes().get(export)?;
-    if recipe.module != module
-        || (!recipe.allow_registration
-            && (name.is_none() || owner.kind() == "assignment_expression"))
-    {
+    if !recipe.contexts.contains(&context) {
         return None;
     }
     let type_param = call

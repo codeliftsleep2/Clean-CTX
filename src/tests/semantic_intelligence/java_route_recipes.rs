@@ -18,10 +18,13 @@ fn issue_192_java_endpoint_annotation_boolean_preserves_unknown() {
         negated: true,
     });
     let compile = |package| Plan::compile(
-        [package, http_domain_fixture(4)], NonZeroUsize::MIN, NonZeroUsize::new(2).unwrap(),
+        [package, http_domain_fixture(4)], NonZeroUsize::MIN, NonZeroUsize::new(3).unwrap(),
         |claim| Some(claim.to_owned()),
     );
     assert!(matches!(compile(package.clone()), Err(Error::InvalidRule)));
+    let mut malformed_alias = package.clone();
+    malformed_alias.rules[0].claim = r#"{"method":"GET","path_members":["value","bad alias"]}"#.into();
+    assert!(matches!(compile(malformed_alias), Err(Error::InvalidRule)));
     package.rules[0].claim =
         r#"{"method":"GET","path_members":["enabled","value"]}"#.into();
     assert!(matches!(compile(package.clone()), Err(Error::InvalidRule)));
@@ -165,6 +168,39 @@ fn issue_192_java_endpoint_annotation_boolean_preserves_unknown() {
     assert_eq!(work.jvm_explicit_member_scans, 1);
     assert_eq!(work.jvm_annotation_member_reads, 3);
     assert_eq!(work.jvm_route_recipe_selections, 2);
+    #[cfg(feature = "spring_boot")]
+    {
+        use super::super::{annotation, projection};
+        use crate::semantic_intelligence::JvmAnnotationTarget;
+        use crate::spring_meta::annotations::{AnnotationKind, native_role_slot};
+
+        let target = JvmAnnotationTarget::Method;
+        let mut metadata = builtin_roles(
+            "spring", "example:api", native_role_slot(target), &[("api.Mapping", r#""bean""#)],
+        );
+        metadata.descriptors[0].output = Output::JvmAnnotationClassification(target);
+        metadata.rules[0].recognition[0].push(Condition {
+            atom: Atom::JvmAnnotationString {
+                member: "mode".into(), value: "disabled".into(), allow_default: false,
+            },
+            negated: false,
+        });
+        let metadata = Plan::compile(
+            [metadata], NonZeroUsize::MIN, NonZeroUsize::new(2).unwrap(),
+            |claim| Some(claim.to_owned()),
+        ).unwrap();
+        let observation = AnnotationObservation { occurrence: &occurrence, dependency: &dependency };
+        crate::work_observations_af_perf_002::reset();
+        let mut read = annotation::member_reader(observation.occurrence);
+        let role = annotation::resolve_role_with_members(&metadata, observation, &mut read).unwrap();
+        assert_eq!(role.recipe.role, AnnotationKind::Bean);
+        let mut projected = Vec::new();
+        projection::project_endpoint_with_members(&shared, observation, Some(4), false, &mut read, |result, _, _| {
+            projected.push(result.map(|_| ()));
+        });
+        assert_eq!(projected, [Ok(()), Ok(()), Ok(())]);
+        assert_eq!(crate::work_observations_af_perf_002::snapshot().jvm_annotation_member_reads, 3);
+    }
     occurrence.members.get_mut("mode").unwrap().explicit = false;
     outputs.clear();
     crate::work_observations_af_perf_002::reset();

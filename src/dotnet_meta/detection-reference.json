@@ -18,8 +18,7 @@
     "AddAuthentication"
   ],
   "registrations": ["AddScoped<", "AddSingleton<", "AddTransient<", "AddDbContext<"],
-  "mapping": {"profile": ": Profile", "create": "CreateMap<", "projection": "ProjectTo<", "member": "ForMember", "ignore": ".Ignore()"},
-  "hub_base": ": Hub",
+  "mapping": {"projection": "ProjectTo<", "member": "ForMember", "ignore": ".Ignore()"},
   "in_memory_cache": "IMemoryCache",
   "distributed_cache": "IDistributedCache",
   "response_cache": "[ResponseCache",
@@ -35,7 +34,7 @@
     "identity": ["UserManager<", "SignInManager<"],
     "logger": "ILogger<"
   },
-  "ef": {"context": ": DbContext", "set": "DbSet<", "model": "OnModelCreating", "entity": "modelBuilder.Entity<", "key": "[Key]"},
+  "ef": {"model": "OnModelCreating", "entity": "modelBuilder.Entity<", "key": "[Key]"},
   "attributes": [
     "ApiController",
     "Route",

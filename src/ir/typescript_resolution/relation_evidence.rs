@@ -57,21 +57,23 @@ impl TypeScriptAuthority {
             crate::angular_meta::route_resolvers::ResolverProjection,
         > = None;
         #[cfg(feature = "angular")]
-        let mut activate_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_resolvers = None;
         #[cfg(feature = "angular")]
-        let mut match_guard_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_guards = std::collections::HashMap::new();
         #[cfg(feature = "angular")]
-        let mut deactivate_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_components = None;
         #[cfg(feature = "angular")]
-        let mut load_guard_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_children = None;
         #[cfg(feature = "angular")]
-        let mut activate_child_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_route_providers = None;
         #[cfg(feature = "angular")]
-        let mut eager_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_bootstrap = None;
         #[cfg(feature = "angular")]
-        let mut lazy_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_config_providers = None;
         #[cfg(feature = "angular")]
-        let mut children_projection: Option<Vec<SemanticEdge>> = None;
+        let mut admitted_config_composition = None;
+        #[cfg(feature = "angular")]
+        let mut imported_provider_projection: Option<Vec<SemanticEdge>> = None;
         #[cfg(feature = "angular")]
         let mut providers_projection: Option<Vec<SemanticEdge>> = None;
         #[cfg(feature = "angular")]
@@ -79,29 +81,14 @@ impl TypeScriptAuthority {
         #[cfg(feature = "angular")]
         let mut config_provider_projection: Option<Vec<SemanticEdge>> = None;
         #[cfg(feature = "angular")]
-        let mut config_composition_projection: Option<Vec<SemanticEdge>> = None;
+        let mut local_provider_pairs = crate::angular_meta::provider_pair_authority::LocalPairReplay::default();
         #[cfg(feature = "angular")]
-        let mut imported_provider_projection: Option<Vec<SemanticEdge>> = None;
-        let admitted = edges.iter().all(|edge| {
-            if edge.relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy
-                && (edge.subject.canonical.is_some() || edge.object.canonical.is_some())
-            {
-                #[cfg(feature = "angular")]
-                {
-                    let projected = resolver_projection.get_or_insert_with(|| {
-                        route_replay.resolvers()
-                    });
-                    return crate::angular_meta::route_resolvers::admits_projected(
-                        &projected.edges,
-                        edge,
-                    );
-                }
-                #[cfg(not(feature = "angular"))]
-                {
-                    return false;
-                }
-            }
-            if matches!(
+        let route_provider = |edge: &SemanticEdge| {
+            edge.subject.entity_type == "Route"
+                && edge.relation == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
+        };
+        let guard_edge = |edge: &SemanticEdge| {
+            matches!(
                 edge.relation,
                 crate::layers::meta::semantic::SemanticRelation::GuardedByCanMatch
                     | crate::layers::meta::semantic::SemanticRelation::GuardedByCanDeactivate
@@ -109,27 +96,52 @@ impl TypeScriptAuthority {
                     | crate::layers::meta::semantic::SemanticRelation::GuardedByCanActivateChild
             ) || (edge.relation == crate::layers::meta::semantic::SemanticRelation::GuardedBy
                 && (guard_enrolled || edge.subject.canonical.is_some() || edge.object.canonical.is_some()))
+        };
+        let bootstrap_edge = |edge: &SemanticEdge| {
+            use crate::layers::meta::semantic::SemanticRelation::*;
+            matches!(edge.relation, DeclaresBootstrapRoot | DeclaresBootstrapModule
+                | UsesApplicationConfig | ProvidesRouteConfig)
+                || matches!(edge.subject.entity_type, "ApplicationBootstrap" | "RouterInstallation")
+        };
+        let admitted = edges.iter().all(|edge| {
+            if edge.relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy
+                && (edge.subject.canonical.is_some() || edge.object.canonical.is_some())
+            {
+                #[cfg(feature = "angular")]
+                {
+                    return *admitted_resolvers.get_or_insert_with(|| {
+                        let projected = resolver_projection.get_or_insert_with(|| route_replay.resolvers());
+                        let demanded = edges.iter().filter(|candidate| {
+                            candidate.relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy
+                                && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
+                        });
+                        crate::layers::meta::semantic::admits_exact_subset(&projected.edges, demanded)
+                    });
+                }
+                #[cfg(not(feature = "angular"))]
+                {
+                    return false;
+                }
+            }
+            if guard_edge(edge)
             {
                 #[cfg(feature = "angular")]
                 {
                     if complete_guards {
                         return true;
                     }
-                    use crate::layers::meta::semantic::SemanticRelation;
-                    let slot = match edge.relation {
-                        SemanticRelation::GuardedBy => &mut activate_projection,
-                        SemanticRelation::GuardedByCanMatch => &mut match_guard_projection,
-                        SemanticRelation::GuardedByCanDeactivate => &mut deactivate_projection,
-                        SemanticRelation::GuardedByCanLoad => &mut load_guard_projection,
-                        SemanticRelation::GuardedByCanActivateChild => {
-                            &mut activate_child_projection
-                        }
-                        _ => unreachable!("guard-only dispatch"),
-                    };
-                    let projected = slot.get_or_insert_with(|| {
-                        route_replay.guards(edge.relation)
+                    let relation = edge.relation;
+                    return *admitted_guards.entry(relation).or_insert_with(|| {
+                        let projected = route_replay.guards(relation);
+                        let demanded = edges.iter().filter(|candidate| {
+                            candidate.relation == relation
+                                && (relation != crate::layers::meta::semantic::SemanticRelation::GuardedBy
+                                    || guard_enrolled
+                                    || candidate.subject.canonical.is_some()
+                                    || candidate.object.canonical.is_some())
+                        });
+                        crate::layers::meta::semantic::admits_exact_subset(&projected, demanded)
                     });
-                    return crate::angular_meta::route_guards::admits_projected(projected, edge);
                 }
                 #[cfg(not(feature = "angular"))]
                 {
@@ -141,12 +153,13 @@ impl TypeScriptAuthority {
             {
                 #[cfg(feature = "angular")]
                 {
-                    let projected = children_projection.get_or_insert_with(|| {
-                        route_replay.children()
+                    return *admitted_children.get_or_insert_with(|| {
+                        let demanded = edges.iter().filter(|candidate| {
+                            candidate.relation == edge.relation
+                                && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
+                        });
+                        crate::layers::meta::semantic::admits_exact_subset(&route_replay.children(), demanded)
                     });
-                    return crate::angular_meta::route_load_children::admits_projected(
-                        projected, edge,
-                    );
                 }
                 #[cfg(not(feature = "angular"))]
                 {
@@ -158,18 +171,17 @@ impl TypeScriptAuthority {
             {
                 #[cfg(feature = "angular")]
                 {
-                    let eager = eager_projection.get_or_insert_with(|| {
-                        route_replay.eager()
+                    use crate::layers::meta::semantic::{admits_exact_subset, exact_edge_key};
+                    return *admitted_components.get_or_insert_with(|| {
+                        let eager = route_replay.eager();
+                        let eager_keys: std::collections::HashSet<_> = eager.iter().map(exact_edge_key).collect();
+                        let mut remaining = edges.iter().filter(|candidate| {
+                            candidate.relation == edge.relation
+                                && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
+                                && (candidate.call_evidence.is_some() || !eager_keys.contains(&exact_edge_key(candidate)))
+                        }).peekable();
+                        remaining.peek().is_none() || admits_exact_subset(&route_replay.lazy(), remaining)
                     });
-                    if crate::angular_meta::route_components::admits_projected(eager, edge) {
-                        return true;
-                    }
-                    let lazy = lazy_projection.get_or_insert_with(|| {
-                        route_replay.lazy()
-                    });
-                    return crate::angular_meta::route_lazy_components::admits_projected(
-                        lazy, edge,
-                    );
                 }
                 #[cfg(not(feature = "angular"))]
                 {
@@ -181,39 +193,37 @@ impl TypeScriptAuthority {
             {
                 #[cfg(feature = "angular")]
                 {
-                    if edge.call_evidence.is_some() {
-                        return false;
-                    }
-                    let projected = config_composition_projection.get_or_insert_with(|| {
-                        crate::angular_meta::config_composition::project(self)
+                    return *admitted_config_composition.get_or_insert_with(|| {
+                        let projected = crate::angular_meta::config_composition::project(self);
+                        let demanded = edges.iter().filter(|candidate| candidate.relation == edge.relation);
+                        crate::layers::meta::semantic::admits_exact_subset(&projected, demanded)
                     });
-                    return crate::angular_meta::config_composition::admits_projected(
-                        projected, edge,
-                    );
                 }
                 #[cfg(not(feature = "angular"))]
                 {
                     return false;
                 }
             }
-            if matches!(
-                edge.relation,
-                crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapRoot
-                    | crate::layers::meta::semantic::SemanticRelation::DeclaresBootstrapModule
-                    | crate::layers::meta::semantic::SemanticRelation::UsesApplicationConfig
-                    | crate::layers::meta::semantic::SemanticRelation::ProvidesRouteConfig
-            ) || matches!(
-                edge.subject.entity_type,
-                "ApplicationBootstrap" | "RouterInstallation"
-            ) {
+            if bootstrap_edge(edge) {
                 #[cfg(feature = "angular")]
                 {
-                    let projected = bootstrap_projection.get_or_insert_with(|| {
-                        crate::angular_meta::bootstrap_references::project(self)
+                    use crate::layers::meta::semantic::SemanticRelation;
+                    return *admitted_bootstrap.get_or_insert_with(|| {
+                        let projected = bootstrap_projection.get_or_insert_with(|| {
+                            crate::angular_meta::bootstrap_references::project(self)
+                        });
+                        let demanded = edges.iter().filter(|candidate| {
+                            bootstrap_edge(candidate)
+                                && !guard_edge(candidate)
+                                && candidate.relation != SemanticRelation::IncludesApplicationConfig
+                                && !(matches!(candidate.relation,
+                                    SemanticRelation::ResolvedBy
+                                        | SemanticRelation::LoadsChildren
+                                        | SemanticRelation::RouteMapsTo)
+                                    && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some()))
+                        });
+                        crate::layers::meta::semantic::admits_exact_subset(projected, demanded)
                     });
-                    return crate::angular_meta::bootstrap_references::admits_projected(
-                        projected, edge,
-                    );
                 }
                 #[cfg(not(feature = "angular"))]
                 {
@@ -222,24 +232,26 @@ impl TypeScriptAuthority {
             }
             #[cfg(feature = "angular")]
             if edge.subject.entity_type == "ApplicationConfig"
-                && edge.relation
-                    == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
+                && edge.relation == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
             {
-                let projected = config_provider_projection.get_or_insert_with(|| {
-                    crate::angular_meta::application_config_providers::project(self)
+                return *admitted_config_providers.get_or_insert_with(|| {
+                    use crate::layers::meta::semantic::exact_edge_key;
+                    let projected = config_provider_projection.get_or_insert_with(|| crate::angular_meta::application_config_providers::project(self));
+                    let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
+                    edges.iter().filter(|candidate| {
+                        candidate.subject.entity_type == "ApplicationConfig" && candidate.relation == edge.relation
+                    }).all(|candidate| expected.contains(&exact_edge_key(candidate)))
                 });
-                return crate::angular_meta::application_config_providers::admits_projected(
-                    projected, edge,
-                );
             }
             #[cfg(feature = "angular")]
-            if edge.subject.entity_type == "Route"
-                && edge.relation
-                    == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
-            {
-                let projected = providers_projection
-                    .get_or_insert_with(|| route_replay.providers());
-                return crate::angular_meta::route_providers::admits_projected(projected, edge);
+            if route_provider(edge) {
+                return *admitted_route_providers.get_or_insert_with(|| {
+                    use crate::layers::meta::semantic::exact_edge_key;
+                    let projected = providers_projection.get_or_insert_with(|| route_replay.providers());
+                    let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
+                    edges.iter().filter(|edge| route_provider(edge))
+                        .all(|edge| expected.contains(&exact_edge_key(edge)))
+                });
             }
             #[cfg(feature = "angular")]
             if edge.relation == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
@@ -253,6 +265,7 @@ impl TypeScriptAuthority {
                     self,
                     edge,
                     &mut imported_provider_projection,
+                    &mut local_provider_pairs,
                 );
             }
             if edge.relation
@@ -264,6 +277,7 @@ impl TypeScriptAuthority {
                         self,
                         edge,
                         &mut imported_provider_projection,
+                    &mut local_provider_pairs,
                     );
                 }
                 #[cfg(not(feature = "angular"))]
@@ -288,7 +302,7 @@ impl TypeScriptAuthority {
                         &mut providers_projection,
                         &mut bootstrap_projection,
                         &mut config_provider_projection,
-                        &mut imported_provider_projection,
+                        (&mut local_provider_pairs, &mut imported_provider_projection),
                     );
                 }
                 #[cfg(not(feature = "angular"))]

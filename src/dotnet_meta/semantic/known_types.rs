@@ -1,13 +1,13 @@
 //! Shared immutable role plan for existing native CLR type evidence.
 use crate::ir::csharp_resolution::{CSharpResolution, CSharpResolvedAttribute, CSharpTypeIdentity};
 use crate::semantic_intelligence::catalog::{
-    Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, Package, Plan,
+    Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, CLR_TYPE_AUTHORITY, Package, Plan,
 };
 use std::{num::NonZeroUsize, sync::OnceLock};
 
 pub(super) use crate::semantic_intelligence::catalog::{AttributeRole, BaseRole};
 
-fn profile() -> &'static Package {
+pub(in crate::dotnet_meta) fn profile() -> &'static Package {
     static PROFILE: OnceLock<Package> = OnceLock::new();
     PROFILE.get_or_init(|| {
         serde_json::from_str(include_str!("native-type-reference.json"))
@@ -47,18 +47,22 @@ pub(crate) fn known_csharp_type_identities() -> &'static [CSharpTypeIdentity] {
     static IDENTITIES: OnceLock<Vec<CSharpTypeIdentity>> = OnceLock::new();
     IDENTITIES.get_or_init(|| {
         let _ = plan();
+        let mut seen = std::collections::HashSet::new();
         profile()
             .rules
             .iter()
+            .filter(|rule| rule.native_package == CLR_TYPE_AUTHORITY)
             .flat_map(|rule| {
                 rule.recognition.iter().flatten().filter_map(|term| match &term.atom {
                     Atom::NativeArity(arity) if !term.negated => Some(
-                        CSharpTypeIdentity::known_external_with_arity(&rule.export, *arity),
+                        (rule.export.as_str(), *arity),
                     ),
                     _ => None,
                 })
             })
-            .chain(super::aspnet_http_profile::identities().map(CSharpTypeIdentity::known_external))
+            .chain(super::aspnet_http_profile::identities().map(|name| (name, 0)))
+            .filter(|identity| seen.insert(*identity))
+            .map(|(name, arity)| CSharpTypeIdentity::known_external_with_arity(name, arity))
             .collect()
     })
 }
@@ -71,8 +75,9 @@ pub(crate) fn native_role_digest() -> [u8; 32] {
         let plan = plan();
         let mut digest = Sha256::new();
         digest.update(b"clr-native-type-roles-v1");
+        // Only the ordinary role projections participate in this identity.
         for slot in [CLR_BASE_SLOT, CLR_ATTRIBUTE_SLOT] {
-            digest.update(plan.native_type_revision(slot).expect("embedded CLR type role slot").digest);
+            digest.update(plan.clr_recipe_revision(slot).expect("embedded CLR recipe slot").digest);
         }
         digest.finalize().into()
     })

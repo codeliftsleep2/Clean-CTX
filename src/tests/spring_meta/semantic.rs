@@ -8,11 +8,56 @@ use crate::layers::meta::SpringBootMetaLayer;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
 #[test]
+fn issue_192_spring_written_named_routes_share_order_and_refusal() {
+    let source = r#"
+import org.springframework.web.bind.annotation.*;
+@RestController
+@RequestMapping(path = "/api")
+class Orders {
+    @GetMapping(path = {"/orders", "/archive"})
+    void read() {}
+    @org.springframework.web.bind.annotation.RequestMapping(value = "/generic", method = {RequestMethod.GET, RequestMethod.POST})
+    void generic() {}
+    @GetMapping(path = "/conflict", value = "/different")
+    void conflicting() {}
+    @GetMapping(path = dynamic)
+    void unavailable() {}
+    @GetMapping(path = "/same", value = "/same")
+    void same() {}
+    @PostMapping("/create")
+    void create() {}
+    @PutMapping("/replace")
+    void replace() {}
+    @org.springframework.web.bind.annotation.PatchMapping("/update")
+    void update() {}
+    @foreign.PatchMapping("/foreign")
+    void foreign() {}
+    @DeleteMapping("/remove")
+    void remove() {}
+}
+"#;
+    let (language, query) = crate::compression::language::language_for_extension("java").unwrap();
+    let mut compiler = crate::ir::compiler::IRCompiler::new();
+    compiler.compile_focused(
+        source, "named", Some("Orders.java"), language, query,
+        Fidelity::High, None, None,
+    ).unwrap();
+    let routes: Vec<_> = compiler.semantic_edges.iter()
+        .filter(|edge| edge.layer == "spring" && edge.relation == SemanticRelation::EndpointMapsTo)
+        .map(|edge| edge.object.name.as_str()).collect();
+    assert_eq!(routes, ["/api", "GET /orders", "GET /archive",
+        "GET /generic", "POST /generic", "GET /same", "POST /create",
+        "PUT /replace", "PATCH /update", "DELETE /remove"]);
+    let markers = crate::spring_meta::annotations::extract_annotations(source, Fidelity::High).unwrap().lines;
+    assert!(markers.iter().any(|marker| marker.contains("map=[/api,GET /orders,GET /archive,GET /generic,POST /generic,GET /same,POST /create,PUT /replace,PATCH /update,DELETE /remove]")));
+}
+
+#[test]
 fn issue_192_spring_semantic_members_are_scanned_once_for_combined_roles() {
     let source = r#"
 @RestController
 @Configuration
-@RequestMapping({value: "/old", path: "/api", method: "POST"})
+@RequestMapping({value: "/old", path: "/api", method: "POST", unrelated: "/ignore"})
 class Orders {
     @Value("${orders.label}")
     String label;
@@ -20,7 +65,7 @@ class Orders {
     @Autowired
     OrderService orders;
 
-    @GetMapping({value: "/orders", path: "/orders,archive"})
+    @GetMapping({value: "/orders", method: "DELETE", path: "/orders,archive"})
     String read() { return ""; }
 
     @Bean

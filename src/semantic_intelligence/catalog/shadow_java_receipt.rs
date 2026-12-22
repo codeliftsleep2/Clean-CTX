@@ -309,7 +309,7 @@ impl Capture {
         let header = rows.next()?;
         let [
             "schema",
-            schema @ ("5" | "6" | "7"),
+            schema @ ("5" | "6" | "7" | "8"),
             compiler,
             release,
             demand_hash,
@@ -376,7 +376,7 @@ impl Capture {
                         || !demands.contains(&name)
                         || !hash_valid(class_digest)
                         || archives.get(&archive).map(String::as_str) != Some(*digest)
-                        || !spans.insert(start)
+                        || (!spans.insert(start) && *schema != "8")
                     {
                         return None;
                     }
@@ -469,7 +469,7 @@ impl Capture {
                     }));
                 }
                 ["field", annotation_start, start, end, owner, name, extra @ ..]
-                    if matches!(*schema, "6" | "7") => {
+                    if matches!(*schema, "6" | "7" | "8") => {
                     let annotation_start = annotation_start.parse().ok()?;
                     let start = start.parse().ok()?;
                     let end = end.parse().ok()?;
@@ -477,7 +477,7 @@ impl Capture {
                     let name = decode_text(name)?;
                     let descriptor = match (*schema, extra) {
                         ("6", []) => None,
-                        ("7", [encoded]) => Some(decode_text(encoded)?),
+                        ("7" | "8", [encoded]) => Some(decode_text(encoded)?),
                         _ => return None,
                     };
                     let occurrence = occurrences.last_mut()?;
@@ -525,7 +525,7 @@ impl Capture {
                     let value = match (*cardinality, values.as_slice()) {
                         ("array", _) => MemberValue::Strings(values),
                         ("scalar", [_]) => MemberValue::String(values.pop()?),
-                        ("boolean", [value]) if matches!(*schema, "6" | "7") => {
+                        ("boolean", [value]) if matches!(*schema, "6" | "7" | "8") => {
                             MemberValue::Boolean(value.parse().ok()?)
                         }
                         ("unprojected", []) if explicit => MemberValue::Unprojected,
@@ -559,7 +559,7 @@ impl Capture {
         let mut methods_by_span = HashMap::new();
         let mut methods_by_signature = HashMap::new();
         for method in occurrences.iter().filter_map(Occurrence::method_owner) {
-            if matches!(*schema, "6" | "7") && method.descriptor.is_none() {
+            if matches!(*schema, "6" | "7" | "8") && method.descriptor.is_none() {
                 return None;
             }
             let span = (method.start, method.end);
@@ -576,7 +576,7 @@ impl Capture {
                 return None;
             }
         }
-        if !super::consistent_field_owners(&occurrences) { return None; }
+        if !super::consistent_field_owners(&occurrences, *schema == "8") { return None; }
         (!archives.is_empty() && !demands.is_empty()).then_some(Self {
             #[cfg(feature = "csharp")]
             release,

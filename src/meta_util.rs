@@ -32,7 +32,20 @@ pub use scanner::{
     find_first_top_level, find_matching_brace, is_inside_comment_or_string, skip_string,
     skip_template, split_top_level,
 };
-pub(crate) use scanner::{borrow_call_expression, split_top_level_borrowed};
+pub(crate) use scanner::{borrow_call_expression, split_top_level_borrowed, split_top_level_slots};
+
+/// Borrow the contents of a written operand enclosed by one complete delimiter pair.
+pub(crate) fn exact_delimited_body(operand: &str, open: char) -> Option<&str> {
+    let operand = operand.trim();
+    if !operand.starts_with(open) {
+        return None;
+    }
+    let close = find_matching_brace(operand, open)?;
+    operand[close + 1..]
+        .trim()
+        .is_empty()
+        .then(|| &operand[open.len_utf8()..close])
+}
 
 #[cfg(test)]
 #[path = "tests/meta_util.rs"]

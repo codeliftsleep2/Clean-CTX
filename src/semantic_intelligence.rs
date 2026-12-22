@@ -7,6 +7,7 @@ pub(crate) mod catalog;
 mod native;
 mod reference;
 pub(crate) use reference::compile_reference;
+pub(crate) use reference::compile_reference_rows;
 
 /// The compiler-attributed declaration receiving a JVM annotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -49,7 +50,6 @@ pub(crate) fn established<'a, Identity: ?Sized, Proof: ?Sized>(
 }
 
 /// A consumer requiring exactly one occurrence cannot pick a competing record.
-#[cfg(feature = "typescript")]
 pub(crate) fn select_unique<T>(mut candidates: impl Iterator<Item = T>) -> Result<T, Refusal> {
     let first = candidates.next().ok_or(Refusal::MissingProof)?;
     if candidates.next().is_some() {
@@ -68,8 +68,6 @@ pub(crate) fn reconcile_equivalent<T: PartialEq>(
 }
 
 /// Reconcile compatible observations using the consumer's exact proof identity.
-#[cfg(feature = "typescript")]
-#[cfg(feature = "typescript")]
 pub(crate) fn reconcile_equivalent_by<T>(
     mut candidates: impl Iterator<Item = T>,
     equivalent: impl Fn(&T, &T) -> bool,
@@ -122,6 +120,15 @@ impl<T> WrittenProperty<T> {
             None
         } else {
             self.value.flatten()
+        }
+    }
+
+    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    pub(crate) fn unique_ref(&self) -> Option<&T> {
+        if self.competing {
+            None
+        } else {
+            self.value.as_ref()?.as_ref()
         }
     }
 

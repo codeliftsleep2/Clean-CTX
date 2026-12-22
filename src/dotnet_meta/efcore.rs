@@ -43,7 +43,7 @@ pub(super) fn analyze_efcore(
 }
 
 pub(super) fn has_written_dbcontext(class_source: &str) -> bool {
-    class_source.contains(super::detect::written_ef().context)
+    super::detect::written_entity_bases().iter().any(|base| class_source.contains(base.as_str()))
 }
 
 /// Extract relationships after a structured caller has independently proven
@@ -110,19 +110,23 @@ fn entity_edges(owner: &str, dbsets: &[(&str, &str)]) -> Vec<SemanticEdge> {
         .iter()
         .map(|(entity, _)| *entity)
         .filter(|entity| entities.insert(*entity))
-        .map(|entity| SemanticEdge {
-            relation: SemanticRelation::HasEntity,
-            subject: dbcontext.clone(),
-            object: EntityRef::new("dotnet", "Entity", entity),
-            layer: "dotnet",
-            call_evidence: None,
-        })
+        .map(|entity| entity_edge(dbcontext.clone(), entity))
         .collect()
+}
+
+pub(super) fn entity_edge(dbcontext: EntityRef, entity: &str) -> SemanticEdge {
+    SemanticEdge {
+        relation: SemanticRelation::HasEntity,
+        subject: dbcontext,
+        object: EntityRef::new("dotnet", "Entity", entity),
+        layer: "dotnet",
+        call_evidence: None,
+    }
 }
 
 /// Extract DbSet<T> properties.
 fn extract_dbsets(class_source: &str) -> Vec<(&str, &str)> {
-    super::written_operands::type_lists(class_source, super::detect::written_ef().set)
+    super::written_operands::type_lists_for_prefixes(class_source, super::detect::written_entity_set_prefixes())
         .filter_map(|(entity, trailing)| {
             let property = trailing.split_whitespace().next()?.trim_end_matches('{').trim();
             (!property.is_empty()).then_some((entity, property))

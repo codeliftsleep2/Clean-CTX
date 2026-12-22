@@ -5,19 +5,14 @@
 //! whose owner, token and strategy endpoint have sufficient source authority.
 
 use crate::angular_meta::decorators::ClassKind;
-use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProviderStrategy {
-    Class,
-    Factory,
-    Value,
-}
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
+use crate::layers::meta::semantic::{EntityRef, SemanticEdge};
+use super::provider_pair_authority::Strategy;
 
 #[derive(Debug, Clone)]
 struct ProviderBinding {
     token: String,
-    strategy: ProviderStrategy,
+    strategy: Strategy,
     endpoint: String,
     factory_declaration: bool,
 }
@@ -41,7 +36,7 @@ pub(crate) fn project_with_authority(
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
 ) -> Vec<SemanticEdge> {
     project_with_role(
-        source_id, source, owner_name, owner_kind, authority, None, None,
+        source_id, source, owner_name, owner_kind, authority, None, (None, None),
     )
 }
 
@@ -52,7 +47,10 @@ pub(crate) fn project_with_role(
     owner_kind: ClassKind,
     authority: Option<&crate::ir::typescript_resolution::TypeScriptAuthority>,
     role: Option<&super::class_role_authority::ClassRole<'_>>,
-    tree: Option<&tree_sitter::Tree>,
+    (tree, imports): (
+        Option<&tree_sitter::Tree>,
+        Option<&ValueImportIndex<'_, '_>>,
+    ),
 ) -> Vec<SemanticEdge> {
     use super::provider_position::Position;
     if !Position::Ordinary.admits(owner_kind) {
@@ -115,12 +113,19 @@ pub(crate) fn project_with_role(
     let Some(class) = class else {
         return Vec::new();
     };
+    let fallback;
+    let imports = if let Some(imports) = imports.filter(|index| index.matches_owner(source_id, source, root)) {
+        imports
+    } else {
+        fallback = ValueImportIndex::new(source_id, source, root);
+        &fallback
+    };
     [Position::Ordinary, Position::View]
         .into_iter()
         .filter(|position| position.admits(owner_kind))
         .flat_map(|position| {
             project_at(
-                source_id,
+                imports,
                 source,
                 owner_name,
                 owner_kind,
@@ -133,7 +138,7 @@ pub(crate) fn project_with_role(
 }
 
 fn project_at(
-    source_id: &str,
+    imports: &ValueImportIndex<'_, '_>,
     source: &str,
     owner_name: &str,
     owner_kind: ClassKind,
@@ -180,14 +185,14 @@ fn project_at(
     let strict_registration = position == Position::View
         || (native_owner
             && retained.is_some_and(|(_, root)| super::provider_composition::composed_root(root)));
-    use crate::ir::typescript_resolution::declaration_facets::ExpressionFacet;
     let retained_entries = authority.zip(retained).map(|(authority, (_, array))| {
         super::provider_composition::entries(authority, array, true)
     });
     let fields = retained_entries
         .as_deref()
         .map(super::string_token_authority::ProviderFields::new);
-    let mut native_entries = std::collections::HashMap::<_, Option<&ExpressionFacet>>::new();
+    let native_entries = retained_entries.as_ref().filter(|_| native_owner)
+        .map(|entries| super::provider_composition::index_entries(entries.iter().copied()));
     let entries: Vec<_> = if native_owner {
         retained_entries
             .as_deref()
@@ -195,14 +200,6 @@ fn project_at(
             .iter()
             .copied()
             .filter_map(|entry| {
-                native_entries
-                    .entry((entry.start, entry.end))
-                    .and_modify(|prior| {
-                        if prior.is_some_and(|prior| !std::ptr::eq(prior, entry)) {
-                            *prior = None;
-                        }
-                    })
-                    .or_insert(Some(entry));
                 root.descendant_for_byte_range(entry.start, entry.end)
                     .filter(|node| node.start_byte() == entry.start && node.end_byte() == entry.end)
             })
@@ -210,7 +207,7 @@ fn project_at(
     } else {
         let Some(provider_array) = array.or_else(|| {
             (owner_kind != ClassKind::Directive && position == Position::Ordinary)
-                .then(|| provider_array(source_id, source, class))
+                .then(|| provider_array(source, class, imports))
                 .flatten()
         }) else {
             return Vec::new();
@@ -224,7 +221,7 @@ fn project_at(
         if array.end > owner.end {
             return None;
         }
-        let facet = native_entries
+        let facet = native_entries.as_ref()?
             .get(&(entry.start_byte(), entry.end_byte()))
             .copied()
             .flatten()?;
@@ -240,54 +237,60 @@ fn project_at(
             },
         ))
     };
-    let pair = |entry: tree_sitter::Node<'_>, strategy| {
-        use super::provider_pair_authority::{pair_at, pair_entry};
-        if !native_owner {
-            return pair_at(
-                authority?,
-                owner_name,
-                entry.start_byte(),
-                entry.end_byte(),
-                strategy,
-                position,
-            );
-        }
-        let (authority, owner, array, occurrence) = selected_entry(entry)?;
-        if array.start >= array.end {
-            return None;
-        }
-        pair_entry(
-            authority,
-            (&owner.source, &owner.source_hash),
-            occurrence,
-            strategy,
-        )
-    };
     let mut edges = Vec::new();
+    let token_field = super::provider_pair_authority::token_field();
     for entry in entries {
-        if strict_registration
-            && selected_entry(entry)
-                .and_then(|(authority, owner, _, occurrence)| {
-                    super::provider_position::registration_entry(
-                        authority,
-                        (&owner.source, &owner.source_hash),
-                        occurrence,
-                    )
-                })
-                .is_none()
-        {
-            continue;
-        }
-        if pair_value(
-            entry,
-            super::provider_pair_authority::Strategy::Existing.field(),
-            source.as_bytes(),
-        )
-        .is_some()
-        {
+        let strict = if strict_registration {
+            let Some((authority, owner, array, occurrence)) = selected_entry(entry) else {
+                continue;
+            };
+            let Some(selected) = super::provider_pair_authority::select_provider(occurrence.facet) else {
+                continue;
+            };
+            let Some((token, target)) = super::provider_position::registration_selected(
+                authority,
+                (&owner.source, &owner.source_hash),
+                occurrence,
+                selected,
+            ) else {
+                continue;
+            };
+            Some((selected.strategy, token, target.filter(|_| array.start < array.end)))
+        } else {
+            None
+        };
+        let pair = |strategy| {
+            if let Some((proved_strategy, token, target)) = &strict {
+                return (*proved_strategy == strategy)
+                    .then(|| target.as_ref().map(|target| (token.clone(), target.clone())))
+                    .flatten();
+            }
+            use super::provider_pair_authority::{pair_at, pair_entry};
+            if !native_owner {
+                return pair_at(
+                    authority?,
+                    owner_name,
+                    entry.start_byte(),
+                    entry.end_byte(),
+                    strategy,
+                    position,
+                );
+            }
+            let (authority, owner, array, occurrence) = selected_entry(entry)?;
+            if array.start >= array.end {
+                return None;
+            }
+            pair_entry(
+                authority,
+                (&owner.source, &owner.source_hash),
+                occurrence,
+                strategy,
+            )
+        };
+        let written = WrittenOperands::select(entry, source.as_bytes());
+        if written.strategy(Strategy::Existing).is_some() {
             if let Some((id, _)) = retained
-                && let Some((token, target)) =
-                    pair(entry, super::provider_pair_authority::Strategy::Existing)
+                && let Some((token, target)) = pair(Strategy::Existing)
             {
                 edges.push(SemanticEdge {
                     relation: position.relation(),
@@ -297,7 +300,7 @@ fn project_at(
                     call_evidence: None,
                 });
                 edges.push(SemanticEdge {
-                    relation: SemanticRelation::ProviderUsesExisting,
+                    relation: Strategy::Existing.relation(),
                     subject: token,
                     object: target,
                     layer: "angular",
@@ -307,14 +310,14 @@ fn project_at(
             continue;
         }
         let mut canonical = None;
-        let provide_node = pair_value(entry, "provide", source.as_bytes());
+        let provide_node = written.token;
         let token_node = provide_node.or_else(|| {
             matches!(entry.kind(), "identifier" | "member_expression").then_some(entry)
         });
         let token_proof = retained.zip(fields.as_ref()).and_then(|((id, _), fields)| {
             let node = token_node?;
             fields
-                .get("provide", node.start_byte(), node.end_byte())
+                .get(token_field, node.start_byte(), node.end_byte())
                 .map(|expression| (id, expression))
         });
         if let Some(authority) = authority
@@ -368,20 +371,16 @@ fn project_at(
         if authority.is_some()
             && retained.is_some()
             && canonical.is_none()
-            && pair_value(
-                entry,
-                super::provider_pair_authority::Strategy::Value.field(),
-                source.as_bytes(),
-            )
+            && written.strategy(Strategy::Value)
                 .is_some_and(|node| matches!(node.kind(), "identifier" | "member_expression"))
         {
             continue;
         }
         let Some(binding) = parse_provider(
-            source_id,
+            imports,
             source,
             root,
-            entry,
+            (entry, &written),
             token_label,
             authority.zip(fields.as_ref()),
         ) else {
@@ -400,21 +399,13 @@ fn project_at(
             layer: "angular",
             call_evidence: None,
         });
-        let (relation, endpoint_type) = match binding.strategy {
-            ProviderStrategy::Class => (SemanticRelation::ProviderUsesClass, "ProviderClass"),
-            ProviderStrategy::Factory => (SemanticRelation::ProviderUsesFactory, "ProviderFactory"),
-            ProviderStrategy::Value => (SemanticRelation::ProviderUsesValue, "ProviderValue"),
-        };
-        if (matches!(binding.strategy, ProviderStrategy::Class) || binding.factory_declaration)
+        let relation = binding.strategy.relation();
+        let endpoint_type = binding.strategy.entity_type();
+        if (matches!(binding.strategy, Strategy::Class) || binding.factory_declaration)
             && authority.is_some()
             && retained.is_some()
         {
-            let strategy = if matches!(binding.strategy, ProviderStrategy::Class) {
-                super::provider_pair_authority::Strategy::Class
-            } else {
-                super::provider_pair_authority::Strategy::Factory
-            };
-            if let Some((subject, object)) = pair(entry, strategy) {
+            if let Some((subject, object)) = pair(binding.strategy) {
                 edges.push(SemanticEdge {
                     relation,
                     subject,
@@ -452,7 +443,7 @@ mod syntax;
 #[cfg(all(test, feature = "angular"))]
 pub(crate) use syntax::proved_reference;
 pub(crate) use syntax::{decorator_owner, reference_identity};
-use syntax::{find_named_class, pair_value, parse_provider, provider_array};
+use syntax::{WrittenOperands, find_named_class, parse_provider, provider_array};
 
 #[cfg(test)]
 #[path = "../tests/angular_meta/provider_semantics.rs"]

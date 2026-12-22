@@ -29,6 +29,7 @@ pub(crate) struct NamespaceValueImportBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) struct NamedObjectMemberImportBinding {
     pub source_id: String,
     pub source_hash: String,
@@ -41,6 +42,7 @@ pub(crate) struct NamedObjectMemberImportBinding {
 
 /// Bind `LocalAlias.member` through one direct-relative named value import.
 /// This is declaration mechanics only; no framework role is implied.
+#[cfg(test)]
 pub(crate) fn bind_direct_named_object_member_import(
     source_id: &str,
     source: &str,
@@ -99,25 +101,6 @@ pub(crate) fn bind_direct_named_value_import(
     reference_span: SourceSpan,
 ) -> Option<ValueImportBinding> {
     bind_named_value_import_with_scope(source_id, source, reference_span, true, false)
-}
-
-pub(crate) fn bind_direct_named_value_import_allow_alias(
-    source_id: &str,
-    source: &str,
-    reference_span: SourceSpan,
-) -> Option<ValueImportBinding> {
-    bind_named_value_import_with_scope(source_id, source, reference_span, true, true)
-}
-
-/// Bind one exact identifier occurrence to one value-space named
-/// import. Framework consumers interpret the returned module specifier.
-#[cfg(feature = "typescript")]
-pub(crate) fn bind_named_value_import(
-    source_id: &str,
-    source: &str,
-    reference_span: SourceSpan,
-) -> Option<ValueImportBinding> {
-    bind_named_value_import_with_scope(source_id, source, reference_span, false, false)
 }
 
 pub(crate) fn bind_named_value_import_allow_alias(

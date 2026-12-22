@@ -329,6 +329,23 @@ fn restore_rejects_semantic_producer_generation_mismatch() {
 #[cfg(feature = "csharp")]
 #[test]
 fn restore_rejects_csharp_semantic_projection_generation_mismatch() {
+    assert_restore_rejects_csharp_generation_mismatch(
+        "c_sharp_semantic_projection",
+        crate::ir::semantic_projection::CSHARP_SEMANTIC_PROJECTION_GENERATION,
+    );
+}
+
+#[cfg(feature = "csharp")]
+#[test]
+fn issue_192_restore_rejects_previous_csharp_semantic_input_generation() {
+    assert_restore_rejects_csharp_generation_mismatch(
+        "c_sharp_semantic_input",
+        crate::ir::layers::csharp::SEMANTIC_INPUT_GENERATION,
+    );
+}
+
+#[cfg(feature = "csharp")]
+fn assert_restore_rejects_csharp_generation_mismatch(producer_key: &str, current: u32) {
     let _serial = crate::protocol::handler_response_serial();
     let root = tempfile::tempdir().unwrap();
     let file = save_baseline(
@@ -354,9 +371,8 @@ public class OrdersController : ControllerBase {
         |json| {
             let mut identity: Value = serde_json::from_str(&json).expect("semantic identity");
             let generation = identity["relevant_producers"]
-                .get_mut("c_sharp_semantic_projection")
-                .expect("C# semantic projection generation");
-            let current = crate::ir::semantic_projection::CSHARP_SEMANTIC_PROJECTION_GENERATION;
+                .get_mut(producer_key)
+                .expect("C# semantic producer generation");
             assert_eq!(*generation, json!(current));
             *generation = json!(current.checked_sub(1).expect("previous generation"));
             serde_json::to_string(&identity).expect("rewritten semantic identity")

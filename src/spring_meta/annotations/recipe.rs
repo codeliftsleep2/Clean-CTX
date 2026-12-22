@@ -15,6 +15,12 @@ pub(crate) enum JvmProjection {
         relation: SemanticRelation,
         owner_role: AnnotationKind,
     },
+    DeclaredFieldType {
+        relation: SemanticRelation,
+        owner_role: AnnotationKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alternate_owner_role: Option<AnnotationKind>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -26,19 +32,40 @@ pub(crate) struct JvmRoleRecipe {
 }
 
 impl JvmRoleRecipe {
-    pub(super) fn projects_bean(self) -> bool {
+    pub(crate) fn projects_configuration_properties(self) -> bool {
+        matches!(self.projection, Some(JvmProjection::SameDeclaration {
+            relation: SemanticRelation::ConfigurationProperties,
+        }))
+    }
+
+    pub(crate) fn field_owner_matches(self, role: AnnotationKind) -> bool {
         matches!(
             self.projection,
-            Some(JvmProjection::EnclosingType {
-                relation: SemanticRelation::BeanProduces,
-                ..
-            })
+            Some(JvmProjection::DeclaredFieldType {
+                relation: SemanticRelation::Autowired,
+                owner_role,
+                alternate_owner_role,
+            }) if role == owner_role || Some(role) == alternate_owner_role
         )
     }
 
+    pub(super) fn projects_bean(self) -> bool {
+        self.bean_owner_role().is_some()
+    }
+
+    pub(crate) fn bean_owner_role(self) -> Option<AnnotationKind> {
+        match self.projection {
+            Some(JvmProjection::EnclosingType {
+                relation: SemanticRelation::BeanProduces,
+                owner_role,
+            }) => Some(owner_role),
+            _ => None,
+        }
+    }
+
     pub(crate) fn valid_for(self, target: JvmAnnotationTarget) -> bool {
-        use JvmProjection::{EnclosingType, SameDeclaration};
-        use SemanticRelation::{BeanProduces, ConfigurationProperties};
+        use JvmProjection::{DeclaredFieldType, EnclosingType, SameDeclaration};
+        use SemanticRelation::{Autowired, BeanProduces, ConfigurationProperties};
         native_role_allowed(self.role, target)
             && match self.projection {
                 None => true,
@@ -52,6 +79,17 @@ impl JvmRoleRecipe {
                     relation: BeanProduces,
                     owner_role: AnnotationKind::Configuration,
                 }) => target == JvmAnnotationTarget::Method && self.role == AnnotationKind::Bean,
+                Some(DeclaredFieldType {
+                    relation: Autowired,
+                    owner_role,
+                    alternate_owner_role,
+                }) => {
+                    let controller = |role| matches!(role, AnnotationKind::Controller | AnnotationKind::RestController);
+                    target == JvmAnnotationTarget::Field
+                        && self.role == AnnotationKind::Autowired
+                        && controller(owner_role)
+                        && alternate_owner_role.is_none_or(|alternate| alternate != owner_role && controller(alternate))
+                }
                 _ => false,
             }
     }

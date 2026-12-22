@@ -23,6 +23,7 @@ pub(crate) fn parse_object_literal(arg: &str) -> ComponentFields {
     if trimmed.is_empty() {
         return ComponentFields::default();
     }
+    let metadata = super::module_metadata::metadata_fields();
     let mut fields = ComponentFields::default();
 
     for part in split_top_level(&trimmed, ',') {
@@ -39,9 +40,9 @@ pub(crate) fn parse_object_literal(arg: &str) -> ComponentFields {
         let value = part[colon + 1..].trim();
 
         match key {
-            "selector" => fields.selector = Some(unquote(value).to_string()),
-            "templateUrl" => fields.template_url = Some(unquote(value).to_string()),
-            "template" => {
+            key if key == metadata.selector => fields.selector = Some(unquote(value).to_string()),
+            key if key == metadata.template_url => fields.template_url = Some(unquote(value).to_string()),
+            key if key == metadata.template => {
                 if value.starts_with('`') || value.starts_with('"') || value.starts_with('\'') {
                     fields.template = Some(unquote(value).to_string());
                 }
@@ -138,6 +139,7 @@ pub(crate) fn parse_pipe_fields(arg: &str) -> (Option<String>, bool) {
         trimmed = trimmed[1..trimmed.len() - 1].trim().to_string();
     }
     let mut name: Option<String> = None;
+    let name_field = super::module_metadata::metadata_fields().pipe_name;
     for part in split_top_level(&trimmed, ',') {
         let part = part.trim();
         let Some(colon) = part.find(':') else {
@@ -147,7 +149,7 @@ pub(crate) fn parse_pipe_fields(arg: &str) -> (Option<String>, bool) {
             .trim()
             .trim_matches(|c: char| c == '"' || c == '\'');
         let value = part[colon + 1..].trim();
-        if key == "name" && (value.starts_with('"') || value.starts_with('\'')) {
+        if key == name_field && (value.starts_with('"') || value.starts_with('\'')) {
             name = Some(unquote(value).to_string());
         }
     }

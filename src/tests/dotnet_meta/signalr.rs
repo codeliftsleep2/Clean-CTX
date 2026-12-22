@@ -53,6 +53,25 @@ mod tests {
     }
 
     #[test]
+    fn written_signalr_operation_markers_preserve_suffix_scope_and_order() {
+        let source = r#"
+            public class ChatHub : Hub {
+                public void Before() {}
+                public void Send() {
+                    Groups.AddToGroupAsync(connection, "room");
+                    Clients.User(userId).Notify();
+                }
+                public void After() {}
+            }
+        "#;
+        let block = extract_signalr(source, Fidelity::Medium).unwrap();
+        let operations: Vec<_> = block.lines.iter().map(String::as_str)
+            .filter(|line| line.starts_with("Φgroup:") || line.starts_with("Φuser:"))
+            .collect();
+        assert_eq!(operations, ["Φgroup:room", "Φuser:userId", "Φgroup:room", "Φuser:userId"]);
+    }
+
+    #[test]
     fn test_returns_none_for_non_hub() {
         let source = r#"
             public class Service {

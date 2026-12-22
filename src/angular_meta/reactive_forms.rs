@@ -3,10 +3,13 @@
 //! Source-shaped presentation independent from template extraction.
 
 use crate::angular_meta::phi::PhiMarker;
-use crate::angular_meta::util::{extract_decl_name, find_matching_brace};
+use crate::angular_meta::util::extract_decl_name;
 use crate::compression::Fidelity;
-use crate::meta_util::{borrow_call_expression, split_top_level_borrowed};
-use std::borrow::Cow;
+use crate::meta_util::{
+    borrow_call_expression, exact_delimited_body, split_top_level_borrowed, split_top_level_slots,
+};
+use std::collections::BTreeMap;
+use crate::semantic_intelligence::WrittenProperty;
 
 #[path = "reactive_forms_bound.rs"]
 mod bound;
@@ -47,9 +50,9 @@ impl PhiMarker for ReactiveFormKind {
 
     fn expansion(self) -> &'static str {
         match self {
-            Self::Form => "FormGroup",
-            Self::Control => "FormControl",
-            Self::Array => "FormArray",
+            Self::Form => profile::profile().canonical_constructor(ConstructionKind::Group),
+            Self::Control => profile::profile().canonical_constructor(ConstructionKind::Control),
+            Self::Array => profile::profile().canonical_constructor(ConstructionKind::Array),
             Self::Validator => "Validator",
         }
     }
@@ -416,53 +419,54 @@ fn is_identifier(value: &str) -> bool {
         && chars.all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$'))
 }
 
+type GroupFields<T> = BTreeMap<String, WrittenProperty<(usize, T)>>;
+
+fn ordered_group_fields<T>(properties: GroupFields<T>) -> Vec<(usize, String, T)> {
+    let mut selected: Vec<_> = properties.into_iter().filter_map(|(name, property)| {
+        let (position, value) = property.unique()?;
+        Some((position, name, value))
+    }).collect();
+    selected.sort_unstable_by_key(|(position, ..)| *position);
+    selected
+}
+
 fn extract_group_fields(
     body: &str,
     imports: &ImportedForms,
     builder_aliases: &[String],
 ) -> Vec<FieldDecl> {
-    let Some(object) = first_object_argument(body) else {
+    let Some(object) = group_fields_argument(body) else {
         return Vec::new();
     };
-    let mut fields = Vec::new();
-    for entry in split_top_level_borrowed(object, ',') {
-        let parts = split_top_level_borrowed(entry, ':');
-        if parts.len() < 2 {
+    let mut properties = GroupFields::new();
+    for (position, entry) in split_top_level_borrowed(object, ',').into_iter().enumerate() {
+        // Accepted keys are identifiers or quoted identifiers, so a colon
+        // inside an unsupported key cannot select its value.
+        let (key, value) = entry.split_once(':')
+            .map_or((entry, None), |(key, value)| (key, Some(value.trim())));
+        let Some(name) = static_property_name(key) else {
             continue;
-        }
-        let Some(name) = static_property_name(parts[0]) else {
-            continue;
         };
-        let value = match &parts[1..] {
-            [value] => Cow::Borrowed(*value),
-            values => Cow::Owned(values.join(":")),
+        properties.entry(name).or_default()
+            .record(value.filter(|value| !value.is_empty()).map(|value| (position, value)));
+    }
+    let selected = ordered_group_fields(properties);
+    let mut fields = Vec::with_capacity(selected.len());
+    for (_, name, value) in selected {
+        let value_regions = crate::meta_util::LexicalRegions::new(value);
+        let candidates = find_candidates(value, imports, builder_aliases, &value_regions);
+        let direct = candidates.first().and_then(|candidate| {
+            Some((candidate.kind, direct_construction_body(value, candidate)?))
+        });
+        let (kind, validators) = match direct {
+            Some((ConstructionKind::Group, body)) =>
+                (FieldKind::Group(extract_group_fields(body, imports, builder_aliases)), Vec::new()),
+            Some((ConstructionKind::Array, body)) =>
+                (FieldKind::Array(nested_array_fields(body, imports, builder_aliases)), Vec::new()),
+            Some((ConstructionKind::Control, body)) =>
+                (FieldKind::Control, validators_from_control_body(body)),
+            None => (FieldKind::Control, validators_from_value(value)),
         };
-        let value_regions = crate::meta_util::LexicalRegions::new(&value);
-        let candidates = find_candidates(&value, imports, builder_aliases, &value_regions);
-        let kind = match candidates.first() {
-            Some(Candidate {
-                kind: ConstructionKind::Group,
-                open_paren,
-                ..
-            }) => FieldKind::Group(
-                borrow_call_expression(&value, *open_paren).map_or_else(Vec::new, |(_, body)| {
-                    extract_group_fields(body, imports, builder_aliases)
-                }),
-            ),
-            Some(Candidate {
-                kind: ConstructionKind::Array,
-                ..
-            }) => FieldKind::Array(array_fields_from_candidates(
-                &value,
-                &candidates,
-                imports,
-                builder_aliases,
-            )),
-            _ => FieldKind::Control,
-        };
-        let validators = matches!(&kind, FieldKind::Control)
-            .then(|| validators_from_value(&value, &candidates))
-            .unwrap_or_default();
         fields.push(FieldDecl {
             name,
             kind,
@@ -472,14 +476,13 @@ fn extract_group_fields(
     fields
 }
 
-fn first_object_argument(body: &str) -> Option<&str> {
-    let first = split_top_level_borrowed(body, ',').into_iter().next()?;
-    let trimmed = first.trim();
-    if !trimmed.starts_with('{') {
-        return None;
-    }
-    let close = find_matching_brace(trimmed, '{')?;
-    (close == trimmed.len() - 1).then(|| &trimmed[1..close])
+fn group_fields_argument(body: &str) -> Option<&str> {
+    let argument = crate::ir::invocation_evidence::exact_positional_iter(
+        split_top_level_slots(body, ',').into_iter(),
+        profile::profile().group_fields_argument,
+        |operand| operand.trim_start().starts_with("..."),
+    )?;
+    exact_delimited_body(argument, '{')
 }
 
 fn static_property_name(raw: &str) -> Option<String> {
@@ -499,36 +502,39 @@ fn nested_array_fields(
     imports: &ImportedForms,
     builder_aliases: &[String],
 ) -> Vec<FieldDecl> {
-    let lexical_regions = crate::meta_util::LexicalRegions::new(body);
-    let candidates = find_candidates(body, imports, builder_aliases, &lexical_regions);
-    array_fields_from_candidates(body, &candidates, imports, builder_aliases)
-}
-
-fn array_fields_from_candidates(
-    body: &str,
-    candidates: &[Candidate],
-    imports: &ImportedForms,
-    builder_aliases: &[String],
-) -> Vec<FieldDecl> {
+    let Some(body) = crate::ir::invocation_evidence::exact_positional_iter(
+        split_top_level_slots(body, ',').into_iter(),
+        profile::profile().array_elements_argument,
+        |operand| operand.trim_start().starts_with("..."),
+    )
+    .and_then(|operand| exact_delimited_body(operand, '['))
+    else {
+        return Vec::new();
+    };
     let mut fields = Vec::new();
-    let mut consumed_until = 0;
-    for group in candidates
-        .iter()
-        .filter(|candidate| candidate.kind == ConstructionKind::Group)
-    {
-        if group.start < consumed_until {
-            continue;
-        }
-        let Some((consumed, group_body)) = borrow_call_expression(body, group.open_paren) else {
+    for element in split_top_level_borrowed(body, ',').into_iter().map(str::trim) {
+        let regions = crate::meta_util::LexicalRegions::new(element);
+        let candidates = find_candidates(element, imports, builder_aliases, &regions);
+        let Some(group) = candidates.first().filter(|candidate| {
+            candidate.start == 0 && candidate.kind == ConstructionKind::Group
+        }) else { continue };
+        let Some(group_body) = direct_construction_body(element, group) else {
             continue;
         };
         merge_fields(
             &mut fields,
             extract_group_fields(group_body, imports, builder_aliases),
         );
-        consumed_until = group.open_paren + consumed;
     }
     fields
+}
+
+fn direct_construction_body<'a>(source: &'a str, candidate: &Candidate) -> Option<&'a str> {
+    if candidate.start != 0 {
+        return None;
+    }
+    let (consumed, body) = borrow_call_expression(source, candidate.open_paren)?;
+    (candidate.open_paren + consumed == source.len()).then_some(body)
 }
 
 pub fn expand_phi_in_line(line: &str) -> String {

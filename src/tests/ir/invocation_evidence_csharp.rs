@@ -133,6 +133,17 @@ fn phase3_production_named_generic_member_and_free_calls() {
     }
     assert!(matches!(calls[1].callee(), WrittenCallee::Free { .. }));
     assert_eq!(calls[1].type_arguments().len(), 1);
+    let generic = view.written_type_arguments(calls[0].span()).unwrap();
+    assert_eq!(generic.len(), 2);
+    assert_eq!(generic.get(0).unwrap().1, "User");
+    assert_eq!(generic.get(1).unwrap().1, "Pair<int, string>");
+    assert!(generic.get(2).is_none());
+    let sequential = view.written_type_arguments_at(0).unwrap();
+    assert_eq!(sequential.len(), generic.len());
+    for index in 0..sequential.len() {
+        assert_eq!(sequential.get(index), generic.get(index));
+    }
+    assert!(view.written_type_arguments_at(calls.len()).is_none());
 }
 
 #[test]

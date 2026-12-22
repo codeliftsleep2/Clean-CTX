@@ -245,3 +245,28 @@ fn all_language_queries_compile_successfully() {
         );
     }
 }
+
+#[cfg(feature = "csharp")]
+#[test]
+fn issue_192_csharp_property_owner_carriers_copy_no_enclosing_text() {
+    use crate::compression::{Fidelity, capture_pipeline::run_core_capture_pipeline_with_tree};
+
+    let source = "class Owner<T> { Box<T> First { get; set; } Box<T> Second { get; set; } }";
+    let (captures, _) = run_core_capture_pipeline_with_tree(
+        crate::compression::language::safe_csharp_language().unwrap(),
+        crate::queries::CS_QUERY,
+        source,
+        Fidelity::High,
+        |_, text, _| Some(text.to_owned()),
+    )
+    .unwrap();
+    let owners: Vec<_> = captures.iter().filter(|cap| cap.name == "csharp.property_owner").collect();
+    assert_eq!(owners.len(), 2);
+    assert!(owners.iter().all(|cap| {
+        cap.raw_text.is_empty() && cap.text.is_empty()
+            && source.get(cap.start_byte..cap.end_byte) == Some(source)
+    }));
+    assert_eq!(captures.iter().filter(|cap| {
+        cap.name == "csharp.property_type_argument" && cap.raw_text == "T"
+    }).count(), 2);
+}

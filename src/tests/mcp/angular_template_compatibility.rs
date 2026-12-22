@@ -9,6 +9,27 @@ export class HostComponent {}
 "#;
 
 #[test]
+fn issue_192_reactive_forms_marker_revision_preserves_semantic_compatibility() {
+    let source = r#"
+import { Component } from '@angular/core';
+import { FormControl, Validators } from '@angular/forms';
+@Component({ selector: 'x-form', template: '' })
+export class FormComponent {
+    control = new FormControl(...options, Validators.required);
+}
+"#;
+    let config = crate::tests::test_config();
+    let current = GenerationCatalog::current();
+    let previous = GenerationCatalog::current().with_generation(ProducerKey::AngularMarkers, 15);
+    let path = Path::new("form.component.ts");
+    let current = derive_with_catalog(source, path, &config, &current).unwrap();
+    let previous = derive_with_catalog(source, path, &config, &previous).unwrap();
+    assert!(current.canonical_producers.differs_bidirectionally(&previous.canonical_producers));
+    assert_eq!(current.semantic_producers, previous.semantic_producers);
+    assert_eq!(current.canonical_config, previous.canonical_config);
+}
+
+#[test]
 fn angular_template_semantics_increment_only_the_existing_angular_producer() {
     assert_eq!(
         crate::layers::meta::ANGULAR_SEMANTIC_PRODUCER_GENERATION,
@@ -17,8 +38,8 @@ fn angular_template_semantics_increment_only_the_existing_angular_producer() {
     );
     assert_eq!(
         crate::layers::meta::ANGULAR_MARKER_PRODUCER_GENERATION,
-        15,
-        "Legacy class markers advance the existing Angular/NgRx marker cohort"
+        16,
+        "exact Reactive Forms operands advance the existing Angular/NgRx marker cohort"
     );
 
     let config = crate::tests::test_config();

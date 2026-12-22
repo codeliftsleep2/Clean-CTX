@@ -3,7 +3,7 @@ use super::HydrationRequirement;
 use super::acquisition::acquisition_cache_key;
 use super::filesystem::{configured_roots, root_key, source_inventory};
 use super::publication::{CandidatePublication, compile_candidates_for};
-use crate::ir::csharp_resolution::{CSharpCompilationUnit, ancestry_obligations};
+use crate::ir::csharp_resolution::{CSharpCompilationUnit, PropertyDemand, ancestry_obligations, dependency_obligations};
 use crate::mcp::McpState;
 use crate::mcp::acquisition::*;
 use crate::mcp::csharp_calls::{CSharpPartitionLookup, csharp_resolution_partition};
@@ -213,8 +213,27 @@ fn attempt_once(
     let mut selected = BTreeSet::from([owner.to_string()]);
     let mut processed = BTreeSet::new();
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
+    let observe_properties = tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE);
+    #[cfg(feature = "angular")]
+    let installed = observe_properties.then(|| {
+        crate::semantic_intelligence::catalog::shadow::installed_clr_role_plan(owner, state.pcg.documents.as_ref())
+    }).flatten();
+    #[cfg(feature = "angular")]
+    let pinned = installed.as_ref().map(|plan| plan.pin());
+    let property_demand = if observe_properties {
+        #[cfg(feature = "angular")]
+        let demand = match pinned.as_ref() {
+            Some(plan) => plan.property_demand(),
+            None => crate::dotnet_meta::semantic::embedded_property_demand(),
+        };
+        #[cfg(not(feature = "angular"))]
+        let demand = crate::dotnet_meta::semantic::embedded_property_demand();
+        demand
+    } else {
+        PropertyDemand::None
+    };
     let mut processing_failed = false;
-    let obligations = loop {
+    let (obligations, property_obligations) = loop {
         let frontier: Vec<_> = selected.difference(&processed).cloned().collect();
         if !publish(state, &frontier, workspace_root)? {
             processing_failed = true;
@@ -229,7 +248,11 @@ fn attempt_once(
                     .and_then(|artifact| artifact.csharp_resolution_unit().cloned())
             })
             .collect();
-        let obligations = ancestry_obligations(&units, owner, external);
+        let (obligations, property_obligations) = if matches!(property_demand, PropertyDemand::None) {
+            (ancestry_obligations(&units, owner, external), Default::default())
+        } else {
+            dependency_obligations(&units, owner, external, property_demand)
+        };
         let before = selected.len();
         selected.extend(
             entries
@@ -243,9 +266,20 @@ fn attempt_once(
                 .map(|entry| entry.owner.clone()),
         );
         if selected.len() == before {
-            break obligations;
+            break (obligations, property_obligations);
         }
     };
+    if !property_obligations.requirements.is_empty() {
+        let candidates: BTreeSet<_> = entries.iter().filter(|entry| {
+            property_obligations.owners.contains(&entry.owner)
+                || property_obligations.discovery_terms.iter().any(|term| entry.source.contains(term))
+        }).map(|entry| entry.owner.as_str()).collect();
+        tracing::trace!(target: "clean_ctx::semantic_ef", owner, partition,
+            inventory = %inventory.digest, complete = inventory.complete,
+            candidates = ?candidates, observed = ?property_obligations.owners,
+            reasons = ?property_obligations.reasons,
+            "Native property acquisition candidates");
+    }
     let obligation_identity: Vec<_> = obligations
         .requirements
         .iter()

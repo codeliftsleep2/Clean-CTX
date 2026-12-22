@@ -1,8 +1,8 @@
 [
-  {"module":"@angular/core","name":"signal","kind":"Signal"},
-  {"module":"@angular/core","name":"computed","kind":"Computed"},
-  {"module":"@angular/core","name":"effect","kind":"SignalEffect","allow_registration":true},
-  {"module":"@angular/core","name":"linkedSignal","kind":"LinkedSignal"},
-  {"module":"@angular/core/rxjs-interop","name":"toSignal","kind":"ToSignal"},
-  {"module":"@angular/core/rxjs-interop","name":"toObservable","kind":"ToObservable"}
+  {"module":"@angular/core","name":"signal","kind":"Signal","contexts":["field_initializer","variable_initializer"]},
+  {"module":"@angular/core","name":"computed","kind":"Computed","contexts":["field_initializer","variable_initializer"]},
+  {"module":"@angular/core","name":"effect","kind":"SignalEffect","contexts":["field_initializer","variable_initializer","this_assignment","expression_statement"]},
+  {"module":"@angular/core","name":"linkedSignal","kind":"LinkedSignal","contexts":["field_initializer","variable_initializer"]},
+  {"module":"@angular/core/rxjs-interop","name":"toSignal","kind":"ToSignal","contexts":["field_initializer","variable_initializer"]},
+  {"module":"@angular/core/rxjs-interop","name":"toObservable","kind":"ToObservable","contexts":["field_initializer","variable_initializer"]}
 ]

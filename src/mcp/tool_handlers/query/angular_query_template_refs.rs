@@ -8,7 +8,7 @@ use crate::angular_meta::{
 };
 use crate::dictionary::path::canonical_identity_key;
 use crate::ir::typescript_resolution::{
-    TypeScriptAuthority, declaration_facets::ExpressionValue, string_value::decode,
+    TypeScriptAuthority, string_value::decode,
 };
 use crate::layers::meta::semantic::{EntityRef, SemanticRelation};
 use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
@@ -32,6 +32,7 @@ pub(super) fn refine(
     edges: &mut [Value],
 ) {
     let mut snapshots = BTreeMap::new();
+    let mut role_evidence = roles::RoleEvidence::new(authority);
     for edge in edges {
         if edge["relation"] != "HasViewQuery"
             || edge["evidence"]["locator"]["kind"] != "template_reference_name"
@@ -48,7 +49,7 @@ pub(super) fn refine(
             unresolved("unsupported_locator")
         } else if let Some(owner_span) = owner_span {
             match snapshots.entry(owner_span).or_insert_with(|| {
-                snapshot(index, authority, (source, root), (owner, scope), owner_span)
+                snapshot(index, authority, (source, root), (owner, scope), owner_span, &mut role_evidence)
             }) {
                 Ok(snapshot) => snapshot.resolve(name),
                 Err(reason) => unresolved(reason),
@@ -83,12 +84,13 @@ fn unresolved(reason: &str) -> Value {
     json!({"state": "unresolved", "reason": reason})
 }
 
-fn snapshot(
+fn snapshot<'a>(
     index: &WorkspaceIndex,
-    authority: &TypeScriptAuthority,
+    authority: &'a TypeScriptAuthority,
     (source, root): (&str, Node<'_>),
     (owner, scope): (&EntityRef, Option<&WorkspaceScope>),
     owner_span: (u64, u64),
+    role_evidence: &mut roles::RoleEvidence<'a>,
 ) -> Result<Snapshot, &'static str> {
     const OWNERSHIP: &str = "template_ownership_unresolved";
     const UNAVAILABLE: &str = "template_unavailable";
@@ -106,7 +108,7 @@ fn snapshot(
     let mut owners = authority.declaration_facets.iter().filter(|facet| {
         facet.declaration.name == owner.name
             && facet.declaration.source == authority.source
-            && roles::declaration_role(authority, &facet.declaration) == Some(ClassKind::Component)
+            && role_evidence.declaration(&facet.declaration) == Some(ClassKind::Component)
     });
     let facet = owners
         .next()
@@ -115,14 +117,9 @@ fn snapshot(
     if (facet.declaration.start as u64, facet.declaration.end as u64) != owner_span {
         return Err(OWNERSHIP);
     }
-    let mut decorators = facet.decorators.iter().filter(|decorator| {
-        matches!(&decorator.callee.value, ExpressionValue::Reference(callee)
-            if roles::decorator_role(authority, callee) == Some(ClassKind::Component))
-    });
-    let decorator = decorators
-        .next()
-        .filter(|_| decorators.next().is_none())
-        .ok_or(OWNERSHIP)?;
+    let (decorator, ClassKind::Component) = role_evidence.select(facet).ok().flatten().ok_or(OWNERSHIP)? else {
+        return Err(OWNERSHIP);
+    };
     let [argument] = decorator.arguments.as_slice() else {
         return Err(OWNERSHIP);
     };
@@ -171,37 +168,11 @@ fn snapshot(
 }
 
 fn template_literal<'tree>(object: Node<'tree>, source: &str) -> Option<(bool, Node<'tree>)> {
-    if object.kind() != "object" {
-        return None;
-    }
-    let mut result = None;
-    let mut cursor = object.walk();
-    for member in object.named_children(&mut cursor) {
-        if member.kind() == "comment" {
-            continue;
-        }
-        let key = if member.kind() == "shorthand_property_identifier" {
-            member
-        } else {
-            member.child_by_field_name("key")?
-        };
-        let written = key.utf8_text(source.as_bytes()).ok()?;
-        let name = match key.kind() {
-            "property_identifier" | "shorthand_property_identifier" if !written.contains('\\') => {
-                written.to_owned()
-            }
-            "string" => decode(written)?,
-            _ => return None,
-        };
-        if matches!(name.as_str(), "template" | "templateUrl") {
-            let value = member.child_by_field_name("value")?;
-            if result.is_some() || !matches!(value.kind(), "string" | "template_string") {
-                return None;
-            }
-            result = Some((name == "templateUrl", value));
-        }
-    }
-    result
+    let fields = crate::angular_meta::module_metadata::metadata_fields();
+    let (index, value) = crate::angular_meta::module_metadata::written_field(
+        object, source, &[fields.template, fields.template_url],
+    )?;
+    matches!(value.kind(), "string" | "template_string").then_some((index == 1, value))
 }
 
 fn literal_contents(raw: &str) -> Option<&str> {

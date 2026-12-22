@@ -1,8 +1,9 @@
 //! Existing syntax and compatibility provider interpretation.
 use super::super::string_token_authority::ProviderFields;
 use super::super::provider_pair_authority::Strategy;
-use super::{ProviderBinding, ProviderStrategy};
+use super::ProviderBinding;
 use crate::ir::invocation_evidence::SourceSpan;
+use crate::ir::typescript_value_import_binding::ValueImportIndex;
 pub(super) fn find_named_class<'tree>(
     node: tree_sitter::Node<'tree>,
     name: &str,
@@ -29,10 +30,12 @@ pub(crate) fn decorator_owner(class: tree_sitter::Node<'_>) -> tree_sitter::Node
 }
 
 pub(super) fn provider_array<'tree>(
-    source_id: &str,
     source: &str,
     class: tree_sitter::Node<'tree>,
+    imports: &ValueImportIndex<'_, '_>,
 ) -> Option<tree_sitter::Node<'tree>> {
+    use super::super::class_role_reference::{CORE, written_role};
+    use super::super::decorators::ClassKind;
     let decorator_owner = decorator_owner(class);
     let mut cursor = decorator_owner.walk();
     for decorator in decorator_owner
@@ -45,8 +48,13 @@ pub(super) fn provider_array<'tree>(
         }
         let function = call.child_by_field_name("function")?;
         let decorator_name = function.utf8_text(source.as_bytes()).ok()?;
-        if !matches!(decorator_name, "Component" | "NgModule")
-            || !angular_core_import(source_id, source, function, decorator_name)
+        if !matches!(written_role(decorator_name), Some(ClassKind::Component | ClassKind::Module)) {
+            continue;
+        }
+        let span = SourceSpan::new(function.start_byte(), function.end_byte()).ok()?;
+        if !imports
+            .bind_named(span, false, false)
+            .is_some_and(|binding| binding.module_specifier == CORE && binding.imported_name == decorator_name)
         {
             continue;
         }
@@ -62,26 +70,61 @@ pub(super) fn provider_array<'tree>(
     None
 }
 
-fn angular_core_import(
-    source_id: &str,
-    source: &str,
-    reference: tree_sitter::Node<'_>,
-    expected_name: &str,
-) -> bool {
-    let Ok(span) = SourceSpan::new(reference.start_byte(), reference.end_byte()) else {
-        return false;
-    };
-    crate::ir::typescript_value_import_binding::bind_named_value_import(source_id, source, span)
-        .is_some_and(|binding| {
-            binding.module_specifier == "@angular/core" && binding.imported_name == expected_name
-        })
+pub(super) struct WrittenOperands<'tree> {
+    pub(super) token: Option<tree_sitter::Node<'tree>>,
+    strategies: [Option<tree_sitter::Node<'tree>>; 4],
+}
+
+impl<'tree> WrittenOperands<'tree> {
+    const STRATEGIES: [Strategy; 4] = [
+        Strategy::Class,
+        Strategy::Factory,
+        Strategy::Existing,
+        Strategy::Value,
+    ];
+
+    pub(super) fn select(entry: tree_sitter::Node<'tree>, source: &[u8]) -> Self {
+        let mut fields = Self {
+            token: None,
+            strategies: [None; 4],
+        };
+        if entry.kind() != "object" {
+            return fields;
+        }
+        let token = super::super::provider_pair_authority::token_field();
+        let strategy_fields = Self::STRATEGIES.map(Strategy::field);
+        for pair in entry.named_children(&mut entry.walk()).filter(|node| node.kind() == "pair") {
+            let Some(key) = pair.child_by_field_name("key").and_then(|key| key.utf8_text(source).ok()) else {
+                continue;
+            };
+            let Some(value) = pair.child_by_field_name("value") else {
+                continue;
+            };
+            // Preserve the written compatibility selector's first concrete pair.
+            // Native proof selects independently and refuses competing fields.
+            if key == token {
+                fields.token.get_or_insert(value);
+            } else if let Some(index) = strategy_fields.iter().position(|field| *field == key) {
+                fields.strategies[index].get_or_insert(value);
+            }
+        }
+        fields
+    }
+
+    pub(super) fn strategy(&self, strategy: Strategy) -> Option<tree_sitter::Node<'tree>> {
+        Self::STRATEGIES
+            .iter()
+            .zip(self.strategies)
+            .find_map(|(candidate, value)| (*candidate == strategy).then_some(value))
+            .flatten()
+    }
 }
 
 pub(super) fn parse_provider(
-    source_id: &str,
+    imports: &ValueImportIndex<'_, '_>,
     source: &str,
     root: tree_sitter::Node<'_>,
-    entry: tree_sitter::Node<'_>,
+    (entry, written): (tree_sitter::Node<'_>, &WrittenOperands<'_>),
     proved_token_label: Option<String>,
     retained_fields: Option<(
         &crate::ir::typescript_resolution::TypeScriptAuthority,
@@ -92,10 +135,10 @@ pub(super) fn parse_provider(
         || (entry.kind() == "member_expression" && proved_token_label.is_some())
     {
         let identity =
-            proved_token_label.or_else(|| reference_identity(source_id, source, root, entry))?;
+            proved_token_label.or_else(|| reference_identity(imports, source, root, entry))?;
         return Some(ProviderBinding {
             token: identity.clone(),
-            strategy: ProviderStrategy::Class,
+            strategy: Strategy::Class,
             endpoint: identity,
             factory_declaration: false,
         });
@@ -103,45 +146,36 @@ pub(super) fn parse_provider(
     if entry.kind() != "object" {
         return None;
     }
-    let token_field = super::super::provider_pair_authority::token_field();
-    let token_node = pair_value(entry, token_field, source.as_bytes())?;
+    let token_node = written.token?;
     let token =
-        proved_token_label.or_else(|| token_identity(source_id, source, root, token_node))?;
-    let strategies = [
-        (Strategy::Class.field(), ProviderStrategy::Class),
-        (Strategy::Factory.field(), ProviderStrategy::Factory),
-        (Strategy::Value.field(), ProviderStrategy::Value),
-    ];
-    let mut selected = strategies.into_iter().filter_map(|(key, strategy)| {
-        pair_value(entry, key, source.as_bytes()).map(|node| (strategy, node))
-    });
+        proved_token_label.or_else(|| token_identity(imports, source, root, token_node))?;
+    let mut selected = [Strategy::Class, Strategy::Factory, Strategy::Value]
+        .into_iter()
+        .filter_map(|strategy| {
+            written.strategy(strategy).map(|node| (strategy, node))
+        });
     let (strategy, endpoint_node) = selected.next()?;
     if selected.next().is_some() {
         return None;
     }
     let mut factory_declaration = false;
     let endpoint = match strategy {
-        ProviderStrategy::Class | ProviderStrategy::Factory => {
+        Strategy::Class | Strategy::Factory => {
             if let Some((authority, fields)) = retained_fields {
-                let field = if matches!(strategy, ProviderStrategy::Class) {
-                    Strategy::Class.field()
-                } else {
-                    Strategy::Factory.field()
-                };
                 let declaration = proved_field_reference(
                     authority,
                     fields,
-                    field,
+                    strategy.field(),
                     SourceSpan::new(endpoint_node.start_byte(), endpoint_node.end_byte()).ok()?,
                 )?;
-                factory_declaration = strategy == ProviderStrategy::Factory
+                factory_declaration = strategy == Strategy::Factory
                     && declaration.kind == "function_declaration";
                 declaration.name.clone()
             } else {
-                reference_identity(source_id, source, root, endpoint_node)?
+                reference_identity(imports, source, root, endpoint_node)?
             }
         }
-        ProviderStrategy::Value => {
+        Strategy::Value => {
             if let Some((authority, fields)) = retained_fields
                 && matches!(endpoint_node.kind(), "identifier" | "member_expression")
             {
@@ -154,9 +188,10 @@ pub(super) fn parse_provider(
                 .name
                 .clone()
             } else {
-                value_identity(source_id, source, root, endpoint_node)?
+                value_identity(imports, source, root, endpoint_node)?
             }
         }
+        Strategy::Existing => return None,
     };
     Some(ProviderBinding {
         token,
@@ -199,13 +234,13 @@ fn proved_field_reference<'a>(
 }
 
 fn token_identity(
-    source_id: &str,
+    imports: &ValueImportIndex<'_, '_>,
     source: &str,
     root: tree_sitter::Node<'_>,
     node: tree_sitter::Node<'_>,
 ) -> Option<String> {
     match node.kind() {
-        "identifier" => reference_identity(source_id, source, root, node),
+        "identifier" => reference_identity(imports, source, root, node),
         "string" => node
             .named_child(0)
             .and_then(|fragment| fragment.utf8_text(source.as_bytes()).ok())
@@ -215,13 +250,13 @@ fn token_identity(
 }
 
 fn value_identity(
-    source_id: &str,
+    imports: &ValueImportIndex<'_, '_>,
     source: &str,
     root: tree_sitter::Node<'_>,
     node: tree_sitter::Node<'_>,
 ) -> Option<String> {
     match node.kind() {
-        "identifier" => reference_identity(source_id, source, root, node),
+        "identifier" => reference_identity(imports, source, root, node),
         "string" | "number" | "true" | "false" | "null" => {
             node.utf8_text(source.as_bytes()).ok().map(str::to_owned)
         }
@@ -230,7 +265,7 @@ fn value_identity(
 }
 
 pub(crate) fn reference_identity(
-    source_id: &str,
+    imports: &ValueImportIndex<'_, '_>,
     source: &str,
     root: tree_sitter::Node<'_>,
     reference: tree_sitter::Node<'_>,
@@ -240,9 +275,7 @@ pub(crate) fn reference_identity(
     }
     let written = reference.utf8_text(source.as_bytes()).ok()?;
     let span = SourceSpan::new(reference.start_byte(), reference.end_byte()).ok()?;
-    if let Some(binding) =
-        crate::ir::typescript_value_import_binding::bind_named_value_import(source_id, source, span)
-    {
+    if let Some(binding) = imports.bind_named(span, false, false) {
         return Some(binding.imported_name);
     }
     let mut matches = Vec::new();

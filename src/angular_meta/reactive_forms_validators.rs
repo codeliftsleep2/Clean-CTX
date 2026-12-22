@@ -1,45 +1,25 @@
 //! Conservative validator extraction for Angular Reactive Forms.
 
-use super::{Candidate, ConstructionKind, is_identifier, profile::profile};
+use super::{is_identifier, profile::profile};
 use crate::{
-    angular_meta::util::find_matching_brace,
-    meta_util::{borrow_call_expression, split_top_level_borrowed},
+    meta_util::{borrow_call_expression, exact_delimited_body, split_top_level_borrowed, split_top_level_slots},
     semantic_intelligence::WrittenProperty,
 };
 
-pub(super) fn validators_from_value(value: &str, candidates: &[Candidate]) -> Vec<String> {
-    let trimmed = value.trim();
-    if trimmed.starts_with('[') {
-        let Some(close) = find_matching_brace(trimmed, '[') else {
-            return Vec::new();
-        };
-        return collect_validator_list(
-            split_top_level_borrowed(&trimmed[1..close], ',')
-                .into_iter()
-                .skip(profile().validator_argument_start),
-        );
-    }
-    let Some(control) = candidates
-        .iter()
-        .find(|candidate| candidate.kind == ConstructionKind::Control)
-    else {
-        return Vec::new();
-    };
-    let Some((_, body)) = borrow_call_expression(value, control.open_paren) else {
-        return Vec::new();
-    };
-    validators_from_control_body(body)
+pub(super) fn validators_from_value(value: &str) -> Vec<String> {
+    exact_delimited_body(value, '[').map_or_else(Vec::new, validators_from_control_body)
 }
 
 pub(super) fn validators_from_control_body(body: &str) -> Vec<String> {
     collect_validator_list(
-        split_top_level_borrowed(body, ',')
+        split_top_level_slots(body, ',')
             .into_iter()
+            .take_while(|operand| !operand.trim_start().starts_with("..."))
             .skip(profile().validator_argument_start),
     )
 }
 
-fn collect_validator_list<'a>(expressions: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(super) fn collect_validator_list<'a>(expressions: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut validators = Vec::new();
     for expression in expressions {
         collect_validator_expression(expression, &mut validators);
@@ -53,14 +33,11 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
         return;
     }
     if trimmed.starts_with('{') {
-        let Some(close) = find_matching_brace(trimmed, '{') else {
+        let Some(body) = exact_delimited_body(trimmed, '{') else {
             return;
         };
-        if !trimmed[close + 1..].trim().is_empty() {
-            return;
-        }
         let mut selected = WrittenProperty::default();
-        for property in split_top_level_borrowed(&trimmed[1..close], ',') {
+        for property in split_top_level_borrowed(body, ',') {
             let property = property.trim();
             if property.starts_with("...") || property.starts_with('[') {
                 return;
@@ -87,8 +64,8 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
         return;
     }
     if trimmed.starts_with('[') {
-        if let Some(close) = find_matching_brace(trimmed, '[') {
-            for item in split_top_level_borrowed(&trimmed[1..close], ',') {
+        if let Some(body) = exact_delimited_body(trimmed, '[') {
+            for item in split_top_level_borrowed(body, ',') {
                 collect_validator_expression(item, validators);
             }
         }
@@ -99,7 +76,9 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>) 
         .map(str::trim_start)
         && compose.starts_with('(')
     {
-        if let Some((_, body)) = borrow_call_expression(compose, 0) {
+        if let Some((consumed, body)) = borrow_call_expression(compose, 0)
+            && compose[consumed..].trim().is_empty()
+        {
             collect_validator_expression(body, validators);
         }
         return;

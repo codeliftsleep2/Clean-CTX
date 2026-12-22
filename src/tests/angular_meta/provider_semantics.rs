@@ -246,3 +246,105 @@ class Fake { static config = { providers: [{ provide: TOKEN, useClass: Impl }] }
         )
     }));
 }
+
+#[test]
+fn issue_192_local_provider_pairs_reuse_qualification_within_admission() {
+    use crate::ir::typescript_resolution::TypeScriptAuthority;
+    use crate::work_observations_af_perf_002 as work;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    crate::tests::angular_authority_fixture::install(root);
+    let source = "import { NgModule } from '@angular/core'; class A {} class B {} class TokenA {} class TokenB {}
+        @NgModule({ providers: [{ provide: TokenA, useClass: A }, { provide: TokenB, useClass: B }] }) export class AppModule {}";
+    let file = root.join("main.ts");
+    std::fs::write(&file, source).unwrap();
+    let authority = TypeScriptAuthority::capture_with_declaration_fields(
+        &file, source, &[root.to_path_buf()], None,
+        crate::angular_meta::module_metadata::declaration_fields(),
+    );
+    let edges = super::project_with_authority(
+        file.to_str().unwrap(),
+        source,
+        "AppModule",
+        crate::angular_meta::decorators::ClassKind::Module,
+        Some(&authority),
+    );
+    let (pairs, registrations): (Vec<_>, Vec<_>) = edges.into_iter()
+        .filter(|edge| edge.subject.canonical.is_some() && edge.object.canonical.is_some())
+        .partition(|edge| edge.relation == SemanticRelation::ProviderUsesClass);
+    assert_eq!(pairs.len(), 2);
+    assert_eq!(registrations.len(), 2);
+    assert!(registrations.iter().all(|edge| edge.relation == SemanticRelation::RegistersProvider));
+
+    work::reset();
+    assert!(authority.admits_relation_evidence(&pairs));
+    let distinct = work::snapshot();
+    assert_eq!(distinct.angular_provider_pair_qualifications, 2);
+
+    let mut mixed = registrations;
+    mixed.extend(pairs.iter().cloned());
+    mixed.extend(pairs);
+    work::reset();
+    assert!(authority.admits_relation_evidence(&mixed));
+    let replayed = work::snapshot();
+    assert_eq!(replayed.angular_provider_operand_selections, distinct.angular_provider_operand_selections);
+    assert_eq!(replayed.angular_provider_pair_qualifications, distinct.angular_provider_pair_qualifications);
+
+    mixed.last_mut().unwrap().object.name = "DifferentTarget".into();
+    assert!(!authority.admits_relation_evidence(&mixed));
+}
+
+#[test]
+fn issue_192_view_provider_projection_reuses_the_native_pair() {
+    use crate::angular_meta::decorators::ClassKind;
+    use crate::ir::typescript_resolution::TypeScriptAuthority;
+    use crate::work_observations_af_perf_002 as work;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    crate::tests::angular_authority_fixture::install(root);
+    let source = "import { Component } from '@angular/core'; class Token {} class Target {}
+        @Component({ viewProviders: [{ provide: Token, useClass: Target }] }) export class Host {}";
+    let file = root.join("main.ts");
+    std::fs::write(&file, source).unwrap();
+    let authority = TypeScriptAuthority::capture_with_declaration_fields(
+        &file,
+        source,
+        &[root.to_path_buf()],
+        None,
+        crate::angular_meta::module_metadata::declaration_fields(),
+    );
+    work::reset();
+    let edges = super::project_with_authority(
+        file.to_str().unwrap(),
+        source,
+        "Host",
+        ClassKind::Component,
+        Some(&authority),
+    );
+    assert_eq!(edges.len(), 2);
+    assert_eq!(edges[0].relation, SemanticRelation::RegistersViewProvider);
+    assert_eq!(edges[1].relation, SemanticRelation::ProviderUsesClass);
+    assert!(edges.iter().all(|edge| edge.subject.canonical.is_some() && edge.object.canonical.is_some()));
+    let counts = work::snapshot();
+    assert_eq!(counts.angular_provider_operand_selections, 1);
+    assert_eq!(counts.angular_provider_pair_qualifications, 1);
+}
+
+#[test]
+fn issue_192_written_provider_projection_builds_one_import_index() {
+    use crate::angular_meta::decorators::ClassKind;
+    use crate::work_observations_af_perf_002 as work;
+
+    let source = "import { Component } from '@angular/core';
+        import { TokenA, TokenB, Target } from './providers';
+        @Component({ providers: [{ provide: TokenA, useClass: Target },
+            { provide: TokenB, useClass: Target }] }) class Host {}";
+    work::reset();
+    let edges = super::project("main.ts", source, "Host", ClassKind::Component);
+    assert_eq!(edges.len(), 4);
+    assert_eq!(edges[1].object.name, "Target");
+    assert_eq!(edges[3].object.name, "Target");
+    assert_eq!(work::snapshot().typescript_value_import_index_builds, 1);
+}

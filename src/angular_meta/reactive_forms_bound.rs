@@ -98,7 +98,7 @@ fn constructor_kind(
         return None;
     }
     match profile().role(name) {
-        Some(Role::Constructor { shape }) => Some(shape),
+        Some(Role::Constructor { shape, .. }) => Some(shape),
         _ => None,
     }
 }

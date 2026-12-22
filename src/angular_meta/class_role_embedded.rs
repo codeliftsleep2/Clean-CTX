@@ -168,7 +168,7 @@ pub(crate) struct RoleEvidence<'a> {
 }
 
 impl<'a> RoleEvidence<'a> {
-    pub(super) fn new(authority: &'a TypeScriptAuthority) -> Self {
+    pub(crate) fn new(authority: &'a TypeScriptAuthority) -> Self {
         Self {
             authority,
             endpoints: Default::default(),
@@ -203,7 +203,7 @@ impl<'a> RoleEvidence<'a> {
         self.endpoint_proof(endpoint).map(|(kind, _)| *kind)
     }
 
-    pub(super) fn select(&mut self, owner: &'a DeclarationFacet) -> ClassSelection<'a> {
+    pub(crate) fn select(&mut self, owner: &'a DeclarationFacet) -> ClassSelection<'a> {
         if let Some(selected) = self.selections.get(&owner.declaration) {
             return *selected;
         }

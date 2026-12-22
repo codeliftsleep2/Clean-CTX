@@ -62,12 +62,15 @@ fn collect_import(item: &str, imports: &mut ImportedForms) {
         Some(Role::Builder { written: true }) => push_unique(&mut imports.builders, local),
         Some(Role::Constructor {
             shape: ConstructionKind::Group,
+            ..
         }) => push_unique(&mut imports.groups, local),
         Some(Role::Constructor {
             shape: ConstructionKind::Control,
+            ..
         }) => push_unique(&mut imports.controls, local),
         Some(Role::Constructor {
             shape: ConstructionKind::Array,
+            ..
         }) => push_unique(&mut imports.arrays, local),
         _ => {}
     }

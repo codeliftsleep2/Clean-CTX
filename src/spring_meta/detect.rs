@@ -20,7 +20,7 @@
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Parser, Query, QueryCursor};
 
-use super::annotations::annotation_patterns;
+use super::annotations::{annotation_patterns, weak_import_qualifier};
 use crate::compression::language::safe_java_language;
 
 /// Tree-sitter query to find annotation nodes in Java AST.
@@ -43,11 +43,6 @@ fn strong_annotations() -> impl Iterator<Item = &'static str> {
 fn weak_annotations() -> impl Iterator<Item = &'static str> {
     annotation_patterns(false)
 }
-
-/// Detects the presence of the Spring `org.springframework` import.
-/// Almost every Spring Boot file imports something from
-/// `org.springframework`.
-const SPRING_IMPORT: &str = "org.springframework";
 
 /// Decide whether the given source code is from a Spring Boot file.
 ///
@@ -74,7 +69,9 @@ pub fn is_spring_file(source: &str) -> bool {
     #[cfg(test)]
     super::record_detection();
 
-    parse_and_detect(source) || string_based_spring_detect(source)
+    let mut imported = None;
+    source.contains('@')
+        && (parse_and_detect(source, &mut imported) || string_based_spring_detect(source, &mut imported))
 }
 
 #[cfg(feature = "spring_boot")]
@@ -86,16 +83,13 @@ pub(crate) fn is_spring_java_capture(
     #[cfg(test)]
     super::record_detection();
 
+    let mut imported = None;
     source.contains('@')
-        && (has_spring_annotation(source, language, tree) || string_based_spring_detect(source))
+        && (has_spring_annotation(source, language, tree, &mut imported)
+            || string_based_spring_detect(source, &mut imported))
 }
 
-fn parse_and_detect(source: &str) -> bool {
-    // Quick check: if source doesn't contain "@" at all, skip AST parsing
-    if !source.contains('@') {
-        return false;
-    }
-
+fn parse_and_detect(source: &str, imported: &mut Option<bool>) -> bool {
     let mut parser = Parser::new();
     let language = match safe_java_language() {
         Some(lang) => lang,
@@ -113,13 +107,14 @@ fn parse_and_detect(source: &str) -> bool {
     });
     parser
         .parse(source, None)
-        .is_some_and(|tree| has_spring_annotation(source, &language, &tree))
+        .is_some_and(|tree| has_spring_annotation(source, &language, &tree, imported))
 }
 
 fn has_spring_annotation(
     source: &str,
     language: &tree_sitter::Language,
     tree: &tree_sitter::Tree,
+    imported: &mut Option<bool>,
 ) -> bool {
     let query = match COMPILED_SPRING_ANNOTATION_QUERY
         .get_or_init(|| Query::new(language, SPRING_ANNOTATION_QUERY))
@@ -130,7 +125,6 @@ fn has_spring_annotation(
 
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
-    let mut has_spring_import = None;
 
     while let Some(mat) = matches.next() {
         for capture in mat.captures.iter() {
@@ -151,13 +145,7 @@ fn has_spring_annotation(
                 if weak_annotations().any(|pattern| {
                     text.starts_with(pattern)
                         || text.starts_with(pattern.trim_start_matches('@').trim_end_matches('('))
-                }) && *has_spring_import.get_or_insert_with(|| {
-                    #[cfg(test)]
-                    crate::work_observations_af_perf_002::update(|counts| {
-                        counts.spring_detection_import_scans += 1;
-                    });
-                    source.contains(SPRING_IMPORT)
-                }) {
+                }) && has_spring_import(source, imported) {
                     return true;
                 }
             }
@@ -172,30 +160,77 @@ fn has_spring_annotation(
 ///
 /// A-11 enhancement: We now check if the match is in a comment to avoid
 /// false positives from commented-out code or documentation.
-fn string_based_spring_detect(source: &str) -> bool {
-    strong_annotations().any(|pattern| has_usable_pattern(source, pattern))
-        || source.contains(SPRING_IMPORT)
-            && weak_annotations().any(|pattern| has_usable_pattern(source, pattern))
+pub(super) fn string_based_spring_detect(source: &str, imported: &mut Option<bool>) -> bool {
+    let mut patterns: Vec<_> = strong_annotations().map(|pattern| (pattern, true))
+        .chain(weak_annotations().map(|pattern| (pattern, false)))
+        .map(|(pattern, strong)| FallbackPattern {
+            pattern, strong, last_line: None, vetoed: false,
+        }).collect();
+    #[cfg(test)]
+    let mut line_visits = 0;
+    for (line_index, line) in source.lines().enumerate() {
+        #[cfg(test)]
+        {
+            line_visits += 1;
+        }
+        let mut cursor = 0;
+        let mut quotes = 0;
+        let mut comment = None;
+        for (position, _) in line.match_indices('@') {
+            let suffix = &line[position..];
+            let mut veto = None;
+            for pattern in patterns.iter_mut().filter(|pattern| {
+                !pattern.vetoed && pattern.last_line != Some(line_index) && suffix.starts_with(pattern.pattern)
+            }) {
+                pattern.last_line = Some(line_index);
+                pattern.vetoed = *veto.get_or_insert_with(|| {
+                    for &byte in &line.as_bytes()[cursor..position] {
+                        match byte {
+                            b'"' => quotes ^= 1,
+                            b'\'' => quotes ^= 2,
+                            _ => {}
+                        }
+                    }
+                    cursor = position;
+                    let (line_comment, closed_block_start) = *comment.get_or_insert_with(|| {
+                        let trimmed = line.trim();
+                        (
+                            trimmed.starts_with("//") || trimmed.starts_with("/*"),
+                            line.contains("*/").then(|| line.find("/*")),
+                        )
+                    });
+                    quotes != 0 || line_comment
+                        || closed_block_start.is_some_and(|start| start < Some(position))
+                });
+            }
+        }
+    }
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.spring_detection_fallback_lines += line_visits;
+    });
+    patterns.iter().any(|pattern| pattern.strong && pattern.usable())
+        || patterns.iter().any(|pattern| !pattern.strong && pattern.usable())
+            && has_spring_import(source, imported)
 }
 
-/// Preserve the fallback's veto when any matching line looks quoted or commented.
-fn has_usable_pattern(source: &str, pattern: &str) -> bool {
-    let mut found = false;
-    for line in source.lines() {
-        let Some(position) = line.find(pattern) else {
-            continue;
-        };
-        let trimmed = line.trim();
-        let before = &line[..position];
-        if trimmed.starts_with("//")
-            || trimmed.starts_with("/*")
-            || (line.contains("*/") && line.find("/*") < Some(position))
-            || before.matches('"').count() % 2 == 1
-            || before.matches('\'').count() % 2 == 1
-        {
-            return false;
-        }
-        found = true;
+struct FallbackPattern {
+    pattern: &'static str,
+    strong: bool,
+    last_line: Option<usize>,
+    vetoed: bool,
+}
+
+impl FallbackPattern {
+    fn usable(&self) -> bool {
+        self.last_line.is_some() && !self.vetoed
     }
-    found
+}
+
+fn has_spring_import(source: &str, imported: &mut Option<bool>) -> bool {
+    *imported.get_or_insert_with(|| {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.spring_detection_import_scans += 1);
+        source.contains(weak_import_qualifier())
+    })
 }

@@ -27,20 +27,9 @@ pub(crate) fn project_selected(
     let [argument] = decorator.arguments.as_slice() else {
         return result;
     };
-    let Some(fields) = object(authority, argument, &mut BTreeSet::new()) else {
+    let Some(fields) = object(authority, argument) else {
         return result;
     };
-    if component
-        && super::standalone::eligible_fields(
-            authority,
-            &owner.declaration,
-            decorator,
-            fields,
-            embedded.as_deref_mut(),
-        ) != Some(true)
-    {
-        return result;
-    }
     // A declaration may appear in both declarations and exports. Its exact
     // role evidence is shared, while each written relationship is retained.
     let mut target_roles = BTreeMap::new();
@@ -48,13 +37,24 @@ pub(crate) fn project_selected(
     let router = crate::angular_meta::routing::fields::fields();
     use crate::semantic_intelligence::{Refusal, typescript};
     let selections = if component {
+        let ([standalone, imports], opaque) =
+            typescript::select_fields(fields, [recipe.standalone, recipe.imports]);
+        if super::standalone::eligible_selection(
+            authority,
+            &owner.declaration,
+            decorator,
+            (standalone, opaque),
+            embedded.as_deref_mut(),
+        ) != Some(true) {
+            return result;
+        }
         [
             Err(Refusal::MissingProof),
-            typescript::select_field(fields, recipe.imports),
+            imports,
             Err(Refusal::MissingProof),
         ]
     } else {
-        typescript::select_fields(fields, [recipe.declarations, recipe.imports, recipe.exports])
+        typescript::select_fields(fields, [recipe.declarations, recipe.imports, recipe.exports]).0
     };
     for (selection, relation) in selections.into_iter().zip([
         SemanticRelation::DeclaresInModule,
@@ -131,17 +131,12 @@ pub(crate) fn project_selected(
 #[cfg(feature = "angular")]
 pub(super) fn object<'a>(
     authority: &'a TypeScriptAuthority,
-    mut expression: &'a ExpressionFacet,
-    active: &mut BTreeSet<DeclarationId>,
+    expression: &'a ExpressionFacet,
 ) -> Option<&'a [(String, ExpressionFacet)]> {
-    loop {
-        match &expression.value {
-            ExpressionValue::Object(fields) => return Some(fields),
-            ExpressionValue::Reference(Resolution::Resolved(id)) if active.insert(id.clone()) => {
-                expression = authority.declaration_facet(id)?.initializer.as_ref()?;
-            }
-            _ => return None,
-        }
+    let terminal = crate::semantic_intelligence::typescript::initializer_terminal(authority, expression)?;
+    match &terminal.value {
+        ExpressionValue::Object(fields) => Some(fields),
+        _ => None,
     }
 }
 

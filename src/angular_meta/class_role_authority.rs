@@ -295,7 +295,7 @@ fn role_evidence<'a>(
             Some(WrittenField::Absent) => Evidence::Disproved,
             None => Evidence::Unknown,
         },
-        Atom::NativeTypeIdentity | Atom::NativeArity(_)
+        Atom::NativeTypeIdentity | Atom::NativeArity(_) | Atom::WrittenInvocationIdentity | Atom::WrittenGenericArity(_)
         | Atom::JvmAnnotationBoolean { .. } | Atom::JvmAnnotationString { .. }
         | Atom::JvmFieldDescriptor(_) => Evidence::Unknown,
     }

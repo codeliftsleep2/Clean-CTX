@@ -19,6 +19,16 @@ fn valid_jvm_endpoint_operands(
     recipe: &crate::layers::meta::http::EndpointRecipe,
     recognition: &[Vec<super::model::Condition>],
 ) -> bool {
+    valid_jvm_scalar_operands(recognition, |member, is_boolean| {
+        !recipe.path_members.is_empty()
+            && (!is_boolean || recipe.path_members.binary_search_by(|path| path.as_str().cmp(member)).is_err())
+    })
+}
+
+fn valid_jvm_scalar_operands(
+    recognition: &[Vec<super::model::Condition>],
+    compatible: impl Fn(&str, bool) -> bool,
+) -> bool {
     recognition.iter().all(|clause| {
         let mut scalar_kinds = BTreeMap::new();
         clause.iter().all(|condition| {
@@ -27,8 +37,7 @@ fn valid_jvm_endpoint_operands(
                 Atom::JvmAnnotationString { member, .. } => (member, false),
                 _ => return true,
             };
-            !recipe.path_members.is_empty()
-                && !(is_boolean && recipe.path_members.contains(member))
+            compatible(member, is_boolean)
                 && *scalar_kinds.entry(member).or_insert(is_boolean) == is_boolean
         })
     })
@@ -44,7 +53,7 @@ pub(super) fn index_definition_revisions(
         .filter(|descriptor| {
             matches!(
                 descriptor.output,
-                Output::Classification | Output::NativeTypeClassification | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. }
+                Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. }
             )
         })
         .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
@@ -107,6 +116,10 @@ pub(super) fn compile_package<Claim>(
             (Output::Classification, Endpoint::Declaration, Cardinality::UniquePerSlot) => {}
             (Output::NativeTypeClassification, Endpoint::Declaration, Cardinality::UniquePerSlot)
                 if cfg!(feature = "csharp") && matches!(descriptor.name.as_str(), super::CLR_BASE_SLOT | super::CLR_ATTRIBUTE_SLOT) => {}
+            (Output::NativePropertyGenericArgument, Endpoint::Property, Cardinality::UniquePerSlot)
+                if cfg!(feature = "csharp") && descriptor.name == super::CLR_ENTITY_PROPERTY_SLOT => {}
+            (Output::WrittenGenericInvocation, Endpoint::Invocation, Cardinality::UniquePerSlot)
+                if cfg!(feature = "csharp") && descriptor.name == super::CLR_WRITTEN_INVOCATION_SLOT => {}
             (Output::MemberRelationships, Endpoint::Invocation, Cardinality::UniquePerSlot)
                 if cfg!(feature = "typescript")
                     && descriptor.name == super::MEMBER_RELATIONSHIP_SLOT => {}
@@ -159,10 +172,33 @@ pub(super) fn compile_package<Claim>(
         {
             return Err(Error::InvalidRule);
         }
-        if descriptor.output == Output::NativeTypeClassification
-            && !super::model::valid_native_type_rule(&rule)
+        let property = (descriptor.output == Output::NativePropertyGenericArgument)
+            .then(|| super::model::PropertyRecipe::decode(&rule.claim)).flatten();
+        if descriptor.output.requires_native_type_identity()
+            && !super::model::valid_native_type_rule(&rule, property)
         {
             return Err(Error::InvalidRule);
+        }
+        #[cfg(feature = "csharp")]
+        if let Some(recipe) = property {
+            rule.claim = serde_json::to_string(&recipe).map_err(|_| Error::InvalidRule)?;
+            endpoints.property_recipes.insert(rule.claim.clone(), recipe);
+            for term in rule.recognition.iter().flatten() {
+                if let Atom::NativeArity(arity) = term.atom
+                    && !term.negated
+                {
+                    endpoints.property_demands.insert(&rule.export, arity, recipe.argument);
+                }
+            }
+        }
+        if descriptor.output == Output::WrittenGenericInvocation {
+            let recipe = super::model::WrittenGenericRecipe::decode(&rule.claim).ok_or(Error::InvalidRule)?;
+            if !recipe.valid_rule(&rule) {
+                return Err(Error::InvalidRule);
+            }
+            rule.claim = serde_json::to_string(&recipe).map_err(|_| Error::InvalidRule)?;
+            #[cfg(feature = "csharp")]
+            endpoints.written_generic_recipes.insert(rule.claim.clone(), recipe);
         }
         if matches!(descriptor.output, Output::RouteGuardMembership(_)) {
             if rule.native_package != "@angular/router"
@@ -174,6 +210,9 @@ pub(super) fn compile_package<Claim>(
             endpoints.guard_fields.insert(rule.claim.clone());
         }
         if let Output::JvmAnnotationClassification(target) = descriptor.output {
+            if !valid_jvm_scalar_operands(&rule.recognition, |_, _| true) {
+                return Err(Error::InvalidRule);
+            }
             let recipe = crate::spring_meta::annotations::JvmRoleRecipe::decode(&rule.claim, target)
                 .ok_or(Error::InvalidRule)?;
             rule.claim = serde_json::to_string(&recipe).map_err(|_| Error::InvalidRule)?;

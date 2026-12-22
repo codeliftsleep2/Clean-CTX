@@ -1,13 +1,11 @@
 //! Native nested construction and shape selection over the retained source tree.
 use super::{
-    ConstructionKind, FieldDecl, FieldKind, FormArtifact, FormDecl, ReactiveFormShape,
+    ConstructionKind, FieldDecl, FieldKind, FormArtifact, FormDecl, GroupFields, ReactiveFormShape,
     bound::{self, ReceiverProofs},
-    normalize_artifacts, static_property_name,
-    validators::{validators_from_control_body, validators_from_value},
+    normalize_artifacts, ordered_group_fields, static_property_name,
+    validators::collect_validator_list,
 };
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
-use crate::semantic_intelligence::WrittenProperty;
-use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 pub(super) fn extract<'source, 'tree>(
@@ -92,20 +90,23 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
             ConstructionKind::Group => (FieldKind::Group(self.group(arguments)), Vec::new()),
             ConstructionKind::Array => (FieldKind::Array(self.array(arguments)), Vec::new()),
             ConstructionKind::Control => {
-                let body = self
-                    .source
-                    .get(arguments.start_byte() + 1..arguments.end_byte() - 1)
-                    .unwrap_or("");
-                (FieldKind::Control, validators_from_control_body(body))
+                let mut cursor = arguments.walk();
+                let selected = arguments.named_children(&mut cursor)
+                    .filter(|node| node.kind() != "comment")
+                    .take_while(|node| node.kind() != "spread_element")
+                    .skip(super::profile::profile().validator_argument_start)
+                    .filter_map(|node| self.source.get(node.byte_range()));
+                (FieldKind::Control, collect_validator_list(selected))
             }
         }
     }
 
     fn group(&mut self, arguments: Node<'tree>) -> Vec<FieldDecl> {
-        let Some(object) = first_argument(arguments).filter(|node| node.kind() == "object") else {
+        let Some(object) = argument_at(arguments, super::profile::profile().group_fields_argument)
+            .filter(|node| node.kind() == "object") else {
             return Vec::new();
         };
-        let mut selected = BTreeMap::<String, WrittenProperty<(usize, Node<'tree>)>>::new();
+        let mut selected = GroupFields::new();
         for (position, property) in object.named_children(&mut object.walk()).enumerate() {
             let key = match property.kind() {
                 "pair" => property.child_by_field_name("key"),
@@ -124,15 +125,7 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
                 .map(|value| (position, value));
             selected.entry(name).or_default().record(value);
         }
-        let mut fields: Vec<_> = selected
-            .into_iter()
-            .filter_map(|(name, value)| {
-                let (position, value) = value.unique()?;
-                Some((position, name, value))
-            })
-            .collect();
-        fields.sort_by_key(|(position, ..)| *position);
-        fields
+        ordered_group_fields(selected)
             .into_iter()
             .map(|(_, name, value)| self.field(name, value))
             .collect()
@@ -154,16 +147,7 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
         } else {
             // Written array shorthand is presentation evidence, independently
             // of whether the value resolves to any native constructor.
-            (
-                FieldKind::Control,
-                self.source
-                    .get(
-                        bound::unwrapped_expression(value)
-                            .unwrap_or(value)
-                            .byte_range(),
-                    )
-                    .map_or_else(Vec::new, |text| validators_from_value(text, &[])),
-            )
+            (FieldKind::Control, self.tuple_validators(value))
         };
         FieldDecl {
             name,
@@ -172,8 +156,27 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
         }
     }
 
+    fn tuple_validators(&self, value: Node<'tree>) -> Vec<String> {
+        let Some(array) = bound::unwrapped_expression(value).filter(|node| node.kind() == "array")
+        else { return Vec::new() };
+        let mut cursor = array.walk();
+        let mut slot = 0;
+        let start = super::profile::profile().validator_argument_start;
+        let operands = array.children(&mut cursor)
+            .take_while(|node| node.kind() != "spread_element")
+            .filter_map(|node| {
+                if node.kind() == "," {
+                    slot += 1;
+                }
+                (slot >= start && node.is_named() && node.kind() != "comment")
+                    .then(|| self.source.get(node.byte_range())).flatten()
+            });
+        collect_validator_list(operands)
+    }
+
     fn array(&mut self, arguments: Node<'tree>) -> Vec<FieldDecl> {
-        let Some(array) = first_argument(arguments).filter(|node| node.kind() == "array") else {
+        let Some(array) = argument_at(arguments, super::profile::profile().array_elements_argument)
+            .filter(|node| node.kind() == "array") else {
             return Vec::new();
         };
         let mut fields = Vec::new();
@@ -195,9 +198,10 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
     }
 }
 
-fn first_argument(arguments: Node<'_>) -> Option<Node<'_>> {
-    arguments
-        .named_children(&mut arguments.walk())
-        .find(|node| node.kind() != "comment")
-        .and_then(bound::unwrapped_expression)
+fn argument_at(arguments: Node<'_>, index: usize) -> Option<Node<'_>> {
+    let mut cursor = arguments.walk();
+    let written = arguments.named_children(&mut cursor).filter(|node| node.kind() != "comment");
+    crate::ir::invocation_evidence::exact_positional_iter(written, index, |node| {
+        node.kind() == "spread_element"
+    }).and_then(bound::unwrapped_expression)
 }

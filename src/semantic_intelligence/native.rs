@@ -40,6 +40,10 @@ impl<'a, Identity: ?Sized, Proof: ?Sized> ExactEvidence<'a, Identity, Proof> {
 }
 
 #[cfg(feature = "typescript")]
+#[path = "native_typescript_fields.rs"]
+mod typescript_fields;
+
+#[cfg(feature = "typescript")]
 pub(crate) mod typescript {
     use super::{ExactEvidence, Refusal};
     use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
@@ -54,29 +58,11 @@ pub(crate) mod typescript {
             .map(|(_, value)| value)
     }
 
-    /// Independently select a bounded set of written fields in one pass.
-    /// Competing occurrences cannot satisfy a slot, including when equivalent.
+    pub(crate) use super::typescript_fields::select_fields;
     #[cfg(feature = "angular")]
-    pub(crate) fn select_fields<'a, const N: usize>(
-        fields: &'a [(String, ExpressionFacet)],
-        names: [&str; N],
-    ) -> [Result<&'a ExpressionFacet, Refusal>; N] {
-        let mut selected = [Err(Refusal::MissingProof); N];
-        for (field, value) in fields {
-            for (name, slot) in names.iter().zip(&mut selected) {
-                if field == *name {
-                    *slot = match slot {
-                        Err(Refusal::MissingProof) => Ok(value),
-                        _ => Err(Refusal::CompetingProof),
-                    };
-                }
-            }
-        }
-        selected
-    }
-    use crate::ir::typescript_resolution::{
-        DeclarationId, Resolution, TypeScriptAuthority, Witness,
-    };
+    pub(crate) use super::typescript_fields::{initializer_terminal, select_named_fields};
+
+    use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority, Witness};
     #[cfg(feature = "angular")]
     use crate::ir::typescript_resolution::{
         declaration_facets::{DeclarationFacet, DecoratorFacet},
@@ -471,8 +457,15 @@ pub(crate) mod typescript {
 #[cfg(feature = "csharp")]
 pub(crate) mod csharp {
     use crate::ir::csharp_resolution::{
-        CSharpResolution, CSharpResolvedAttribute, CSharpTypeIdentity, CSharpTypeIdentityOrigin,
+        CSharpResolution, CSharpResolutionEvidence, CSharpResolvedAttribute, CSharpTypeIdentity, CSharpTypeIdentityOrigin,
+        ResolvedProperty,
     };
+
+    pub(crate) struct QualifiedPropertyArgument<'a> {
+        pub(crate) identity: &'a CSharpTypeIdentity,
+        pub(crate) written: &'a str,
+        pub(crate) evidence: &'a [CSharpResolutionEvidence],
+    }
 
     /// Borrow the complete native identity, including generic arity, from a
     /// compilation-owned resolution. Currentness belongs to the compilation
@@ -497,22 +490,40 @@ pub(crate) mod csharp {
         resolution: &CSharpResolution<CSharpTypeIdentity>,
         slot: &str,
     ) -> Option<&'a str> {
+        let established = native_type_claim(plan, resolution, slot, crate::semantic_intelligence::catalog::Output::NativeTypeClassification)?;
+        Some(established.primary.claim.as_str())
+    }
+
+    pub(crate) fn native_property_recipe<'a>(
+        plan: &'a crate::semantic_intelligence::catalog::Plan<String>,
+        resolution: &CSharpResolution<CSharpTypeIdentity>,
+        slot: &str,
+    ) -> Option<(&'a crate::semantic_intelligence::catalog::PropertyRecipe, crate::semantic_intelligence::catalog::Resolved<'a, String>)> {
+        let established = native_type_claim(plan, resolution, slot, crate::semantic_intelligence::catalog::Output::NativePropertyGenericArgument)?;
+        Some((plan.property_recipe(&established.primary.claim)?, established))
+    }
+
+    fn native_type_claim<'a>(
+        plan: &'a crate::semantic_intelligence::catalog::Plan<String>,
+        resolution: &CSharpResolution<CSharpTypeIdentity>,
+        slot: &str,
+        output: crate::semantic_intelligence::catalog::Output,
+    ) -> Option<crate::semantic_intelligence::catalog::Resolved<'a, String>> {
         use crate::semantic_intelligence::{
-            catalog::{Atom, CLR_TYPE_AUTHORITY, Output},
+            catalog::{Atom, CLR_TYPE_AUTHORITY},
             recognition::Evidence,
         };
         let identity = external_type_identity(resolution)?;
-        let (claim, _) = plan.resolve(
+        plan.resolve(
             CLR_TYPE_AUTHORITY, &identity.qualified_name, slot,
-            Output::NativeTypeClassification,
+            output,
             |atom| match atom {
                 Atom::NativeTypeIdentity => Evidence::Proved,
                 Atom::NativeArity(arity) if *arity == identity.generic_arity => Evidence::Proved,
                 Atom::NativeArity(_) => Evidence::Disproved,
                 _ => Evidence::Unknown,
             },
-        ).ok()?.into_parts();
-        Some(claim)
+        ).ok()
     }
 
     /// A compilation-owned attribute type resolution, distinct from constructor
@@ -521,6 +532,41 @@ pub(crate) mod csharp {
         external_type_identity(&attribute.resolution)
             .filter(|identity| identity.generic_arity == 0)
             .map(|identity| identity.qualified_name.as_str())
+    }
+
+    /// Select a resolved generic argument of an exact property declaration.
+    /// The native receiver and argument are independently qualified.
+    pub(crate) fn property_generic_argument(
+        property: &ResolvedProperty,
+        index: usize,
+    ) -> Option<QualifiedPropertyArgument<'_>> {
+        let CSharpResolution::Resolved { identity, evidence, .. } = &property.type_resolution else {
+            return None;
+        };
+        if property.arguments.len() != identity.generic_arity
+            || property.span.start_byte < property.owner_span.start_byte
+            || property.span.end_byte > property.owner_span.end_byte
+            || property.type_span.start_byte < property.span.start_byte
+            || property.type_span.end_byte > property.span.end_byte
+            || property.type_span.start_byte >= property.type_span.end_byte
+            || !evidence.iter().any(|proof| proof.file == property.file && proof.span == property.type_span)
+        {
+            return None;
+        }
+        let argument = property.arguments.get(index)?;
+        if !argument.requested {
+            return None;
+        }
+        let CSharpResolution::Resolved { identity, evidence, .. } = &argument.resolution else {
+            return None;
+        };
+        (argument.span.start_byte < argument.span.end_byte
+            && property.type_span.start_byte <= argument.span.start_byte
+            && argument.span.end_byte <= property.type_span.end_byte
+            && evidence.iter().any(|proof| proof.file == property.file && proof.span == argument.span)
+            && (identity.origin != CSharpTypeIdentityOrigin::AdmittedSource
+                || evidence.iter().any(|proof| proof.file != property.file || proof.span != argument.span)))
+            .then_some(QualifiedPropertyArgument { identity, written: &argument.written, evidence })
     }
 
     /// Select the retained positional string from its exact written attribute.

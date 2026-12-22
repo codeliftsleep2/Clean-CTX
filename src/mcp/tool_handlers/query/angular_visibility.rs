@@ -2,7 +2,7 @@
 use super::angular_templates::SelectorMatch;
 use crate::angular_meta::{
     decorators::ClassKind,
-    module_metadata::visibility::{Visibility, standalone_owner},
+    module_metadata::visibility::Visibility,
     template_occurrences::{SelectorOccurrence, patterns::Pattern},
 };
 use crate::ir::typescript_resolution::{
@@ -110,12 +110,11 @@ pub(super) fn for_owner<'a>(
     let id = owners.next()?;
     if owners.next().is_some()
         || inline_source_hash.is_some_and(|hash| hash != id.source_hash)
-        || crate::angular_meta::class_role_authority::declaration_role(authority, id)
-            != Some(ClassKind::Component)
     {
         return None;
     }
-    let standalone = standalone_owner(authority, id)?;
+    let mut visible = Visibility::new(authority);
+    let standalone = visible.component_standalone(id)?;
     let admits = |id: &DeclarationId| {
         scope.is_none_or(|scope| id.source.to_str().is_some_and(|file| scope.admits(file)))
     };
@@ -155,8 +154,10 @@ pub(super) fn for_owner<'a>(
                 && argument(id, metadata, &mut evidence.snapshots)
                     .is_some_and(|source| !source.contains('\\'))
         };
-    let visible = Visibility::derive(
-        composition_authority,
+    if !std::ptr::eq(authority, composition_authority) {
+        visible = Visibility::new(composition_authority);
+    }
+    let mut visible = visible.derive(
         composition_owner,
         !standalone,
         admits,
@@ -171,7 +172,9 @@ pub(super) fn for_owner<'a>(
         owner: Some(id.into()),
         ..Default::default()
     };
-    for id in &visible.declarations {
+    let metadata_fields = crate::angular_meta::module_metadata::metadata_fields();
+    let declarations = std::mem::take(&mut visible.declarations);
+    for id in &declarations {
         let Some((kind, metadata)) = visible.metadata(id) else {
             result.complete = false;
             result.pipes_complete = false;
@@ -202,7 +205,7 @@ pub(super) fn for_owner<'a>(
             site: None,
         });
         if kind == "Pipe" {
-            if let Some(name) = literal_metadata_name(id, metadata, &mut evidence.snapshots, "name")
+            if let Some(name) = literal_metadata_name(id, metadata, &mut evidence.snapshots, metadata_fields.pipe_name)
                 && has_current_written_name(
                     index,
                     evidence,
@@ -219,7 +222,7 @@ pub(super) fn for_owner<'a>(
             continue;
         }
         let Some(selector) =
-            literal_metadata_name(id, metadata, &mut evidence.snapshots, "selector")
+            literal_metadata_name(id, metadata, &mut evidence.snapshots, metadata_fields.selector)
         else {
             result.complete = false;
             continue;
@@ -318,43 +321,13 @@ fn literal_metadata_name(
         return None;
     }
     let object = root.named_child(0)?.named_child(0)?.named_child(0)?;
-    if object.kind() != "object" {
+    let (_, value) = crate::angular_meta::module_metadata::written_field(
+        object, &wrapped, &[field],
+    )?;
+    if value.kind() != "string" {
         return None;
     }
-    let mut found = None;
-    let mut cursor = object.walk();
-    for member in object.named_children(&mut cursor) {
-        if member.kind() == "comment" {
-            continue;
-        }
-        if member.kind() == "shorthand_property_identifier" {
-            let name = member.utf8_text(wrapped.as_bytes()).ok()?;
-            if name == field || name.contains('\\') {
-                return None;
-            }
-            continue;
-        }
-        if member.kind() != "pair" {
-            return None;
-        }
-        let key = member.child_by_field_name("key")?;
-        let text = key.utf8_text(wrapped.as_bytes()).ok()?;
-        let key = match key.kind() {
-            "property_identifier" if !text.contains('\\') => text.to_owned(),
-            "string" => decode(text)?,
-            _ => return None,
-        };
-        if key != field {
-            continue;
-        }
-        let value = member.child_by_field_name("value")?;
-        if found.is_some() || value.kind() != "string" {
-            return None;
-        }
-        found = decode(value.utf8_text(wrapped.as_bytes()).ok()?);
-        found.as_ref()?;
-    }
-    found
+    decode(value.utf8_text(wrapped.as_bytes()).ok()?)
 }
 
 fn argument<'a>(

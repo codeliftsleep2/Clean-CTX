@@ -15,23 +15,8 @@ use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 #[cfg(feature = "typescript")]
 use std::collections::BTreeMap;
 
-pub(crate) fn has_object_string_actions(source: &str) -> bool {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return false;
-    };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return false;
-    }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
-    else {
-        return false;
-    };
+pub(crate) fn has_object_string_actions(source: &str, root: tree_sitter::Node<'_>) -> bool {
     let bytes = source.as_bytes();
-    let mut members = std::collections::BTreeSet::new();
-    let root = tree.root_node();
     let mut cursor = root.walk();
     for child in root.named_children(&mut cursor) {
         let declaration = if child.kind() == "export_statement" {
@@ -53,9 +38,9 @@ pub(crate) fn has_object_string_actions(source: &str) -> bool {
             ) else {
                 continue;
             };
-            let Ok(owner) = name.utf8_text(bytes) else {
+            if name.utf8_text(bytes).is_err() {
                 continue;
-            };
+            }
             let mut object_cursor = object.walk();
             for property in object.named_children(&mut object_cursor) {
                 let key = if property.kind() == "shorthand_property_identifier" {
@@ -69,30 +54,19 @@ pub(crate) fn has_object_string_actions(source: &str) -> bool {
                 } else {
                     None
                 };
-                if let Some(Ok(key)) = key.map(|key| key.utf8_text(bytes)) {
-                    members.insert(format!("{owner}.{key}"));
+                if key.is_some_and(|key| key.utf8_text(bytes).is_ok()) {
+                    return true;
                 }
             }
         }
     }
-    !members.is_empty()
+    false
 }
 
-pub(crate) fn has_switch_action_type_handlers(source: &str) -> bool {
-    let Some(language) = crate::compression::language::safe_typescript_language() else {
-        return false;
-    };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&language).is_err() {
-        return false;
-    }
-    let Some(tree) = parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
-    else {
-        return false;
-    };
-    contains_object_action_case(tree.root_node(), source.as_bytes())
+pub(crate) fn has_switch_action_type_handlers(source: &str, tree: Option<&tree_sitter::Tree>) -> bool {
+    let fallback = if tree.is_none() { super::object_registration::parse(source) } else { None };
+    tree.or(fallback.as_ref()).map(tree_sitter::Tree::root_node)
+        .is_some_and(|root| !root.has_error() && contains_object_action_case(root, source.as_bytes()))
 }
 
 fn contains_object_action_case(node: tree_sitter::Node<'_>, source: &[u8]) -> bool {

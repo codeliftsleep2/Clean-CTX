@@ -103,9 +103,6 @@ impl McpState {
         );
         let fingerprint = authority_fingerprint(&manifest);
         let authority = merge_declarations(&artifacts);
-        let (resolved_classes, mut dependency_footprints) =
-            crate::mcp::semantic_compilation::dependencies::resolve_generation(self, &artifacts);
-        let embedded_roles = crate::dotnet_meta::semantic::RoleDecisions::new(&resolved_classes);
         #[cfg(feature = "angular")]
         let installed = artifacts.iter().find_map(|artifact| {
             crate::semantic_intelligence::catalog::shadow::installed_clr_role_plan(
@@ -113,7 +110,32 @@ impl McpState {
             )
         });
         #[cfg(feature = "angular")]
-        let installed_decisions = installed.as_ref().map(|plan| plan.decisions(&resolved_classes));
+        let pinned = installed.as_ref().map(|plan| plan.pin());
+        let observe_properties = tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE);
+        let property_demand = |_file: &str| {
+            if !observe_properties {
+                return crate::ir::csharp_resolution::PropertyDemand::None;
+            }
+            #[cfg(feature = "angular")]
+            if let (Some(plan), Some(pinned)) = (&installed, &pinned)
+                && plan.scope.admits(_file)
+            {
+                return pinned.property_demand();
+            }
+            crate::dotnet_meta::semantic::embedded_property_demand()
+        };
+        let (resolved_classes, mut dependency_footprints) =
+            crate::mcp::semantic_compilation::dependencies::resolve_generation(self, &artifacts, property_demand);
+        let source_revisions = (observe_properties
+            || tracing::enabled!(target: "clean_ctx::semantic_mapping", tracing::Level::TRACE)).then(|| artifacts.iter()
+            .map(|artifact| (artifact.canonical_owner(), artifact.source_hash())).collect());
+        let embedded_roles = crate::dotnet_meta::semantic::RoleDecisions::new(&resolved_classes)
+            .with_source_revisions(source_revisions.as_ref());
+        #[cfg(feature = "angular")]
+        let installed_decisions = pinned.as_ref().map(|plan| {
+            let (roles, digest) = plan.decisions(&resolved_classes);
+            (roles.with_source_revisions(source_revisions.as_ref()), digest)
+        });
         let mut projections = Vec::with_capacity(files.len());
         for artifact in &artifacts {
             let file = artifact.canonical_owner().to_string();

@@ -14,7 +14,7 @@ use crate::ir::typescript_resolution::{
 };
 use crate::layers::meta::{
     canonical_endpoint::{CanonicalDeclaration, CanonicalEndpoint},
-    semantic::{EntityRef, SemanticEdge, SemanticRelation},
+    semantic::{EntityRef, SemanticEdge},
 };
 use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
 use serde_json::{Value, json};
@@ -59,10 +59,8 @@ pub(crate) fn attach(
     let mut results = HashMap::new();
     let mut roots = HashMap::new();
     for (edge, value) in edges.iter().zip(rendered) {
-        let position = match edge.relation {
-            SemanticRelation::RegistersProvider => Position::Ordinary,
-            SemanticRelation::RegistersViewProvider => Position::View,
-            _ => continue,
+        let Some(position) = Position::from_relation(edge.relation) else {
+            continue;
         };
         let (Some(file), Some(actual), Some(token)) = (
             edge.subject.file.as_deref(),

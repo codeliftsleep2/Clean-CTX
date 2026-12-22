@@ -342,6 +342,10 @@ function ShadowInput(alias?: string): any {}
   same = false;
   @Output() independent = 0;
 }
+@Directive({standalone:true}) export class DuplicateExposure {
+  @Input() field = false;
+  @Output() independent = 0;
+}
 @Directive({standalone:true, outputs:['explicit: publicValueChange']}) export class ModelCollision {
   value = model(false, {alias:'publicValue'});
   explicit = 0;
@@ -366,6 +370,7 @@ export class CompetingMetadata { field = 0; independent = 0; }
     'plainOutput', 'publicEvent: hostEvent']
 }, {directive: Uncertain, inputs:['collision'], outputs:['unsupported']},
 {directive: Duplicate, inputs:['same'], outputs:['independent']},
+{directive: DuplicateExposure, inputs:['field'], inputs:['field: renamed'], outputs:['independent']},
 {directive: ModelCollision, inputs:['publicValue'], outputs:['publicValueChange']},
 {directive: UnsupportedModel, inputs:['value'], outputs:['valueChange']},
 {directive: DynamicMetadata, inputs:['field'], outputs:['independent']},
@@ -526,6 +531,10 @@ export class Panel {}
         uncertain["evidence"]["outputs"]["entries"][0]["state"],
         "unresolved"
     );
+    let duplicate_fields = &model_target("DuplicateExposure")["evidence"];
+    assert_eq!(duplicate_fields["inputs"]["state"], "unresolved");
+    assert_eq!(duplicate_fields["inputs"]["entries"], serde_json::json!([]));
+    assert_eq!(duplicate_fields["outputs"]["entries"][0]["member"]["name"], "independent");
     let duplicate = result["edges"]
         .as_array()
         .unwrap()

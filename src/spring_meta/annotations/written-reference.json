@@ -1,4 +1,6 @@
-[
+{
+  "weak_import_qualifier": "org.springframework",
+  "annotations": [
   {"pattern":"@RestController","strong":true,"kind":"rest_controller","native":{"artifact":"org.springframework:spring-web","annotation":"org.springframework.web.bind.annotation.RestController","target":"type"}},
   {"pattern":"@Controller","strong":true,"kind":"controller","native":{"artifact":"org.springframework:spring-context","annotation":"org.springframework.stereotype.Controller","target":"type"}},
   {"pattern":"@Service","strong":true,"kind":"service","native":{"artifact":"org.springframework:spring-context","annotation":"org.springframework.stereotype.Service","target":"type"}},
@@ -7,16 +9,17 @@
   {"pattern":"@SpringBootApplication","strong":true,"kind":"other"},
   {"pattern":"@EnableAutoConfiguration","strong":true,"kind":"other"},
   {"pattern":"@ComponentScan","strong":true,"kind":"other"},
-  {"pattern":"@RequestMapping","strong":true,"kind":"request_mapping"},
-  {"pattern":"@GetMapping","strong":true,"kind":{"verb":"GET"}},
-  {"pattern":"@PostMapping","strong":true,"kind":{"verb":"POST"}},
-  {"pattern":"@PutMapping","strong":true,"kind":{"verb":"PUT"}},
-  {"pattern":"@DeleteMapping","strong":true,"kind":{"verb":"DELETE"}},
-  {"pattern":"@PatchMapping","strong":true,"kind":{"verb":"PATCH"}},
-  {"pattern":"@Autowired","strong":false,"kind":"autowired","native":{"artifact":"org.springframework:spring-beans","annotation":"org.springframework.beans.factory.annotation.Autowired","target":"field"}},
+  {"pattern":"@RequestMapping","strong":true,"kind":"request_mapping","http_annotation":"org.springframework.web.bind.annotation.RequestMapping"},
+  {"pattern":"@GetMapping","strong":true,"kind":{"verb":"GET"},"http_annotation":"org.springframework.web.bind.annotation.GetMapping"},
+  {"pattern":"@PostMapping","strong":true,"kind":{"verb":"POST"},"http_annotation":"org.springframework.web.bind.annotation.PostMapping"},
+  {"pattern":"@PutMapping","strong":true,"kind":{"verb":"PUT"},"http_annotation":"org.springframework.web.bind.annotation.PutMapping"},
+  {"pattern":"@DeleteMapping","strong":true,"kind":{"verb":"DELETE"},"http_annotation":"org.springframework.web.bind.annotation.DeleteMapping"},
+  {"pattern":"@PatchMapping","strong":true,"kind":{"verb":"PATCH"},"http_annotation":"org.springframework.web.bind.annotation.PatchMapping"},
+  {"pattern":"@Autowired","strong":false,"kind":"autowired","native":{"artifact":"org.springframework:spring-beans","annotation":"org.springframework.beans.factory.annotation.Autowired","target":"field","projection":{"selector":"declared_field_type","relation":"Autowired","owner_role":"controller","alternate_owner_role":"rest_controller"}}},
   {"pattern":"@Value(","strong":false,"kind":"value","native":{"artifact":"org.springframework:spring-beans","annotation":"org.springframework.beans.factory.annotation.Value","target":"field"}},
   {"pattern":"@ConfigurationProperties","strong":false,"kind":"configuration_properties","native":{"artifact":"org.springframework.boot:spring-boot","annotation":"org.springframework.boot.context.properties.ConfigurationProperties","target":"type","projection":{"selector":"same_declaration","relation":"ConfigurationProperties"}}},
   {"pattern":"@Bean","strong":false,"kind":"bean","native":{"artifact":"org.springframework:spring-context","annotation":"org.springframework.context.annotation.Bean","target":"method","projection":{"selector":"enclosing_type","relation":"BeanProduces","owner_role":"configuration"}}},
   {"pattern":"@Primary","strong":false,"kind":"other"},
   {"pattern":"@Qualifier","strong":false,"kind":"other"}
-]
+  ]
+}

@@ -2,11 +2,11 @@
 use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
 use crate::ir::typescript_resolution::{Resolution, TypeScriptAuthority};
 use crate::layers::meta::canonical_endpoint::CanonicalEndpoint;
-use crate::layers::meta::semantic::EntityRef;
+use crate::layers::meta::semantic::{EntityRef, SemanticRelation};
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::SemanticEdge;
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub(super) enum Strategy {
     Class,
     Factory,
@@ -18,12 +18,21 @@ pub(super) enum Strategy {
 #[serde(deny_unknown_fields)]
 struct StrategyDefinition<'a> {
     field: &'a str,
-    strategy: Option<Strategy>,
+    #[serde(borrow)]
+    projection: Option<StrategyProjection<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyProjection<'a> {
+    strategy: Strategy,
+    relation: SemanticRelation,
+    entity_type: &'a str,
 }
 
 struct ProviderOperands {
     token: &'static str,
-    strategies: Vec<(&'static str, Strategy)>,
+    strategies: Vec<(&'static str, StrategyProjection<'static>)>,
 }
 
 fn provider_operands() -> &'static ProviderOperands {
@@ -31,7 +40,7 @@ fn provider_operands() -> &'static ProviderOperands {
     DEFINITIONS.get_or_init(|| {
         let definitions = crate::semantic_intelligence::compile_reference(
             include_str!("provider-strategy-reference.json"),
-            |definition: StrategyDefinition<'static>| Some((definition.field, definition.strategy)),
+            |definition: StrategyDefinition<'static>| Some((definition.field, definition.projection)),
         )
         .expect("valid embedded provider strategy definitions");
         let mut tokens = definitions.iter().filter_map(|(field, strategy)| {
@@ -50,10 +59,21 @@ fn provider_operands() -> &'static ProviderOperands {
             Strategy::Value,
         ] {
             assert_eq!(
-                strategies.iter().filter(|(_, value)| *value == strategy).count(),
+                strategies.iter().filter(|(_, value)| value.strategy == strategy).count(),
                 1
             );
         }
+        let mut relations = std::collections::HashSet::new();
+        assert!(strategies.iter().all(|(_, projection)| {
+            matches!(
+                projection.relation,
+                SemanticRelation::ProviderUsesClass
+                    | SemanticRelation::ProviderUsesFactory
+                    | SemanticRelation::ProviderUsesValue
+                    | SemanticRelation::ProviderUsesExisting
+            ) && relations.insert(projection.relation)
+                && !projection.entity_type.trim().is_empty()
+        }), "distinct provider projections");
         ProviderOperands { token, strategies }
     })
 }
@@ -67,16 +87,21 @@ pub(super) fn token_field() -> &'static str {
 }
 
 impl Strategy {
-    pub(super) fn field(self) -> &'static str {
-        provider_operands().strategies
+    fn definition(self) -> (&'static str, &'static StrategyProjection<'static>) {
+        provider_operands()
+            .strategies
             .iter()
-            .find_map(|(field, strategy)| (*strategy == self).then_some(*field))
+            .find_map(|(field, projection)| (projection.strategy == self).then_some((*field, projection)))
             .expect("complete provider strategy definitions")
+    }
+
+    pub(super) fn field(self) -> &'static str {
+        self.definition().0
     }
     fn from_field(field: &str) -> Option<Self> {
         provider_operands().strategies
             .iter()
-            .find_map(|(name, strategy)| (*name == field).then_some(*strategy))
+            .find_map(|(name, projection)| (*name == field).then_some(projection.strategy))
     }
     fn target_kind(self) -> Option<&'static str> {
         match self {
@@ -85,23 +110,12 @@ impl Strategy {
             Self::Existing | Self::Value => None,
         }
     }
-    fn entity_type(self) -> &'static str {
-        match self {
-            Self::Class => "ProviderClass",
-            Self::Factory => "ProviderFactory",
-            Self::Existing => "ProviderToken",
-            Self::Value => "ProviderValue",
-        }
+    pub(super) fn entity_type(self) -> &'static str {
+        self.definition().1.entity_type
     }
 
-    pub(super) fn relation(self) -> crate::layers::meta::semantic::SemanticRelation {
-        use crate::layers::meta::semantic::SemanticRelation;
-        match self {
-            Self::Class => SemanticRelation::ProviderUsesClass,
-            Self::Factory => SemanticRelation::ProviderUsesFactory,
-            Self::Existing => SemanticRelation::ProviderUsesExisting,
-            Self::Value => SemanticRelation::ProviderUsesValue,
-        }
+    pub(super) fn relation(self) -> SemanticRelation {
+        self.definition().1.relation
     }
 }
 
@@ -315,23 +329,110 @@ fn declaration_entity(
     entity
 }
 
+/// Operation-local native selections for local provider-pair replay.
+#[cfg(feature = "angular")]
+#[derive(Default)]
+pub(crate) struct LocalPairReplay<'a> {
+    positions: std::collections::HashMap<(&'a str, super::provider_position::Position), Option<LocalPosition<'a>>>,
+}
+
+#[cfg(feature = "angular")]
+pub(super) struct LocalPosition<'a> {
+    pub(super) owner: &'a crate::ir::typescript_resolution::DeclarationId,
+    entries: Vec<LocalEntry<'a>>,
+    nonempty_range: bool,
+}
+
+#[cfg(feature = "angular")]
+struct LocalEntry<'a> {
+    selected: SelectedProvider<'a>,
+    registration: std::cell::OnceCell<Option<(EntityRef, Option<EntityRef>)>>,
+}
+
+#[cfg(feature = "angular")]
+impl<'a> LocalPosition<'a> {
+    fn collect(
+        authority: &'a TypeScriptAuthority,
+        owner_name: &str,
+        position: super::provider_position::Position,
+    ) -> Option<Self> {
+        let (owner, array) = super::string_token_authority::provider_array_at(
+            authority, owner_name, position,
+        )?;
+        if owner.source != authority.source
+            || owner.source_hash != authority.source_hash
+            || array.end > owner.end
+        {
+            return None;
+        }
+        let positions = super::provider_composition::index_entries(
+            super::provider_composition::entries(
+                authority, array, position.owner_type(authority, owner).is_some(),
+            ),
+        );
+        let entries = positions.into_values().flatten().filter_map(|entry| {
+            Some(LocalEntry { selected: select_provider(entry)?, registration: std::cell::OnceCell::new() })
+        }).collect();
+        Some(Self { owner, entries, nonempty_range: array.start < array.end })
+    }
+}
+
+#[cfg(feature = "angular")]
+impl<'a> LocalPairReplay<'a> {
+    pub(super) fn at(
+        &mut self,
+        authority: &'a TypeScriptAuthority,
+        owner: &'a str,
+        position: super::provider_position::Position,
+    ) -> Option<&LocalPosition<'a>> {
+        self.positions.entry((owner, position)).or_insert_with(|| {
+            LocalPosition::collect(authority, owner, position)
+        }).as_ref()
+    }
+}
+
+#[cfg(feature = "angular")]
+impl LocalPosition<'_> {
+    pub(super) fn registrations<'a>(
+        &'a self,
+        authority: &'a TypeScriptAuthority,
+        strategy: Option<Strategy>,
+    ) -> impl Iterator<Item = &'a (EntityRef, Option<EntityRef>)> + 'a {
+        self.entries.iter()
+            .filter(move |entry| strategy.is_none_or(|strategy| entry.selected.strategy == strategy))
+            .filter_map(move |entry| entry.registration.get_or_init(|| {
+                super::provider_position::registration_selected(
+                    authority,
+                    (&self.owner.source, &self.owner.source_hash),
+                    super::provider_composition::Entry {
+                        source: &authority.source,
+                        hash: &authority.source_hash,
+                        facet: entry.selected.entry,
+                        crossed: false,
+                    },
+                    entry.selected,
+                )
+            }).as_ref())
+    }
+}
+
 /// Replay the exact retained provider positions, never an endpoint cross-product.
 #[cfg(feature = "angular")]
-pub(crate) fn admits(
-    authority: &TypeScriptAuthority,
+pub(crate) fn admits<'a>(
+    authority: &'a TypeScriptAuthority,
     edge: &SemanticEdge,
     route_replay: &super::route_objects::RouteReplay<'_>,
     route_projection: &mut Option<Vec<SemanticEdge>>,
     bootstrap_projection: &mut Option<Vec<SemanticEdge>>,
     config_projection: &mut Option<Vec<SemanticEdge>>,
-    imported_projection: &mut Option<Vec<SemanticEdge>>,
+    local_and_imported: (&mut LocalPairReplay<'a>, &mut Option<Vec<SemanticEdge>>),
 ) -> bool {
-    use crate::layers::meta::semantic::SemanticRelation;
-    let strategy = match edge.relation {
-        SemanticRelation::ProviderUsesClass => Strategy::Class,
-        SemanticRelation::ProviderUsesFactory => Strategy::Factory,
-        SemanticRelation::ProviderUsesExisting => Strategy::Existing,
-        _ => return false,
+    let (local, imported_projection) = local_and_imported;
+    let Some(strategy) = provider_operands().strategies.iter().find_map(|(_, projection)| {
+        (projection.strategy != Strategy::Value && projection.relation == edge.relation)
+            .then_some(projection.strategy)
+    }) else {
+        return false;
     };
     if edge.layer != "angular" {
         return false;
@@ -343,17 +444,19 @@ pub(crate) fn admits(
             && actual.file == expected.file
             && actual.canonical == expected.canonical
     };
-    super::bootstrap_references::admits_projected(
-        bootstrap_projection.get_or_insert_with(|| super::bootstrap_references::project(authority)),
-        edge,
-    ) || super::application_config_providers::admits_projected(
-        config_projection
-            .get_or_insert_with(|| super::application_config_providers::project(authority)),
-        edge,
-    ) || super::route_providers::admits_projected(
-        route_projection.get_or_insert_with(|| route_replay.providers()),
-        edge,
-    ) || super::provider_imported::admits_projected(
+    use crate::layers::meta::semantic::exact_edge_key;
+    let key = exact_edge_key(edge);
+    let matches_projection = |projection: &[SemanticEdge]| {
+        projection.iter().any(|expected| exact_edge_key(expected) == key)
+    };
+    let bootstrap = bootstrap_projection.get_or_insert_with(|| {
+        super::bootstrap_references::project(authority)
+    });
+    (edge.call_evidence.is_none() && matches_projection(bootstrap))
+        || matches_projection(config_projection.get_or_insert_with(|| {
+            super::application_config_providers::project(authority)
+        }))
+        || matches_projection(route_projection.get_or_insert_with(|| route_replay.providers())) || super::provider_imported::admits_projected(
         imported_projection
             .get_or_insert_with(|| super::provider_imported::project_admission(authority)),
         edge,
@@ -371,32 +474,15 @@ pub(crate) fn admits(
             ]
             .into_iter()
             .any(|position| {
-                let Some((_, array)) = super::string_token_authority::provider_array_at(
-                    authority,
-                    &facet.declaration.name,
-                    position,
-                ) else {
+                let owner = facet.declaration.name.as_str();
+                let Some(selected) = local.at(authority, owner, position) else {
                     return false;
                 };
-                super::provider_composition::entries(
-                    authority,
-                    array,
-                    position.owner_type(authority, &facet.declaration).is_some(),
-                )
-                .iter()
-                .any(|entry| {
-                    pair_at(
-                        authority,
-                        &facet.declaration.name,
-                        entry.start,
-                        entry.end,
-                        strategy,
-                        position,
-                    )
-                    .is_some_and(|(token, target)| {
-                        same(&edge.subject, &token) && same(&edge.object, &target)
+                selected.nonempty_range
+                    && selected.registrations(authority, Some(strategy)).any(|(token, target)| {
+                        same(&edge.subject, token)
+                            && target.as_ref().is_some_and(|target| same(&edge.object, target))
                     })
-                })
             })
         })
 }

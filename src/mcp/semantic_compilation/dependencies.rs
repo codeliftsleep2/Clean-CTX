@@ -2,7 +2,7 @@
 use super::artifact::SemanticCompilationArtifact;
 use crate::ir::compiler::CompiledIR;
 use crate::ir::csharp_resolution::{
-    AncestryObligations, resolve_units_and_obligations, resolve_units_and_owner_obligations,
+    AncestryObligations, PropertyDemand, resolve_units_and_obligations, resolve_units_and_owner_obligations,
 };
 use crate::layers::meta::semantic::{SemanticDependency, SemanticEdge};
 use crate::mcp::McpState;
@@ -77,9 +77,28 @@ fn footprint(
         .collect()
 }
 
-pub(crate) fn resolve_generation(
+fn observe_property_dependencies(
+    owner: &str,
+    partition: &str,
+    peers: &[&Arc<SemanticCompilationArtifact>],
+    obligations: &AncestryObligations,
+) {
+    if obligations.requirements.is_empty() {
+        return;
+    }
+    let candidates = footprint(owner, peers, obligations);
+    tracing::trace!(target: "clean_ctx::semantic_ef", owner, partition,
+        discovery_terms = ?obligations.discovery_terms,
+        reasons = ?obligations.reasons,
+        required_owners = ?obligations.owners,
+        candidates = ?candidates,
+        "Native property candidate dependencies");
+}
+
+pub(crate) fn resolve_generation<'a>(
     state: &McpState,
     artifacts: &[Arc<SemanticCompilationArtifact>],
+    property_demand: impl Fn(&str) -> PropertyDemand<'a>,
 ) -> (
     Vec<crate::ir::csharp_resolution::CSharpResolvedClass>,
     BTreeMap<String, Vec<SemanticDependency>>,
@@ -99,7 +118,7 @@ pub(crate) fn resolve_generation(
     let mut result = BTreeMap::new();
     let mut classes = Vec::new();
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
-    for peers in partitions.into_values() {
+    for (partition, peers) in partitions {
         let units: Vec<_> = peers
             .iter()
             .filter_map(|peer| peer.csharp_resolution_unit().cloned())
@@ -107,9 +126,12 @@ pub(crate) fn resolve_generation(
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[1] += units.len());
         let files: Vec<_> = peers.iter().map(|peer| peer.canonical_owner()).collect();
-        let (resolved, footprints) = resolve_units_and_obligations(&units, &files, external);
-        classes.extend(resolved);
-        for (owner, obligations) in footprints {
+        let resolved = resolve_units_and_obligations(&units, &files, external, &property_demand);
+        classes.extend(resolved.classes);
+        for (owner, obligations) in resolved.property_dependencies {
+            observe_property_dependencies(&owner, &partition, &peers, &obligations);
+        }
+        for (owner, obligations) in resolved.dependencies {
             let dependencies = peers
                 .iter()
                 .filter(|peer| {
@@ -230,11 +252,12 @@ pub(crate) fn reprove_mvc_snapshot(
         .csharp_resolution_unit()
         .ok_or(CompatibilityFailure::SemanticDependencyStale)?;
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
-    let (classes, _) = resolve_units_and_owner_obligations(
+    let classes = resolve_units_and_owner_obligations(
         std::slice::from_ref(unit),
         artifact.canonical_owner(),
         external,
-    );
+        |_| PropertyDemand::None,
+    ).classes;
     let dependencies = crate::semantic_intelligence::catalog::shadow::http::reprove_mvc_actions(
         state, &artifact, &classes, historical,
     )
@@ -290,14 +313,37 @@ pub(crate) fn current_parts(
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|c| c.a4.unit_clones[0] += units.len());
     let external = crate::dotnet_meta::semantic::known_csharp_type_identities();
-    let (classes, obligations) =
-        resolve_units_and_owner_obligations(&units, artifact.canonical_owner(), external);
     #[cfg(feature = "angular")]
     let installed = crate::semantic_intelligence::catalog::shadow::installed_clr_role_plan(
         artifact.canonical_owner(), state.pcg.documents.as_ref(),
     );
     #[cfg(feature = "angular")]
-    let (roles, clr_role_digest) = match installed.as_ref() {
+    let pinned = installed.as_ref().map(|plan| plan.pin());
+    let observe_properties = tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE);
+    let property_demand = |file: &str| {
+        if !observe_properties || file != artifact.canonical_owner() {
+            return PropertyDemand::None;
+        }
+        #[cfg(feature = "angular")]
+        if let Some(plan) = pinned.as_ref() {
+            return plan.property_demand();
+        }
+        crate::dotnet_meta::semantic::embedded_property_demand()
+    };
+    let resolved = resolve_units_and_owner_obligations(
+        &units, artifact.canonical_owner(), external, property_demand,
+    );
+    observe_property_dependencies(artifact.canonical_owner(), &partition, &peers, &resolved.property_dependencies);
+    let classes = resolved.classes;
+    let obligations = resolved.dependencies;
+    let source_revisions = (observe_properties
+            || tracing::enabled!(target: "clean_ctx::semantic_mapping", tracing::Level::TRACE)).then(|| {
+        peers.iter().map(|peer| (peer.canonical_owner(), peer.source_hash()))
+            .chain(std::iter::once((artifact.canonical_owner(), artifact.source_hash())))
+            .collect()
+    });
+    #[cfg(feature = "angular")]
+    let (roles, clr_role_digest) = match pinned.as_ref() {
         Some(plan) => {
             let (roles, digest) = plan.decisions(&classes);
             (roles, Some(digest))
@@ -306,6 +352,7 @@ pub(crate) fn current_parts(
     };
     #[cfg(not(feature = "angular"))]
     let roles = crate::dotnet_meta::semantic::RoleDecisions::new(&classes);
+    let roles = roles.with_source_revisions(source_revisions.as_ref());
     let roles = &roles;
     let declarations = merge_declarations(&artifacts);
     #[cfg(not(feature = "angular"))]

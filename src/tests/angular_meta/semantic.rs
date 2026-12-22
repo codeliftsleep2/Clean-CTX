@@ -179,6 +179,20 @@ export const routes: Routes = [
             && e.object == EntityRef::new("angular", "Guard", "AuthGuard")
     });
     assert!(has_guard, "route 'admin' should be guarded by AuthGuard");
+
+    let shape = crate::angular_meta::routing::extract_route_shape(source, Fidelity::High)
+        .expect("written route shape");
+    let ordinary = shape.to_semantic_edges();
+    let enrolled = shape.to_semantic_edges_resolver_ownership(&[], &[], &[], None, &[]);
+    assert!(ordinary.iter().any(|edge| edge.relation == SemanticRelation::GuardedBy));
+    assert!(enrolled.iter().any(|edge| edge.relation == SemanticRelation::RouteMapsTo));
+    let expected: Vec<_> = ordinary.into_iter()
+        .filter(|edge| edge.relation != SemanticRelation::GuardedBy)
+        .collect();
+    assert_eq!(
+        serde_json::to_value(enrolled).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
 }
 
 // ── Route → Resolver ─────────────────────────────────────────────────

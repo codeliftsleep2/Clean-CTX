@@ -1,0 +1,43 @@
+use super::{EndpointRecipe, Method};
+use crate::spring_meta::annotations::decode_verb_mappings;
+
+#[test]
+fn issue_192_spring_written_routes_consume_selected_endpoint_operands() {
+    let recipe = EndpointRecipe::decode(
+        r#"{"method":"GET","path_members":["route","value"],"allow_equal_path_aliases":false}"#,
+    )
+    .unwrap();
+    let mappings = decode_verb_mappings(
+        Method::Get,
+        r#"route = {"/first", "/second"}"#,
+        Some(&recipe),
+    );
+    assert_eq!(
+        mappings.iter().map(|mapping| mapping.path.as_str()).collect::<Vec<_>>(),
+        ["/first", "/second"]
+    );
+    assert!(decode_verb_mappings(Method::Get, r#"path = "/old""#, Some(&recipe)).is_empty());
+    assert!(decode_verb_mappings(
+        Method::Get,
+        r#"route = dynamic, value = "/otherwise-valid""#,
+        Some(&recipe),
+    ).is_empty());
+    assert!(decode_verb_mappings(
+        Method::Get,
+        r#""/positional", route = "/named""#,
+        Some(&recipe),
+    ).is_empty());
+    assert_eq!(
+        decode_verb_mappings(Method::Get, r#"{"/key=value"}"#, Some(&recipe))[0].path,
+        "/key=value"
+    );
+    assert!(decode_verb_mappings(
+        Method::Get,
+        r#"route = "/same", value = "/same""#,
+        Some(&recipe),
+    ).is_empty());
+    assert_eq!(
+        decode_verb_mappings(Method::Get, r#"{route: "/object"}"#, Some(&recipe))[0].path,
+        "/object"
+    );
+}

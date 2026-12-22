@@ -305,8 +305,8 @@ def verify(args, here, root, output, receipt, request_timings):
     if (list(sha256(compiler_bytes).digest()) != compiler_pin["sha256"]
             or list(sha256(dependency_bytes).digest()) != dependency_pin["sha256"]):
         raise RuntimeError("Capture pin changed before verification")
-    if not compiler_bytes.startswith((b"schema\t6\t", b"schema\t7\t")):
-        raise RuntimeError("This Spring scenario requires a schema 6 or 7 javac capture")
+    if not compiler_bytes.startswith((b"schema\t6\t", b"schema\t7\t", b"schema\t8\t")):
+        raise RuntimeError("This Spring scenario requires a schema 6, 7 or 8 javac capture")
     compiler_receipt = output / "annotation-capture.tsv"
     compiler_receipt.write_bytes(compiler_bytes)
     resolved = output / "resolved-dependencies.json"

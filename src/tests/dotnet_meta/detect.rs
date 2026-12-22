@@ -172,3 +172,13 @@ mod tests {
         assert!(!is_dotnet_file(source));
     }
 }
+
+#[test]
+fn issue_192_written_type_prefixes_preserve_occurrence_order() {
+    let prefixes = ["CreateMap<", "AliasMap<", "Map<"].map(str::to_owned);
+    let source = "AliasMap<First, Second>(); Other<Skip>(); CreateMap<Third, Fourth>();";
+    let types: Vec<_> = crate::dotnet_meta::written_operands::type_lists_for_prefixes(source, &prefixes)
+        .map(|(types, _)| types)
+        .collect();
+    assert_eq!(types, ["First, Second", "Third, Fourth"]);
+}

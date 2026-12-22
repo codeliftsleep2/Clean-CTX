@@ -283,6 +283,7 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
             context.csharp_class_sites.unwrap_or_default(), &mut ef_edges,
         );
         if let Some(classes) = context.csharp_roles {
+            serialization::trace_property_observations(classes, context.source, context.path, context.fidelity);
             let file = classes
                 .iter()
                 .flat_map(|class| class.native.files.iter())

@@ -1,7 +1,7 @@
 //! Exact native Routes-object provider membership through shared ownership.
 use crate::ir::typescript_resolution::TypeScriptAuthority;
 use crate::layers::meta::semantic::EntityRef;
-use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
+use crate::layers::meta::semantic::SemanticEdge;
 
 #[cfg(test)]
 pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
@@ -23,7 +23,7 @@ pub(super) fn project_selected(
                 subject,
                 providers,
                 false,
-                SemanticRelation::RegistersProvider,
+                super::provider_position::Position::Ordinary.relation(),
                 true,
             )
         })
@@ -55,22 +55,4 @@ fn selected_registration_roots<'a>(
             Some((route.subject(authority), &route.root.declaration, providers))
         })
         .collect()
-}
-
-/// Reproduce the exact root/object/field/entry join, including subject identity.
-#[cfg(feature = "angular")]
-pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) -> bool {
-    let same = |a: &EntityRef, b: &EntityRef| {
-        a.domain == b.domain
-            && a.entity_type == b.entity_type
-            && a.name == b.name
-            && a.file == b.file
-            && a.canonical == b.canonical
-    };
-    projected.iter().any(|expected| {
-        expected.relation == edge.relation
-            && expected.layer == edge.layer
-            && same(&expected.subject, &edge.subject)
-            && same(&expected.object, &edge.object)
-    })
 }

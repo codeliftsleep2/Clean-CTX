@@ -5,7 +5,10 @@ use crate::ir::typescript_resolution::declaration_facets::{
     DecoratorFacet, ExpressionFacet, ExpressionValue,
 };
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
-use std::collections::BTreeSet;
+use crate::semantic_intelligence::{
+    Refusal,
+    typescript::{initializer_terminal, select_fields},
+};
 
 #[cfg(feature = "angular")]
 pub(super) fn eligible(authority: &TypeScriptAuthority, id: &DeclarationId) -> Option<bool> {
@@ -32,25 +35,26 @@ pub(in crate::angular_meta) fn eligible_decorator<'a>(
     let [argument] = decorator.arguments.as_slice() else {
         return None;
     };
-    let fields = object(authority, argument, &mut BTreeSet::new())?;
-    eligible_fields_with_version(authority, decorator, fields, version)
+    let fields = object(authority, argument)?;
+    let ([standalone], opaque) = select_fields(fields, [super::metadata_fields().standalone]);
+    eligible_with_version(authority, decorator, (standalone, opaque), version)
 }
 
 #[cfg(feature = "angular")]
-pub(super) fn eligible_fields(
+pub(super) fn eligible_selection(
     authority: &TypeScriptAuthority,
     owner: &DeclarationId,
     decorator: &DecoratorFacet,
-    fields: &[(String, ExpressionFacet)],
+    selection: (Result<&ExpressionFacet, Refusal>, bool),
     embedded: Option<&mut roles::RoleEvidence<'_>>,
 ) -> Option<bool> {
     match embedded {
         Some(cache) => cache.standalone_from_fields(owner, |cache| {
-            eligible_fields_with_version(authority, decorator, fields, |api| {
+            eligible_with_version(authority, decorator, selection, |api| {
                 cache.package_version(api)
             })
         }),
-        None => eligible_fields_with_version(authority, decorator, fields, |api| {
+        None => eligible_with_version(authority, decorator, selection, |api| {
             package_version(authority, api)
         }),
     }
@@ -62,41 +66,28 @@ fn package_version<'a>(authority: &'a TypeScriptAuthority, api: &DeclarationId) 
         .map(|proof| proof.version())
 }
 
-fn eligible_fields_with_version<'a>(
+fn eligible_with_version<'a>(
     authority: &TypeScriptAuthority,
     decorator: &DecoratorFacet,
-    fields: &[(String, ExpressionFacet)],
+    (standalone, opaque): (Result<&ExpressionFacet, Refusal>, bool),
     version: impl FnOnce(&DeclarationId) -> Option<&'a str>,
 ) -> Option<bool> {
     // An unexpanded spread/computed field cannot prove absence or final value.
-    if fields.iter().any(|(name, _)| name.is_empty()) {
+    if opaque {
         return None;
     }
     let recipe = super::metadata_fields();
-    match crate::semantic_intelligence::typescript::select_field(fields, recipe.standalone) {
-        Ok(value) => boolean(authority, value, &mut BTreeSet::new()),
-        Err(crate::semantic_intelligence::Refusal::MissingProof) => {
+    match standalone {
+        Ok(value) => match &initializer_terminal(authority, value)?.value {
+            ExpressionValue::Boolean(value) => Some(*value),
+            _ => None,
+        },
+        Err(Refusal::MissingProof) => {
             let ExpressionValue::Reference(Resolution::Resolved(api)) = &decorator.callee.value
             else {
                 return None;
             };
             stable_major(version(api)?).map(|major| major >= recipe.standalone_default_major)
-        }
-        _ => None,
-    }
-}
-
-#[cfg(feature = "angular")]
-fn boolean(
-    authority: &TypeScriptAuthority,
-    value: &ExpressionFacet,
-    active: &mut BTreeSet<DeclarationId>,
-) -> Option<bool> {
-    match &value.value {
-        ExpressionValue::Boolean(value) => Some(*value),
-        ExpressionValue::Reference(Resolution::Resolved(id)) if active.insert(id.clone()) => {
-            let initializer = authority.declaration_facet(id)?.initializer.as_ref()?;
-            boolean(authority, initializer, active)
         }
         _ => None,
     }

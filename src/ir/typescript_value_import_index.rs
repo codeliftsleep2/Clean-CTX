@@ -52,6 +52,10 @@ impl<'source, 'tree> ValueImportIndex<'source, 'tree> {
         }
     }
 
+    pub(super) fn tree_root(&self) -> Node<'tree> {
+        self.root
+    }
+
     pub(crate) fn matches(&self, source: &str, root: Node<'_>) -> bool {
         std::ptr::eq(self.source, source) && self.root == root
     }

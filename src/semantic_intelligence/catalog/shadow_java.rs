@@ -84,16 +84,9 @@ struct FieldOwner {
     descriptor: Option<String>,
 }
 
-fn consistent_field_owners(occurrences: &[Occurrence]) -> bool {
-    let mut by_span = HashMap::new();
-    let mut by_identity = HashMap::new();
-    occurrences.iter().filter_map(Occurrence::field_owner).all(|field| {
-        let span = (field.start, field.end);
-        let identity = (field.binary_type.as_str(), field.name.as_str());
-        *by_span.entry(span).or_insert(field) == field
-            && *by_identity.entry(identity).or_insert(span) == span
-    })
-}
+#[path = "shadow_java_field_owners.rs"]
+mod field_owners;
+use field_owners::consistent_field_owners;
 
 impl Occurrence {
     fn method_owner(&self) -> Option<&MethodOwner> {
@@ -135,7 +128,7 @@ struct TypeOwner {
 }
 
 impl TypeOwner {
-    #[cfg(feature = "csharp")]
+    #[cfg(any(feature = "csharp", feature = "spring_boot"))]
     fn owns(&self, method: &MethodOwner) -> bool {
         self.binary_type == method.binary_type
             && self.start <= method.start
@@ -193,6 +186,11 @@ pub(super) struct Capture {
 }
 
 impl Capture {
+    #[cfg(feature = "spring_boot")]
+    pub(super) fn may_project_metadata(&self) -> bool {
+        !self.occurrences.is_empty() && !self.dependency_witnesses.is_empty()
+    }
+
     fn annotation_observation(&self, index: usize) -> Option<AnnotationObservation<'_>> {
         let occurrence = self.occurrences.get(index)?;
         let dependency = self.artifacts.get(&occurrence.archive)?;
@@ -237,6 +235,8 @@ impl Capture {
 #[path = "shadow_java_observe.rs"]
 mod observe;
 pub(crate) use observe::observe;
+#[cfg(feature = "spring_boot")]
+pub(crate) use observe::demands_parser_metadata;
 
 #[cfg(any(feature = "csharp", feature = "spring_boot"))]
 #[path = "shadow_java_annotation.rs"]

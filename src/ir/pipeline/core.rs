@@ -21,6 +21,8 @@ mod ci_runtime_query_tests;
 
 mod csharp;
 pub(crate) use csharp::CSharpDeclarationInputs;
+#[cfg(feature = "spring_boot")]
+mod spring;
 mod typescript;
 use csharp::emit_csharp_class_base_type;
 
@@ -97,10 +99,8 @@ impl IRPass for CoreIRPass {
             message: format!("capture pipeline error: {error}"),
         })?;
         #[cfg(feature = "spring_boot")]
-        {
-            state.spring_applicable = spring_java.as_ref().map(|java| {
-                crate::spring_meta::detect::is_spring_java_capture(&source, java, &tree)
-            });
+        if let Some(java) = spring_java.as_ref() {
+            spring::capture(state, &source, java, &tree, &captures);
         }
         state.typescript_tree = retain_typescript_tree.then_some(tree);
 

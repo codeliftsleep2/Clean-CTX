@@ -146,7 +146,9 @@ impl<'a> ProviderFields<'a> {
         let mut selected = Self::default();
         for &entry in entries {
             match &entry.value {
-                ExpressionValue::Reference(_) => selected.insert("provide", entry),
+                ExpressionValue::Reference(_) => {
+                    selected.insert(super::provider_pair_authority::token_field(), entry);
+                }
                 ExpressionValue::Object(fields)
                     if fields.iter().all(|(name, _)| !name.is_empty()) =>
                 {

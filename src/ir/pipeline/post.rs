@@ -32,10 +32,25 @@ impl IRPass for PatternRecognitionPass {
 
     fn run(&self, state: &mut PassContext) -> Result<(), PassError> {
         for recognizer in &state.pattern_recognizers {
-            state.instructions = recognizer.recognize(&state.instructions);
+            let recognized = recognizer.recognize(&state.instructions);
+            #[cfg(feature = "dotnet")]
+            if state.csharp_declarations.compilation_unit.is_some()
+                && !state.instructions.iter().filter(is_csharp_declaration_op)
+                    .eq(recognized.iter().filter(is_csharp_declaration_op))
+            {
+                state.csharp_declarations.compilation_unit = None;
+            }
+            state.instructions = recognized;
         }
         Ok(())
     }
+}
+
+// The retained compilation unit binds parser declarations to these IR identities.
+#[cfg(feature = "dotnet")]
+fn is_csharp_declaration_op(op: &&crate::ir::opcodes::CoreOp) -> bool {
+    use crate::ir::opcodes::CoreOp;
+    matches!(op, CoreOp::DefClass(..) | CoreOp::DefMethod(..))
 }
 
 /// Pass 5: Forward-declaration alias resolution.

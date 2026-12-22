@@ -205,7 +205,7 @@ fn issue_162_provider_directive_owner_refusals_and_strategy_preservation() {
             ClassKind::Component,
             Some(&competing),
             Some(&role),
-            None,
+            (None, None),
         )
         .is_empty(),
         "an exact role must not recover lexical registrations for a competing owner",

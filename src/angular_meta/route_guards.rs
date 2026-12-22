@@ -1,5 +1,6 @@
 //! Exact field-specific guard written use, not callable or active applicability.
-use super::route_objects::{contains, unique};
+use super::route_objects::contains;
+use crate::layers::meta::semantic::exact_edge_key;
 use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority, Witness};
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
@@ -67,11 +68,19 @@ fn memberships(
         let selected = recipes.entry(route.route_type).or_insert_with(|| {
             resolve_recipes(authority, route.route_type, plan, kinds)
         });
+        if selected.is_empty() {
+            continue;
+        }
+        let fields = crate::semantic_intelligence::typescript::select_named_fields(
+            route.fields,
+            selected.iter().map(|(field, _)| *field),
+        );
         let mut qualified = BTreeMap::new();
         for &(field, role) in selected.iter() {
-            let targets = qualified
-                .entry(field)
-                .or_insert_with(|| guard_targets(authority, route, field));
+            let targets = qualified.entry(field).or_insert_with(|| {
+                fields.get(field).and_then(|selection| selection.as_ref().ok())
+                    .map_or_else(Vec::new, |array| guard_targets(authority, route, array))
+            });
             for &id in targets.iter() {
                 let edge = SemanticEdge {
                     subject: route.subject(authority),
@@ -95,11 +104,8 @@ fn memberships(
 fn guard_targets<'a>(
     authority: &TypeScriptAuthority,
     route: &super::route_objects::RouteObject<'a>,
-    field: &str,
+    array: &'a crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
 ) -> Vec<&'a DeclarationId> {
-    let Some(array) = unique(route.fields, field) else {
-        return Vec::new();
-    };
     if !contains(route.object, array)
         || !authority.admits_demanded_structure(&authority.source, &authority.source_hash, array)
     {
@@ -152,48 +158,17 @@ pub(super) fn resolve_recipes<'a>(
     }).collect()
 }
 
-#[cfg(feature = "angular")]
-pub(crate) fn admits_projected(projected: &[SemanticEdge], edge: &SemanticEdge) -> bool {
-    let same = |a: &crate::layers::meta::semantic::EntityRef,
-                b: &crate::layers::meta::semantic::EntityRef| {
-        a.domain == b.domain
-            && a.entity_type == b.entity_type
-            && a.name == b.name
-            && a.file == b.file
-            && a.canonical == b.canonical
-    };
-    projected.iter().any(|expected| {
-        expected.relation == edge.relation
-            && expected.layer == edge.layer
-            && same(&expected.subject, &edge.subject)
-            && same(&expected.object, &edge.object)
-            && edge.call_evidence.is_none()
-    })
-}
-
 /// Complete installed guard projection is checked by exact source-owned
 /// endpoint identities, independently of unrelated semantic relationships.
 pub(crate) fn admits_complete(projected: &[SemanticEdge], edges: &[SemanticEdge]) -> bool {
-    fn key(edge: &SemanticEdge) -> impl Eq + std::hash::Hash + '_ {
-        (
-            edge.relation,
-            edge.layer,
-            &edge.subject,
-            &edge.subject.file,
-            &edge.subject.canonical,
-            &edge.object,
-            &edge.object.file,
-            &edge.object.canonical,
-        )
-    }
     let mut actual = std::collections::HashSet::new();
     for edge in edges.iter().filter(|edge| RouteGuardRole::contains_relation(edge.relation)) {
         if edge.call_evidence.is_some() {
             return false;
         }
-        actual.insert(key(edge));
+        actual.insert(exact_edge_key(edge));
     }
-    let expected: std::collections::HashSet<_> = projected.iter().map(key).collect();
+    let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
     actual == expected
 }
 
