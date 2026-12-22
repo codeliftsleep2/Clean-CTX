@@ -101,7 +101,7 @@ impl SemanticCompilerExecutor {
                                 }
                                 installed_roles
                                     .get_or_init(|| shadow::installed_role_plan(owner, documents))
-                                    .clone()
+                                    .as_ref()?.for_owner(owner)
                             },
                             #[cfg(all(feature = "angular", feature = "csharp"))]
                             |owner| {

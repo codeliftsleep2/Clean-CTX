@@ -19,24 +19,32 @@ pub(crate) struct InstalledRolePlan {
     pub(crate) scope: crate::workspace::scope::WorkspaceScope,
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     pub(crate) member_dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
-    pub(crate) guards: Option<InstalledProjection>,
+    pub(crate) routes: Option<InstalledRouteProjection>,
 }
 
 /// Operation-pinned projection knowledge and its current admission witnesses.
 /// An enrolled but unavailable plan is represented by an empty plan.
 #[cfg(feature = "angular")]
 #[derive(Clone)]
-pub(crate) struct InstalledProjection {
+pub(crate) struct InstalledRouteProjection {
     pub(crate) owner: String,
+    pub(crate) guards_enrolled: bool,
+    pub(crate) resolvers_enrolled: bool,
+    pub(crate) components_enrolled: bool,
+    pub(crate) children_enrolled: bool,
     pub(crate) plan: Option<std::sync::Arc<super::Plan<String>>>,
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
 }
 
 #[cfg(feature = "angular")]
-impl std::fmt::Debug for InstalledProjection {
+impl std::fmt::Debug for InstalledRouteProjection {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("InstalledProjection")
+        formatter.debug_struct("InstalledRouteProjection")
             .field("owner", &self.owner)
+            .field("guards_enrolled", &self.guards_enrolled)
+            .field("resolvers_enrolled", &self.resolvers_enrolled)
+            .field("components_enrolled", &self.components_enrolled)
+            .field("children_enrolled", &self.children_enrolled)
             .field("has_plan", &self.plan.is_some())
             .field("dependencies", &self.dependencies)
             .finish()
@@ -44,7 +52,14 @@ impl std::fmt::Debug for InstalledProjection {
 }
 
 #[cfg(feature = "angular")]
-impl InstalledProjection {
+impl InstalledRouteProjection {
+    pub(crate) fn owns_relation(&self, relation: crate::layers::meta::semantic::SemanticRelation) -> bool {
+        (self.guards_enrolled && crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(relation))
+            || (self.resolvers_enrolled && relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy)
+            || (self.components_enrolled && relation == crate::layers::meta::semantic::SemanticRelation::RouteMapsTo)
+            || (self.children_enrolled && relation == crate::layers::meta::semantic::SemanticRelation::LoadsChildren)
+    }
+
     pub(crate) fn current_for(&self, authority: &TypeScriptAuthority) -> Option<&super::Plan<String>> {
         self.plan.as_deref().filter(|_| {
             authority.source.to_str().is_some_and(|source| {
@@ -57,6 +72,20 @@ impl InstalledProjection {
 
 #[cfg(feature = "angular")]
 impl InstalledRolePlan {
+    /// Bind a workspace-scoped admitted plan to one exact production owner.
+    /// The immutable plan and admission witnesses are shared across compatible
+    /// owners; the route replay carrier must never retain another job's owner.
+    pub(crate) fn for_owner(&self, owner: &str) -> Option<Self> {
+        if !self.scope.admits(owner) {
+            return None;
+        }
+        let mut bound = self.clone();
+        if let Some(routes) = &mut bound.routes {
+            routes.owner = owner.to_owned();
+        }
+        Some(bound)
+    }
+
     fn current_class_plan(&self) -> Option<&super::Plan<String>> {
         self.plan.as_deref().filter(|_| {
             self.class_enrolled
@@ -82,11 +111,23 @@ impl InstalledRolePlan {
             Some(plan) => plan.as_ref()?.member_revision()?.digest,
             None => crate::angular_meta::member_authority::embedded_member_digest(),
         };
-        let guards = match &self.guards {
-            Some(guards) => guards.plan.as_ref()?.route_guard_digest()?,
+        let guards = match self.routes.as_ref().filter(|routes| routes.guards_enrolled) {
+            Some(routes) => routes.plan.as_ref()?.route_guard_digest()?,
             None => super::embedded_guard_digest(),
         };
-        Some(super::projection_digest(class, member, guards))
+        let resolver = match self.routes.as_ref().filter(|routes| routes.resolvers_enrolled) {
+            Some(routes) => Some(routes.plan.as_ref()?.route_resolver_revision()?.digest),
+            None => None,
+        };
+        let components = match self.routes.as_ref().filter(|routes| routes.components_enrolled) {
+            Some(routes) => Some(routes.plan.as_ref()?.route_component_digest()?),
+            None => None,
+        };
+        let children = match self.routes.as_ref().filter(|routes| routes.children_enrolled) {
+            Some(routes) => Some(routes.plan.as_ref()?.route_target_revision(crate::semantic_intelligence::catalog::RouteTargetRole::LazyChildren)?.digest),
+            None => None,
+        };
+        Some(super::projection_digest(class, member, guards, resolver, [components, children]))
     }
 
     fn admits(&self, id: &DeclarationId) -> bool {
@@ -95,31 +136,43 @@ impl InstalledRolePlan {
             .is_none_or(|owner| self.scope.admits(owner))
     }
 
+    #[cfg(test)]
     pub(crate) fn uncovered_fields(
         &self,
         authority: &TypeScriptAuthority,
         source: &str,
     ) -> std::collections::BTreeSet<String> {
+        self.uncovered_projection_fields(authority, source).ordinary
+    }
+
+    pub(crate) fn uncovered_projection_fields(
+        &self,
+        authority: &TypeScriptAuthority,
+        source: &str,
+    ) -> super::super::route_objects::ProjectionFieldDemands {
         use crate::semantic_intelligence::typescript::Operation;
-        let mut fields = std::collections::BTreeSet::new();
+        use super::super::route_objects::{ProjectionFieldDemands, uncovered_route_slots, resolve_uncovered_route_fields};
+        let mut fields = ProjectionFieldDemands::default();
         let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
         let class_plan = self.current_class_plan();
-        let guard_plan = self.guards.as_ref().and_then(|guards| guards.current_for(authority)).filter(|plan| {
-            plan.guard_fields.iter().any(|field| !authority.covers_acquisition(generation, &[field], &[]))
+        let route_demands = self.routes.as_ref().and_then(|routes| {
+            let plan = routes.current_for(authority)?;
+            let demands = uncovered_route_slots(authority, plan, routes);
+            (!demands.is_empty()).then_some((plan, demands))
         });
         let uncovered: std::collections::BTreeSet<&str> = class_plan.into_iter()
             .flat_map(|plan| &plan.role_fields)
             .map(String::as_str)
             .filter(|field| !authority.covers_acquisition(generation, &[*field], &[]))
             .collect();
-        if uncovered.is_empty() && guard_plan.is_none() {
+        if uncovered.is_empty() && route_demands.is_none() {
             return fields;
         }
         let Ok(operation) = Operation::open(authority, source, generation, Some(&self.scope)) else {
             return fields;
         };
-        if let Some(plan) = guard_plan {
-            fields.extend(crate::angular_meta::route_objects::uncovered_guard_fields(authority, plan));
+        if let Some((plan, demands)) = route_demands {
+            resolve_uncovered_route_fields(authority, plan, &demands, &mut fields);
         }
         let Some(plan) = class_plan else {
             return fields;
@@ -138,7 +191,7 @@ impl InstalledRolePlan {
                     |_| false,
                     |property, proof| {
                         if proof == Err(Refusal::MissingProof) && uncovered.contains(property) {
-                            fields.insert(property.to_owned());
+                            fields.ordinary.insert(property.to_owned());
                         }
                     },
                 );

@@ -560,13 +560,23 @@ pub(crate) mod csharp {
         let CSharpResolution::Resolved { identity, evidence, .. } = &argument.resolution else {
             return None;
         };
-        (argument.span.start_byte < argument.span.end_byte
-            && property.type_span.start_byte <= argument.span.start_byte
-            && argument.span.end_byte <= property.type_span.end_byte
-            && evidence.iter().any(|proof| proof.file == property.file && proof.span == argument.span)
-            && (identity.origin != CSharpTypeIdentityOrigin::AdmittedSource
-                || evidence.iter().any(|proof| proof.file != property.file || proof.span != argument.span)))
-            .then_some(QualifiedPropertyArgument { identity, written: &argument.written, evidence })
+        if argument.span.start_byte >= argument.span.end_byte
+            || property.type_span.start_byte > argument.span.start_byte
+            || argument.span.end_byte > property.type_span.end_byte
+        {
+            return None;
+        }
+        let mut use_proved = false;
+        let mut declaration_proved = identity.origin != CSharpTypeIdentityOrigin::AdmittedSource;
+        for proof in evidence {
+            let local = proof.file == property.file && proof.span == argument.span;
+            use_proved |= local;
+            declaration_proved |= !local;
+            if use_proved && declaration_proved {
+                return Some(QualifiedPropertyArgument { identity, written: &argument.written, evidence });
+            }
+        }
+        None
     }
 
     /// Select the retained positional string from its exact written attribute.

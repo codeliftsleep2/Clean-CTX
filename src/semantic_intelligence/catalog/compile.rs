@@ -53,7 +53,7 @@ pub(super) fn index_definition_revisions(
         .filter(|descriptor| {
             matches!(
                 descriptor.output,
-                Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. }
+                Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. }
             )
         })
         .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
@@ -104,7 +104,7 @@ pub(super) fn compile_package<Claim>(
     for descriptor in package.descriptors {
         if descriptor.revision == 0
             || !identifier(&descriptor.name)
-            || !descriptor.name.starts_with(&namespace_prefix)
+            || descriptor.name.strip_prefix(namespace_prefix.as_str()).is_none_or(str::is_empty)
         {
             return Err(Error::InvalidDescriptor);
         }
@@ -125,6 +125,12 @@ pub(super) fn compile_package<Claim>(
                     && descriptor.name == super::MEMBER_RELATIONSHIP_SLOT => {}
             (Output::RouteGuardMembership(role), Endpoint::Declaration, Cardinality::UniquePerSlot)
                 if cfg!(feature = "angular") && descriptor.name == role.slot() => {}
+            (Output::RouteResolverMembership, Endpoint::Declaration, Cardinality::UniquePerSlot)
+                if cfg!(feature = "angular") && descriptor.name == super::model::ROUTE_RESOLVER_SLOT => {}
+            (Output::RouteProviderMembership, Endpoint::Declaration, Cardinality::UniquePerSlot)
+                if cfg!(feature = "angular") && descriptor.name == super::model::ROUTE_PROVIDER_SLOT => {}
+            (Output::RouteTargetMembership(role), Endpoint::Declaration, Cardinality::UniquePerSlot)
+                if cfg!(feature = "angular") && descriptor.name == role.slot() => {}
             (Output::JvmAnnotationClassification(target), Endpoint::Declaration, Cardinality::UniquePerSlot)
                 if cfg!(all(feature = "angular", feature = "spring_boot"))
                     && descriptor.name == crate::spring_meta::annotations::native_role_slot(target) => {}
@@ -141,10 +147,11 @@ pub(super) fn compile_package<Claim>(
             _ => return Err(Error::InvalidDescriptor),
         }
         let name = descriptor.name.clone();
-        outputs.insert(name.clone(), descriptor.output);
-        if descriptors.insert(name, descriptor).is_some() {
+        let std::collections::btree_map::Entry::Vacant(output) = outputs.entry(name.clone()) else {
             return Err(Error::InvalidDescriptor);
-        }
+        };
+        output.insert(descriptor.output);
+        descriptors.insert(name, descriptor);
     }
     for mut rule in package.rules {
         let descriptor = descriptors
@@ -200,14 +207,14 @@ pub(super) fn compile_package<Claim>(
             #[cfg(feature = "csharp")]
             endpoints.written_generic_recipes.insert(rule.claim.clone(), recipe);
         }
-        if matches!(descriptor.output, Output::RouteGuardMembership(_)) {
+        if matches!(descriptor.output, Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_)) {
             if rule.native_package != "@angular/router"
                 || rule.export != "Routes"
                 || !identifier(&rule.claim)
             {
                 return Err(Error::InvalidRule);
             }
-            endpoints.guard_fields.insert(rule.claim.clone());
+            endpoints.route_fields.entry(rule.descriptor.clone()).or_default().insert(rule.claim.clone());
         }
         if let Output::JvmAnnotationClassification(target) = descriptor.output {
             if !valid_jvm_scalar_operands(&rule.recognition, |_, _| true) {

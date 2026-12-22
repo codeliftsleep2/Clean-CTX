@@ -8,7 +8,7 @@ pub(super) use acquire::capture;
 pub(crate) type Span = (usize, usize);
 
 // Explicit demand origins only; framework roles are interpreted by consumers.
-pub(super) fn demand_origin(name: &str) -> bool {
+pub(super) fn legacy_demand_origin(name: &str) -> bool {
     matches!(name, "loadComponent" | "loadChildren")
 }
 
@@ -36,9 +36,9 @@ pub(crate) struct ArrowSelection {
     pub target: DeclarationId,
 }
 impl ArrowSelection {
-    pub(super) fn structures(&self) -> Vec<Structure> {
+    pub(super) fn structures(&self) -> [Structure; 7] {
         let child = |name: &str, s: Span| (name.to_owned(), s.0, s.1);
-        vec![
+        [
             (
                 self.outer,
                 "arrow-selection",
@@ -101,19 +101,18 @@ impl ArrowSelection {
 fn contains(a: Span, b: Span) -> bool {
     a.0 <= b.0 && b.0 < b.1 && b.1 <= a.1
 }
+type FieldOrigin<'a> = (&'a ExpressionFacet, &'a str, &'a ExpressionFacet);
+
 fn field<'a>(
     v: &'a ExpressionFacet,
     span: Span,
-    out: &mut Vec<(&'a ExpressionFacet, &'a ExpressionFacet)>,
+    out: &mut Vec<FieldOrigin<'a>>,
 ) {
     match &v.value {
         ExpressionValue::Object(fields) => {
             for (name, value) in fields {
-                if demand_origin(name)
-                    && (value.start, value.end) == span
-                    && fields.iter().filter(|(key, _)| key == name).count() == 1
-                {
-                    out.push((v, value));
+                if (value.start, value.end) == span {
+                    out.push((v, name.as_str(), value));
                 }
                 field(value, span, out);
             }
@@ -129,6 +128,10 @@ fn field<'a>(
 impl TypeScriptAuthority {
     /// Replay consumed evidence only. No resolver or filesystem selection fallback.
     pub(crate) fn arrow_selection_at(&self, span: Span) -> Option<&ArrowSelection> {
+        self.arrow_selection_for_field(span, None)
+    }
+
+    pub(crate) fn arrow_selection_for_field(&self, span: Span, expected: Option<&str>) -> Option<&ArrowSelection> {
         let mut found = self.arrow_selections.iter().filter(|p| p.outer == span);
         let p = found.next()?;
         if found.next().is_some()
@@ -156,10 +159,12 @@ impl TypeScriptAuthority {
         if fields.len() != 1 {
             return None;
         }
-        let (object, value) = fields[0];
-        if !contains((object.start, object.end), p.outer)
+        let (object, name, value) = fields[0];
+        let ExpressionValue::Object(members) = &object.value else { return None };
+        if !self.admits_arrow_field(name, expected)
+            || members.iter().filter(|(key, _)| key == name).count() != 1
+            || !contains((object.start, object.end), p.outer)
             || !matches!(&value.value,ExpressionValue::Unsupported(kind) if kind=="arrow_function")
-            || !self.admits_demanded_structure(&p.source, &p.source_hash, object)
         {
             return None;
         }
@@ -195,19 +200,23 @@ impl TypeScriptAuthority {
         {
             return None;
         }
-        for (span, kind, children) in p.structures() {
-            if !matches!(self.demanded_at(&p.source,&p.source_hash,span.0,span.1),Some(DemandedValue::Structure {kind:k,children:c}) if k==kind&&c==&children)
+        let structures = p.structures();
+        let [outer, returned, access, import, selector, member, receiver, parameters, then_property, literal, parameter, keyword, property, owner] = self
+            .select_demanded_set(&p.source, &p.source_hash, [
+                p.outer, p.returned, p.access, p.import, p.selector, p.member, p.receiver,
+                p.parameters, p.then_property, p.literal, p.parameter, p.import_keyword, p.property,
+                (object.start, object.end),
+            ]).ok()?;
+        if !Self::matches_demanded_structure(object, owner) {
+            return None;
+        }
+        for ((span, kind, children), site) in structures.into_iter().zip([outer, returned, access, import, selector, member, receiver]) {
+            if (site.start, site.end) != span
+                || !matches!(&site.value, DemandedValue::Structure {kind:k,children:c} if k==kind&&c==&children)
             {
                 return None;
             }
         }
-        let [parameters, then_property, literal, parameter] = self
-            .select_demanded_set(
-                &p.source,
-                &p.source_hash,
-                [p.parameters, p.then_property, p.literal, p.parameter],
-            )
-            .ok()?;
         if !matches!(&parameters.value, DemandedValue::Literal { kind, text } if kind == "zero-parameters" && text == "()")
             || !matches!(&then_property.value, DemandedValue::Literal { kind, text } if kind == "property_identifier" && text == "then")
             || !matches!(&literal.value, DemandedValue::Literal { kind, text }
@@ -216,15 +225,15 @@ impl TypeScriptAuthority {
         {
             return None;
         }
-        if self.demanded_reference_at(&p.source, &p.source_hash, p.property.0, p.property.1)
-            != Some(&p.target)
+        if !matches!(&property.value, DemandedValue::Reference(super::Resolution::Resolved(id)) if id == &p.target)
+            || self.admit_mapping_joins(&p.source, p.property).is_none()
         {
             return None;
         }
         if !(p.specifier.starts_with("./") || p.specifier.starts_with("../")) {
             return None;
         }
-        if !matches!(self.demanded_at(&p.source,&p.source_hash,p.import_keyword.0,p.import_keyword.1),Some(DemandedValue::Literal{kind,text}) if kind=="import"&&text=="import")
+        if !matches!(&keyword.value, DemandedValue::Literal{kind,text} if kind=="import"&&text=="import")
         {
             return None;
         }

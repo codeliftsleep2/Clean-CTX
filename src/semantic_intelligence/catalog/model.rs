@@ -11,6 +11,8 @@ pub(crate) const CLR_ATTRIBUTE_SLOT: &str = "dotnet:attribute-role";
 pub(crate) const CLR_ENTITY_PROPERTY_SLOT: &str = "dotnet:entity-property";
 pub(crate) const CLR_WRITTEN_INVOCATION_SLOT: &str = "dotnet:written-generic-invocation";
 pub(crate) const CLR_WRITTEN_AUTHORITY: &str = "clr:written-invocation";
+pub(crate) const ROUTE_RESOLVER_SLOT: &str = "angular:route-resolver-membership";
+pub(crate) const ROUTE_PROVIDER_SLOT: &str = "angular:route-provider-membership";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -103,9 +105,42 @@ pub(crate) enum Output {
     WrittenGenericInvocation,
     MemberRelationships,
     RouteGuardMembership(RouteGuardRole),
+    RouteResolverMembership,
+    RouteProviderMembership,
+    RouteTargetMembership(RouteTargetRole),
     JvmAnnotationClassification(crate::semantic_intelligence::JvmAnnotationTarget),
     HttpConsumerToEndpoint(HttpRelationship),
     HttpEndpoint { domain_revision: u64 },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RouteTargetRole {
+    EagerComponent,
+    LazyComponent,
+    LazyChildren,
+}
+
+impl RouteTargetRole {
+    pub(crate) fn slot(self) -> &'static str {
+        match self {
+            Self::EagerComponent => "angular:route-eager-component",
+            Self::LazyComponent => "angular:route-lazy-component",
+            Self::LazyChildren => "angular:route-lazy-children",
+        }
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) const ALL: [Self; 3] = [Self::EagerComponent, Self::LazyComponent, Self::LazyChildren];
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn relation(self) -> crate::layers::meta::semantic::SemanticRelation {
+        use crate::layers::meta::semantic::SemanticRelation;
+        match self {
+            Self::EagerComponent | Self::LazyComponent => SemanticRelation::RouteMapsTo,
+            Self::LazyChildren => SemanticRelation::LoadsChildren,
+        }
+    }
 }
 
 impl Output {

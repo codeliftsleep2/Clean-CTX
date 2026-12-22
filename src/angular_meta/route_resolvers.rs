@@ -1,7 +1,7 @@
 //! Exact written membership and key registrations; no executable eligibility.
 use super::route_objects::contains;
 use crate::ir::typescript_resolution::TypeScriptAuthority;
-use crate::ir::typescript_resolution::declaration_facets::ExpressionValue;
+use crate::ir::typescript_resolution::declaration_facets::{ExpressionValue, MappingReplay};
 use crate::layers::meta::resolver_registrations::{
     ResolverMappingEvidence, ResolverOmissionReason, ResolverRegistration,
     ResolverRegistrationOmission, ResolverRegistrations,
@@ -9,6 +9,7 @@ use crate::layers::meta::resolver_registrations::{
 use crate::layers::meta::semantic::SemanticEdge;
 use crate::semantic_intelligence::Refusal;
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) mod profile;
 #[cfg(test)]
 pub(crate) mod replay_metrics;
 #[derive(Default)]
@@ -30,16 +31,30 @@ pub(crate) fn project_with_registrations(a: &TypeScriptAuthority) -> ResolverPro
     project_selected(a, &super::route_objects::project(a))
 }
 
+#[cfg(test)]
 pub(super) fn project_selected(
     a: &TypeScriptAuthority,
     routes: &[super::route_objects::RouteObject<'_>],
+) -> ResolverProjection {
+    project_selected_with_plan(a, routes, profile::plan())
+}
+
+pub(super) fn project_selected_with_plan(
+    a: &TypeScriptAuthority,
+    routes: &[super::route_objects::RouteObject<'_>],
+    plan: &crate::semantic_intelligence::catalog::Plan<String>,
 ) -> ResolverProjection {
     #[cfg(test)]
     super::admission_work_metrics::resolver();
     #[cfg(test)]
     replay_metrics::projection();
     let mut result = ResolverProjection::default();
+    let mut replay = None;
+    let mut selected_fields = BTreeMap::new();
     for route in routes {
+        let Some(field) = *selected_fields.entry(route.route_type).or_insert_with(|| {
+            profile::selected_field(a, route.route_type, plan)
+        }) else { continue };
         let coordinate = route.occurrence(a);
         let mut omit = |start, end, reason| {
             result
@@ -56,8 +71,13 @@ pub(super) fn project_selected(
                     resolver: None,
                 });
         };
-        let Ok(object) = route.resolve else {
-            if matches!(route.resolve, Err(Refusal::CompetingProof)) {
+        let selection = if field == profile::embedded_field() {
+            route.resolve
+        } else {
+            crate::semantic_intelligence::typescript::select_fields(route.fields, [field]).0[0]
+        };
+        let Ok(object) = selection else {
+            if matches!(selection, Err(Refusal::CompetingProof)) {
                 omit(
                     route.object.start,
                     route.object.end,
@@ -116,27 +136,14 @@ pub(super) fn project_selected(
                 );
                 continue;
             }
-            let candidates = a
-                .resolve_mappings
-                .iter()
-                .filter(|m| {
-                    m.source == a.source
-                        && m.source_hash == a.source_hash
-                        && m.owner == (route.object.start, route.object.end)
-                        && m.object == (object.start, object.end)
-                        && m.value == (value.start, value.end)
-                        && m.name == *name
-                })
-                .collect::<Vec<_>>();
-            if candidates.len() != 1 {
-                omit(
-                    value.start,
-                    value.end,
-                    ResolverOmissionReason::MappingProofNotEstablished,
-                );
-                continue;
-            }
-            let Some((mapping, id)) = a.resolve_mapping_at(candidates[0].pair) else {
+            let Some((mapping, id)) = replay.get_or_insert_with(|| MappingReplay::new(a))
+                .as_ref().and_then(|replay| replay.by_value(
+                    field,
+                    (route.object.start, route.object.end),
+                    (object.start, object.end),
+                    (value.start, value.end),
+                    name,
+                )) else {
                 omit(
                     value.start,
                     value.end,
@@ -148,16 +155,7 @@ pub(super) fn project_selected(
             else {
                 continue;
             };
-            // resolve_mapping_at already verified the exact demanded value/id.
-            // Preserve the accessor's extra crossed-hash same-value refusal
-            // without invoking the entire current mapping proof a second time.
-            if a.resolve_mappings
-                .iter()
-                .filter(|m| m.source == a.source && m.value == (value.start, value.end))
-                .count()
-                != 1
-                || a.value_reference_at(span) != Some(id)
-            {
+            if a.value_reference_at(span) != Some(id) {
                 omit(
                     value.start,
                     value.end,
@@ -194,6 +192,16 @@ pub(super) fn project_selected(
         }
     }
     result
+}
+
+#[cfg(test)]
+pub(crate) fn project_with_plan(a: &TypeScriptAuthority, plan: &crate::semantic_intelligence::catalog::Plan<String>) -> ResolverProjection {
+    project_selected_with_plan(a, &super::route_objects::project(a), plan)
+}
+
+#[cfg(test)]
+pub(crate) fn reference_package() -> crate::semantic_intelligence::catalog::Package {
+    profile::package()
 }
 /// Field ownership is independent of duplicate/value proof; no owned downgrade.
 #[cfg(feature = "angular")]

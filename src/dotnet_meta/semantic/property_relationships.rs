@@ -1,5 +1,5 @@
 //! Projection of governed native property operands through the existing graph vocabulary.
-use super::{BaseRole, EntityRef, SemanticEdge, SemanticRelation, role_decisions::ClassRoleDecision};
+use super::{EntityRef, SemanticEdge, role_decisions::ClassRoleDecision};
 use crate::ir::csharp_resolution::{CSharpResolution, CSharpResolutionEvidence, CSharpTypeIdentity, ResolvedProperty};
 use crate::semantic_intelligence::{catalog::{CLR_ENTITY_PROPERTY_SLOT, Origin, Plan}, csharp};
 
@@ -32,12 +32,6 @@ pub(super) fn project<'a>(
     plan: &'a Plan<String>,
 ) -> Option<PropertyProjection<'a>> {
     let (recipe, established) = csharp::native_property_recipe(plan, &property.type_resolution, CLR_ENTITY_PROPERTY_SLOT)?;
-    if class.base()? != recipe.owner {
-        return None;
-    }
-    if (recipe.owner, recipe.relation) != (BaseRole::DbContext, SemanticRelation::HasEntity) {
-        return None;
-    }
     let operand = csharp::property_generic_argument(property, recipe.argument)?;
     let dbcontext = EntityRef::new("dotnet", "DbContext", &class.native.owner)
         .with_file(file.to_owned());
@@ -53,15 +47,17 @@ pub(super) fn trace_parity(
     file: &str,
     ordinary: &[SemanticEdge],
 ) {
+    use crate::layers::meta::semantic::exact_edge_key;
     // Per source and class, duplicate properties may contribute the same
     // public entity edge. Compare edge identities and trace each proof separately.
     let mut remaining: std::collections::HashSet<_> =
-        ordinary.iter().map(|edge| edge.object.name.as_str()).collect();
+        ordinary.iter().filter(|edge| edge.call_evidence.is_none()).map(exact_edge_key).collect();
+    let incompatible_ordinary = ordinary.iter().filter(|edge| edge.call_evidence.is_some()).count();
     let mut unmatched_native = 0;
     let mut seen = std::collections::HashSet::new();
     for projection in class.property_relationships(file) {
-        let written = projection.edge.object.name.as_str();
-        if seen.insert(written) && !remaining.remove(written) {
+        let key = exact_edge_key(&projection.edge);
+        if seen.insert(key) && !remaining.remove(&key) {
             unmatched_native += 1;
         }
         tracing::trace!(
@@ -79,6 +75,6 @@ pub(super) fn trace_parity(
         );
     }
     tracing::trace!(target: "clean_ctx::semantic_ef", file, owner = %class.native.owner,
-        unmatched_ordinary = remaining.len(), unmatched_native,
+        unmatched_ordinary = remaining.len() + incompatible_ordinary, unmatched_native,
         "CLR entity property parity totals");
 }

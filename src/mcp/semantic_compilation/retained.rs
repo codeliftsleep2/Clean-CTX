@@ -17,7 +17,7 @@ pub(crate) struct RetainedAuthority {
     pub angular_role_digest: Option<Option<[u8; 32]>>,
     #[cfg(feature = "angular")]
     #[serde(skip)]
-    pub(crate) angular_guard_projection: Option<crate::angular_meta::class_role_authority::InstalledProjection>,
+    pub(crate) angular_route_projection: Option<crate::angular_meta::class_role_authority::InstalledRouteProjection>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     #[serde(skip)]
     pub(crate) clr_role_digest: Option<[u8; 32]>,
@@ -69,15 +69,13 @@ impl RetainedAuthority {
     ) -> bool {
         #[cfg(feature = "typescript")]
         if let Some(authority) = &self.typescript_authority {
-            return authority.admits_projection_with_guards(edges, None, false,
+            return authority.admits_projection_with_routes(edges, None, false,
                 #[cfg(feature = "angular")]
-                self.angular_guard_projection.as_ref(),
+                self.angular_route_projection.as_ref(),
             );
         }
         #[cfg(feature = "angular")]
-        if self.angular_guard_projection.is_some() && edges.iter().any(|edge| {
-            crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)
-        }) {
+        if self.angular_route_projection.as_ref().is_some_and(|routes| edges.iter().any(|edge| routes.owns_relation(edge.relation))) {
             return false;
         }
         edges.iter().all(|edge| {
@@ -111,9 +109,7 @@ impl RetainedAuthority {
         }
         if !registrations_enabled {
             #[cfg(feature = "angular")]
-            if self.angular_guard_projection.is_some() && edges.iter().any(|edge| {
-                crate::semantic_intelligence::catalog::RouteGuardRole::contains_relation(edge.relation)
-            }) {
+            if self.angular_route_projection.as_ref().is_some_and(|routes| edges.iter().any(|edge| routes.owns_relation(edge.relation))) {
                 return false;
             }
             return self.resolver_registration_scope != Some(true)
@@ -125,12 +121,12 @@ impl RetainedAuthority {
         }
         #[cfg(feature = "typescript")]
         if let Some(authority) = &self.typescript_authority {
-            return authority.admits_projection_with_guards(
+            return authority.admits_projection_with_routes(
                 edges,
                 self.resolver_registrations.as_ref(),
                 self.resolver_registration_scope == Some(true),
                 #[cfg(feature = "angular")]
-                self.angular_guard_projection.as_ref(),
+                self.angular_route_projection.as_ref(),
             );
         }
         self.resolver_registration_scope != Some(true)
@@ -140,7 +136,7 @@ impl RetainedAuthority {
 
     pub(crate) fn is_current(&self, source_hash: &str) -> bool {
         #[cfg(feature = "angular")]
-        if self.angular_guard_projection.as_ref().is_some_and(|guards| {
+        if self.angular_route_projection.as_ref().is_some_and(|guards| {
             !crate::layers::meta::semantic::SemanticDependency::all_current(&guards.dependencies)
         }) {
             return false;

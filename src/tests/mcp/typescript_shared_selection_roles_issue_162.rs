@@ -233,3 +233,117 @@ fn issue_162_shared_selection_two_origins_and_unapproved_property() {
         "already-demanded unapproved property cannot nominate neutral selection"
     );
 }
+
+#[test]
+fn issue_192_native_arrow_demands_are_independent_of_framework_role() {
+    use crate::ir::typescript_resolution::CaptureDemands;
+    let (root, _) = setup("direct");
+    let file = root.path().join("one.ts");
+    let source = "import type {Routes} from '@angular/router'; function Gate() {} export const routes:Routes=[{path:'selected',canActivate:[Gate],resolve:{data:Gate},loadScreenV2:()=>import('./screen-a').then(m=>m.Screen)}];";
+    std::fs::write(&file, source).unwrap();
+    let roots = [root.path().to_path_buf()];
+    let authority = TypeScriptAuthority::capture_with_projection_demands(
+        &file, source, &roots, None,
+        CaptureDemands { fields: &["path", "loadScreenV2"], call_apis: &[], mapping_fields: &[], arrow_fields: &[] },
+        None,
+    );
+    assert!(authority.capture_current);
+    assert!(authority.arrow_selections.is_empty());
+    let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+    assert!(!authority.covers_arrow_acquisition(generation, &["loadScreenV2"]));
+    let selected = authority.recapture_with_projection_fields(source, &roots, None, (&[], &[], &["loadScreenV2"]), None).unwrap();
+    assert!(selected.preserves_acquisition_of(&authority));
+    assert!(selected.covers_arrow_acquisition(generation, &["loadScreenV2"]));
+    assert_eq!(selected.arrow_selections.len(), 1);
+    let span = selected.arrow_selections[0].outer;
+    crate::work_observations_af_perf_002::reset();
+    let proof = selected.arrow_selection_for_field(span, Some("loadScreenV2")).unwrap();
+    assert_eq!(proof.target.name, "Screen");
+    let work = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(work.typescript_demanded_selection_scans, 1);
+    assert_eq!(work.typescript_demanded_selection_visits, selected.demanded_occurrences.len());
+    assert!(selected.arrow_selection_for_field(span, Some("loadComponent")).is_none());
+    assert!(crate::angular_meta::route_lazy_components::project(&selected).is_empty());
+    use crate::semantic_intelligence::catalog::{Plan, RouteTargetRole};
+    let mut package = crate::angular_meta::route_targets::reference_package();
+    package.revision = 2;
+    for descriptor in &mut package.descriptors { descriptor.revision = 2; }
+    for rule in &mut package.rules {
+        rule.claim = "loadScreenV2".into();
+        rule.descriptor_revision = 2;
+    }
+    let compile = |package| Plan::compile([package], std::num::NonZeroUsize::new(3).unwrap(), std::num::NonZeroUsize::MIN, |claim| Some(claim.to_owned())).unwrap();
+    let plan = compile(package.clone());
+    let edges = crate::angular_meta::route_targets::project_with_plan(&selected, RouteTargetRole::LazyComponent, &plan);
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].object.name, "Screen");
+    assert!(edges[0].object.canonical.is_some());
+    for role in [RouteTargetRole::EagerComponent, RouteTargetRole::LazyChildren] {
+        assert!(crate::angular_meta::route_targets::project_with_plan(&selected, role, &plan).is_empty());
+    }
+    crate::work_observations_af_perf_002::reset();
+    assert_eq!(crate::angular_meta::route_targets::project_all_with_plan(&selected, &plan).len(), 1);
+    let shared = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(shared.route_target_arrow_replays, 1);
+    assert_eq!(shared.route_target_role_evaluations, 2);
+    assert!(selected.recapture_with_projection_fields(source, &roots, None, (&[], &[], &["loadScreenV2"]), None).is_none());
+    let restored: TypeScriptAuthority = serde_json::from_value(serde_json::to_value(&selected).unwrap()).unwrap();
+    assert!(restored.arrow_selection_for_field(span, Some("loadScreenV2")).is_some());
+    assert!(restored.arrow_selection_for_field(span, Some("loadComponent")).is_none());
+
+    use crate::angular_meta::class_role_authority::{InstalledRolePlan, InstalledRouteProjection};
+    use crate::mcp::semantic_compilation::compile::{CompilationRequest, compile_source_artifact_in_operation};
+    let owner = file.to_str().unwrap();
+    let scope = crate::workspace::scope::WorkspaceScope::new(root.path().to_str().unwrap(), &[]).unwrap();
+    let witness = root.path().join("route-target-activation");
+    std::fs::write(&witness, "current").unwrap();
+    let dependency = crate::layers::meta::semantic::SemanticDependency::current(witness.to_str().unwrap().into());
+    let plan = std::sync::Arc::new(plan);
+    let production = |plan: Option<std::sync::Arc<Plan<String>>>| compile_source_artifact_in_operation(
+        CompilationRequest {
+            file_path: owner, source, fidelity: crate::compression::Fidelity::High,
+            config: &crate::tests::test_config(), authorized_roots: &roots,
+            typescript_project: None, focus: None, skip_set: None, path_alias: owner,
+            previous_version: 0, canonical_owner: owner,
+            #[cfg(feature = "csharp")]
+            csharp_authority: None,
+        }, None,
+        |_| Some(InstalledRolePlan {
+            plan: None, class_enrolled: false, member_plan: None, scope: scope.clone(),
+            dependencies: Vec::new(), member_dependencies: Vec::new(),
+            routes: Some(InstalledRouteProjection {
+                owner: owner.to_owned(), plan, guards_enrolled: false, resolvers_enrolled: false,
+                components_enrolled: true, children_enrolled: true, dependencies: vec![dependency.clone()],
+            }),
+        }),
+        #[cfg(feature = "csharp")]
+        |_| None,
+    ).unwrap();
+    let target_edges = |artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact| artifact.semantic_edges().iter().filter(|edge| matches!(edge.relation, SemanticRelation::RouteMapsTo | SemanticRelation::LoadsChildren)).count();
+    let unrelated = |artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact| {
+        [SemanticRelation::GuardedBy, SemanticRelation::ResolvedBy].into_iter().all(|relation| artifact.semantic_edges().iter().any(|edge| edge.relation == relation && edge.object.name == "Gate"))
+    };
+    let mut installed = production(Some(plan.clone()));
+    assert_eq!(target_edges(&installed), 1);
+    assert!(unrelated(&installed));
+    assert!(installed.typescript_authority().covers_arrow_acquisition(generation, &["loadScreenV2"]));
+    assert!(installed.semantic_dependencies().contains(&dependency));
+    let retained = installed.take_retained_authority();
+    assert!(retained.admits_semantic_projection(installed.semantic_edges(), true));
+    let incomplete: Vec<_> = installed.semantic_edges().iter().filter(|edge| edge.relation != SemanticRelation::RouteMapsTo).cloned().collect();
+    assert!(!retained.admits_semantic_projection(&incomplete, true));
+    package.revision = 3;
+    package.descriptors.iter_mut().find(|descriptor| descriptor.name == RouteTargetRole::LazyComponent.slot()).unwrap().revision = 3;
+    package.rules.retain(|rule| rule.descriptor != RouteTargetRole::LazyComponent.slot());
+    let retired = production(Some(std::sync::Arc::new(compile(package))));
+    assert_eq!(target_edges(&retired), 0);
+    assert!(unrelated(&retired));
+    let refused = production(None);
+    assert_eq!(target_edges(&refused), 0);
+    assert!(unrelated(&refused));
+    std::fs::write(witness, "revoked").unwrap();
+    assert!(!retained.is_current(&selected.source_hash));
+    let stale = production(Some(plan));
+    assert_eq!(target_edges(&stale), 0);
+    assert!(unrelated(&stale));
+}

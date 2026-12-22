@@ -26,7 +26,7 @@ impl PropertyArgumentDemands {
         self.by_identity.is_empty()
     }
 
-    fn indices(&self, identity: &CSharpTypeIdentity) -> Option<&BTreeSet<usize>> {
+    pub(crate) fn indices(&self, identity: &CSharpTypeIdentity) -> Option<&BTreeSet<usize>> {
         self.by_identity.get(&identity.qualified_name)?.get(&identity.generic_arity)
     }
 
@@ -40,8 +40,7 @@ impl PropertyArgumentDemands {
 
     fn matches_type_head(&self, written: &str) -> bool {
         let head = written.split('<').next().unwrap_or_default().trim();
-        let qualified = head.strip_prefix("global::");
-        if let Some(qualified) = qualified {
+        if let Some(qualified) = head.strip_prefix("global::") {
             return self.matches_qualified_head(qualified);
         }
         if head.contains('.') {
@@ -52,7 +51,13 @@ impl PropertyArgumentDemands {
 
     fn matches_qualified_head(&self, head: &str) -> bool {
         if head.contains(char::is_whitespace) {
-            let normalized = head.split('.').map(str::trim).collect::<Vec<_>>().join(".");
+            let mut segments = head.split('.').map(str::trim);
+            let mut normalized = String::with_capacity(head.len());
+            normalized.push_str(segments.next().unwrap_or_default());
+            for segment in segments {
+                normalized.push('.');
+                normalized.push_str(segment);
+            }
             return self.by_identity.contains_key(&normalized);
         }
         self.by_identity.contains_key(head)

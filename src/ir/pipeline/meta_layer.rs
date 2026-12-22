@@ -211,7 +211,7 @@ impl IRPass for MetaLayerPass {
             state
                 .semantic_dependencies
                 .extend(roles.dependencies.iter().chain(&roles.member_dependencies)
-                    .chain(roles.guards.iter().flat_map(|guards| &guards.dependencies)).cloned());
+                    .chain(roles.routes.iter().flat_map(|guards| &guards.dependencies)).cloned());
         }
         Ok(())
     }

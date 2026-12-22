@@ -108,18 +108,38 @@ pub(crate) fn declaration_fields() -> &'static [&'static str] {
             super::provider_position::Position::View.field(),
             route.path,
             route.children,
-            route.component,
-            route.lazy_component,
-            route.lazy_children,
         ];
-        if !fields.contains(&route.providers) {
-            fields.push(route.providers);
+        #[cfg(feature = "angular")]
+        fields.extend(crate::semantic_intelligence::catalog::RouteTargetRole::ALL.map(super::route_targets::embedded_field));
+        #[cfg(not(feature = "angular"))]
+        fields.extend([route.component, route.lazy_component, route.lazy_children]);
+        #[cfg(feature = "angular")]
+        let providers = super::route_providers::embedded_field();
+        #[cfg(not(feature = "angular"))]
+        let providers = route.providers;
+        if !fields.contains(&providers) {
+            fields.push(providers);
         }
         fields.extend(super::route_objects::guard_profile::fields());
-        fields.extend([route.resolve, super::provider_pair_authority::token_field()]);
+        #[cfg(feature = "angular")]
+        fields.push(mapping_field());
+        #[cfg(not(feature = "angular"))]
+        fields.push(route.resolve);
+        fields.push(super::provider_pair_authority::token_field());
         fields.extend(super::provider_pair_authority::strategy_fields());
         fields
     })
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn mapping_field() -> &'static str {
+    super::route_resolvers::profile::embedded_field()
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn arrow_fields() -> [&'static str; 2] {
+    use crate::semantic_intelligence::catalog::RouteTargetRole::{LazyComponent, LazyChildren};
+    [LazyComponent, LazyChildren].map(super::route_targets::embedded_field)
 }
 mod sources;
 use sources::Contributors;

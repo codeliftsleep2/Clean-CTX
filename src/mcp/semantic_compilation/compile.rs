@@ -104,15 +104,17 @@ pub(crate) fn compile_source_artifact_in_operation(
                 .get("angular")
                 .is_none_or(|layer| layer.enabled)
             {
-                return crate::ir::typescript_resolution::TypeScriptAuthority::capture_in_operation(
+                return crate::ir::typescript_resolution::TypeScriptAuthority::capture_with_projection_demands(
                     path,
                     request.source,
                     request.authorized_roots,
                     request.typescript_project,
-                    (
-                        crate::angular_meta::module_metadata::declaration_fields(),
-                        crate::angular_meta::bootstrap_references::demanded_apis(),
-                    ),
+                    crate::ir::typescript_resolution::CaptureDemands {
+                        fields: crate::angular_meta::module_metadata::declaration_fields(),
+                        call_apis: crate::angular_meta::bootstrap_references::demanded_apis(),
+                        mapping_fields: &[crate::angular_meta::module_metadata::mapping_field()],
+                        arrow_fields: &crate::angular_meta::module_metadata::arrow_fields(),
+                    },
                     operation.clone(),
                 );
             }
@@ -158,7 +160,7 @@ pub(crate) fn compile_source_artifact_in_operation(
         .is_some_and(|authority| {
             authority.declaration_facets.iter().any(|facet| {
                 facet.declaration.source == authority.source && !facet.decorators.is_empty()
-            })
+            }) || crate::angular_meta::route_objects::has_source_route_root(authority)
         })
     {
         compiler.installed_angular_roles = installed_roles(request.canonical_owner)
@@ -167,13 +169,16 @@ pub(crate) fn compile_source_artifact_in_operation(
             compiler.installed_angular_roles.as_ref(),
             compiler.typescript_authority.as_mut(),
         ) {
-            let fields = roles.uncovered_fields(authority, request.source);
-            if !fields.is_empty()
-                && let Some(extended) = authority.recapture_with_fields(
+            let demands = roles.uncovered_projection_fields(authority, request.source);
+            let fields: Vec<_> = demands.ordinary.iter().map(String::as_str).collect();
+            let mapping_fields: Vec<_> = demands.mapping.iter().map(String::as_str).collect();
+            let arrow_fields: Vec<_> = demands.arrow.iter().map(String::as_str).collect();
+            if (!fields.is_empty() || !mapping_fields.is_empty() || !arrow_fields.is_empty())
+                && let Some(extended) = authority.recapture_with_projection_fields(
                     request.source,
                     request.authorized_roots,
                     request.typescript_project,
-                    &fields,
+                    (&fields, &mapping_fields, &arrow_fields),
                     operation.clone(),
                 )
                 && crate::semantic_intelligence::catalog::shadow::compatible_extension(

@@ -4,7 +4,6 @@ use crate::compression::Fidelity;
 use crate::ir::compiler::IRCompiler;
 use crate::ir::csharp_resolution::{CSharpResolvedClass, resolve_compilation_units};
 use std::collections::BTreeSet;
-
 fn compile(source: &str) -> IRCompiler {
     compile_path(source, "C:/repo/Identity.cs")
 }
@@ -29,90 +28,8 @@ fn compile_path(source: &str, file: &str) -> IRCompiler {
     compiler
 }
 
-#[test]
-fn issue_192_written_mapping_operands_use_one_native_invocation_view() {
-    let source = r#"using AutoMapper;
-        class Mapping : Profile {
-            public Mapping() {
-                CreateMap<Source, Pair<Destination, int>>();
-                this.CreateMap<Source, Destination>();
-                CreateMap<Source>();
-                var text = "CreateMap<False, Other>()";
-                Unrelated<Source, Destination>();
-            }
-            class Nested { void M() { CreateMap<False, Nested>(); } } struct NestedStruct { void M() { CreateMap<False, Struct>(); } }
-        }
-        class Foreign { void M() { CreateMap<False, Foreign>(); } }"#;
-    let compiler = compile(source);
-    let classes = resolved(&compiler);
-    let evidence = compiler.invocation_evidence.as_ref().unwrap();
-    let view = evidence.view(evidence.source_id(), source).unwrap();
-    let revisions = std::collections::HashMap::from([(evidence.source_id(), "mapping-source")]);
-    let roles = RoleDecisions::new(&classes).with_source_revisions(Some(&revisions));
-    crate::compression::capture_pipeline::reset_parse_count();
-    crate::work_observations_af_perf_002::reset();
-    let mut claims = Vec::new();
-    super::written_invocations::visit_written_mapping_operands(&roles, &view, |operands| {
-        assert_eq!(operands.owner, "Mapping");
-        let dependencies = operands.dependencies(&roles, evidence.source_id()).unwrap();
-        assert_eq!(dependencies.len(), 1);
-        assert_eq!(dependencies[0].source_hash.as_deref(), Some("mapping-source"));
-        let [(source_relation, source_span, source), (destination_relation, destination_span, destination)] = operands.operands.as_slice() else { panic!("two written mapping operands") };
-        assert_eq!(*source_relation, SemanticRelation::MapsFrom);
-        assert_eq!(*destination_relation, SemanticRelation::MapsTo);
-        assert_eq!(view.slice(*source_span).unwrap(), *source);
-        assert_eq!(view.slice(*destination_span).unwrap(), *destination);
-        assert_eq!(operands.origins.len(), 1);
-        claims.push(((*source).to_owned(), (*destination).to_owned()));
-    });
-    assert_eq!(claims, [
-        ("Source".to_owned(), "Pair<Destination, int>".to_owned()),
-        ("Source".to_owned(), "Destination".to_owned()),
-    ]);
-    assert_eq!(crate::compression::capture_pipeline::parse_count(), 0);
-    assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_invocation_owner_indexes, 1);
-    let work = crate::work_observations_af_perf_002::snapshot();
-    assert_eq!((work.clr_written_invocation_dispatches, work.clr_written_invocation_recognitions, work.clr_written_operand_validations), (2, 2, 2));
-    let mut package: crate::semantic_intelligence::catalog::Package = serde_json::from_str(include_str!("../../dotnet_meta/semantic/native-type-reference.json")).unwrap();
-    let mut invalid = package.clone();
-    invalid.rules.iter_mut().find(|rule| rule.descriptor == crate::semantic_intelligence::catalog::CLR_WRITTEN_INVOCATION_SLOT).unwrap().recognition[0][0].atom = crate::semantic_intelligence::catalog::Atom::PackageExport;
-    assert!(crate::semantic_intelligence::catalog::Plan::compile([invalid], std::num::NonZeroUsize::MIN, std::num::NonZeroUsize::new(4).unwrap(), |claim| Some(claim.to_owned())).is_err());
-    let rule = package.rules.iter_mut().find(|rule| rule.descriptor == crate::semantic_intelligence::catalog::CLR_WRITTEN_INVOCATION_SLOT).unwrap();
-    rule.export = "AbsentFromSource".into();
-    let irrelevant = crate::semantic_intelligence::catalog::Plan::compile([package.clone()], std::num::NonZeroUsize::MIN, std::num::NonZeroUsize::new(4).unwrap(), |claim| Some(claim.to_owned())).unwrap();
-    super::written_invocations::visit_written_mapping_operands(&RoleDecisions::with_plan(&classes, &irrelevant), &view, |_| panic!("irrelevant rule projected an operand"));
-    assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_invocation_owner_indexes, 1);
-    assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_operand_validations, 2);
-    let rule = package.rules.iter_mut().find(|rule| rule.descriptor == crate::semantic_intelligence::catalog::CLR_WRITTEN_INVOCATION_SLOT).unwrap();
-    rule.export = "Unrelated".into();
-    rule.claim = r#"{"owner":"mapping_profile","outputs":[{"argument":1,"relation":"MapsFrom"}]}"#.into();
-    let plan = std::sync::Arc::new(crate::semantic_intelligence::catalog::Plan::compile([package], std::num::NonZeroUsize::MIN, std::num::NonZeroUsize::new(4).unwrap(), |claim| Some(claim.to_owned())).unwrap());
-    let roles = RoleDecisions::with_plan(&classes, &plan);
-    let mut changed = Vec::new();
-    super::written_invocations::visit_written_mapping_operands(&roles, &view, |observation| {
-        changed.extend(observation.operands.into_iter().map(|(relation, _, value)| (relation, value.to_owned())));
-    });
-    assert_eq!(changed, [(SemanticRelation::MapsFrom, "Destination".to_owned())]);
-    #[cfg(feature = "angular")]
-    {
-        let root = tempfile::tempdir().unwrap();
-        let mut installed = InstalledClrRolePlan {
-            scope: crate::workspace::scope::WorkspaceScope::new(root.path().to_str().unwrap(), &[]).unwrap(),
-            base_enrolled: false, attribute_enrolled: false, entity_property_enrolled: false,
-            written_invocation_enrolled: true, plan: Some(plan.clone()), dependencies: Vec::new(),
-        };
-        let (roles, digest) = installed.decisions(&classes);
-        let mut count = 0;
-        super::written_invocations::visit_written_mapping_operands(&roles, &view, |_| count += 1);
-        assert_eq!(count, 1);
-        installed.plan = None;
-        let (roles, refused_digest) = installed.decisions(&classes);
-        assert_ne!(digest, refused_digest);
-        assert!(roles.iter().any(|role| role.base() == Some(BaseRole::MappingProfile)));
-        super::written_invocations::visit_written_mapping_operands(&roles, &view, |_| count += 1);
-        assert_eq!(count, 1);
-    }
-}
+#[path = "csharp_written_mapping.rs"]
+mod mapping_tests;
 
 #[test]
 fn issue_192_native_property_operand_retains_exact_cross_source_declaration_parts() {
@@ -190,11 +107,16 @@ fn issue_192_native_property_operand_retains_exact_cross_source_declaration_part
     incomplete_revisions.remove(base_file);
     let incomplete_roles = RoleDecisions::with_plan(&classes, plan).with_source_revisions(Some(&incomplete_revisions));
     assert!(incomplete_roles.property_dependencies(projection).is_none());
-    let mut incomplete = property.clone();
-    if let crate::ir::csharp_resolution::CSharpResolution::Resolved { evidence, .. } = &mut incomplete.arguments[0].resolution {
-        evidence.retain(|proof| proof.file == property.file);
+    for retain_local in [true, false] {
+        let mut incomplete = property.clone();
+        let argument = &mut incomplete.arguments[0];
+        let span = argument.span;
+        let crate::ir::csharp_resolution::CSharpResolution::Resolved { evidence, .. } = &mut argument.resolution else {
+            panic!("expected a resolved generic argument");
+        };
+        evidence.retain(|proof| (proof.file == property.file && proof.span == span) == retain_local);
+        assert!(crate::semantic_intelligence::csharp::property_generic_argument(&incomplete, 0).is_none());
     }
-    assert!(crate::semantic_intelligence::csharp::property_generic_argument(&incomplete, 0).is_none());
 }
 
 fn resolved(compiler: &IRCompiler) -> Vec<CSharpResolvedClass> {
@@ -215,10 +137,10 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
         class Entity {} class Context : DbContext {
             public DbSet<Entity> Entities { get; set; }
             public DbSet<Missing> Unknown { get; set; }
-            public Other<Missing> Irrelevant { get; set; }
-        }
+            public Other<Missing> Irrelevant { get; set; } }
         namespace Foreign { class DbSet<T> {} class Context {
             public DbSet<Entity> ForeignEntities { get; set; }
+            public Microsoft.EntityFrameworkCore.DbSet<Entity> ExactTypeOnForeignOwner { get; set; }
         }}");
     let classes = resolved(&compiler);
     let claims = |plan: &Plan<String>| {
@@ -250,7 +172,7 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
     assert!(selected_properties.iter().all(|property| property.name != "Irrelevant"));
     assert!(!foreign.arguments[0].requested);
     assert!(matches!(foreign.arguments[0].resolution, crate::ir::csharp_resolution::CSharpResolution::Unresolved(_)));
-    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_type_resolutions, 5);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_type_resolutions, 7);
     let selected_roles = RoleDecisions::with_plan(&selected, embedded);
     assert!(selected_roles.iter().any(|class| {
         class.property_relationships(&class.native.raw_parts[0].file)
@@ -260,7 +182,7 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
         "../../dotnet_meta/semantic/native-type-reference.json"
     )).unwrap();
     let compile_plan = |package| Plan::compile(
-        [package], NonZeroUsize::new(2).unwrap(), NonZeroUsize::new(4).unwrap(),
+        [package], NonZeroUsize::new(2).unwrap(), NonZeroUsize::new(6).unwrap(),
         |claim| Some(claim.to_owned()),
     );
     let mut incompatible = package.clone();
@@ -282,7 +204,7 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
         atom: crate::semantic_intelligence::catalog::Atom::NativeArity(0),
         negated: false,
     }]);
-    assert!(compile_plan(out_of_bounds).is_err());
+    assert!(matches!(compile_plan(out_of_bounds), Err(crate::semantic_intelligence::catalog::Error::InvalidRule)));
     let mut equivalent = package.clone();
     let mut duplicate = equivalent.rules.iter().find(|rule| rule.descriptor == CLR_ENTITY_PROPERTY_SLOT).unwrap().clone();
     duplicate.id = "equivalent-property-rule".into();
@@ -296,21 +218,21 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
     }).collect::<Vec<_>>();
     assert_eq!(projections.len(), 1);
     assert_eq!(projections[0].origins.len(), 2);
-    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_rule_evaluations, 3);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_rule_evaluations, 2);
     for class in roles.iter() {
         assert_eq!(class.property_relationships("C:/repo/Irrelevant.cs").count(), 0);
         for projection in class.property_relationships(&class.native.raw_parts[0].file) {
             assert!(std::ptr::eq(projection, projections[0]));
         }
     }
-    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_rule_evaluations, 3);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_rule_evaluations, 2);
     let rule = package.rules.iter_mut().find(|rule| rule.descriptor == CLR_ENTITY_PROPERTY_SLOT).unwrap();
     rule.claim = r#"{"owner":"db_context","argument":1,"relation":"HasEntity"}"#.into();
     assert!(compile_plan(package.clone()).is_err());
     package.rules.retain(|rule| rule.descriptor != CLR_ENTITY_PROPERTY_SLOT);
     let removed = compile_plan(package).unwrap();
     assert!(claims(&removed).is_empty());
-    assert!(removed.property_demands().is_empty());
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_rule_evaluations, 2);
     #[cfg(feature = "angular")]
     {
         let root = tempfile::tempdir().unwrap();
@@ -327,7 +249,8 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
             plan: Some(std::sync::Arc::new(removed)),
             dependencies: vec![dependency],
         };
-        let (roles, _) = installed.decisions(&classes);
+        let (roles, removed_digest) = installed.decisions(&classes);
+        assert!(matches!(installed.pin().property_demand(), crate::ir::csharp_resolution::PropertyDemand::None));
         assert!(claims(roles.entity_property_plan.unwrap()).is_empty());
         assert!(roles.iter().any(|class| class.base() == Some(BaseRole::DbContext)));
         installed.plan = None;
@@ -337,6 +260,7 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
             "../../dotnet_meta/semantic/native-type-reference.json"
         )).unwrap()).unwrap()));
         let (roles, current_digest) = installed.decisions(&classes);
+        assert_ne!(removed_digest, current_digest);
         assert_eq!(claims(roles.entity_property_plan.unwrap()), claims(embedded));
         std::fs::write(witness, "retired").unwrap();
         let (roles, stale_digest) = installed.decisions(&classes);
@@ -344,16 +268,17 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
         assert_ne!(current_digest, stale_digest);
     }
 }
-
 #[test]
 fn issue_192_native_property_demand_preserves_qualified_alias_receivers() {
     use crate::ir::csharp_resolution::{PropertyDemand, resolve_compilation_units_for_properties};
     let compiler = compile("using Ef = Microsoft.EntityFrameworkCore;
+        using ClosedSet = Microsoft.EntityFrameworkCore.DbSet<Entity>;
         class Entity {}
         class Context : Ef.DbContext {
             public Ef . DbSet<Entity> AliasSet { get; set; }
             public global::Microsoft . EntityFrameworkCore . DbSet<Entity> QualifiedSet { get; set; }
             public global::Foreign.DbSet<Entity> ForeignSet { get; set; }
+            public ClosedSet AliasedClosedSet { get; set; }
         }");
     let units = [compiler.csharp_compilation_unit.clone().unwrap()];
     let plan = super::known_types::plan();
@@ -362,10 +287,20 @@ fn issue_192_native_property_demand_preserves_qualified_alias_receivers() {
     });
     let roles = RoleDecisions::with_plan(&classes, plan);
     let context = roles.iter().find(|role| role.native.owner == "Context").unwrap();
+    crate::work_observations_af_perf_002::reset();
     let claimed: Vec<_> = context.property_relationships(&context.native.raw_parts[0].file)
         .map(|projection| (projection.property.name.as_str(), projection.entity.qualified_name.as_str())).collect();
     assert_eq!(claimed, [("AliasSet", "Entity"), ("QualifiedSet", "Entity")]);
-    assert_eq!(context.native.properties.len(), 2);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_rule_evaluations, 2);
+    assert_eq!(context.native.properties.len(), 3);
+    let closed = context.native.properties.iter().find(|property| property.name == "AliasedClosedSet").unwrap();
+    assert_eq!(crate::semantic_intelligence::csharp::external_type_identity(&closed.type_resolution).unwrap().generic_arity, 1);
+    assert!(closed.arguments.is_empty());
+    let crate::ir::csharp_resolution::CSharpResolution::Resolved { evidence, .. } = &closed.type_resolution else {
+        panic!("closed alias must retain its resolution witnesses");
+    };
+    assert!(evidence.iter().any(|proof| proof.file == closed.file && proof.span == closed.type_span));
+    assert!(evidence.iter().any(|proof| proof.file == closed.file && proof.span.end_byte <= closed.owner_span.start_byte));
 }
 
 #[test]

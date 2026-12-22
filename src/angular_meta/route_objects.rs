@@ -36,6 +36,16 @@ fn root<'a>(authority: &'a TypeScriptAuthority, facet: &'a DeclarationFacet) -> 
     }
 }
 
+/// Enrolled route projection can be applicable without any decorated class
+/// in the source. Qualify the native root before requesting a plan.
+#[cfg(feature = "angular")]
+pub(crate) fn has_source_route_root(authority: &TypeScriptAuthority) -> bool {
+    authority.declaration_facets.iter().any(|facet| {
+        facet.initializer.as_ref().is_some_and(|value| matches!(value.value, ExpressionValue::Array(_)))
+            && root(authority, facet).is_some()
+    })
+}
+
 pub(super) fn qualified_root(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
     qualified_root_type(authority, facet).is_some()
 }
@@ -82,12 +92,12 @@ fn objects<'a>(
                 fields,
                 [
                     recipe.path,
-                    recipe.providers,
+                    super::route_providers::embedded_field(),
                     recipe.children,
-                    recipe.component,
-                    recipe.lazy_component,
-                    recipe.lazy_children,
-                    recipe.resolve,
+                    super::route_targets::embedded_field(crate::semantic_intelligence::catalog::RouteTargetRole::EagerComponent),
+                    super::route_targets::embedded_field(crate::semantic_intelligence::catalog::RouteTargetRole::LazyComponent),
+                    super::route_targets::embedded_field(crate::semantic_intelligence::catalog::RouteTargetRole::LazyChildren),
+                    super::route_resolvers::profile::embedded_field(),
                 ],
             );
         if opaque_field
@@ -190,24 +200,101 @@ pub(super) fn project(authority: &TypeScriptAuthority) -> Vec<RouteObject<'_>> {
 }
 
 #[cfg(feature = "angular")]
-pub(crate) fn uncovered_guard_fields(
+#[derive(Clone, Copy)]
+enum FieldDemandKind {
+    Ordinary,
+    Mapping,
+    Arrow,
+}
+
+#[cfg(feature = "angular")]
+impl FieldDemandKind {
+    fn covered(self, authority: &TypeScriptAuthority, generation: u32, field: &str) -> bool {
+        match self {
+            Self::Ordinary => authority.covers_acquisition(generation, &[field], &[]),
+            Self::Mapping => authority.covers_mapping_acquisition(generation, &[field]),
+            Self::Arrow => authority.covers_arrow_acquisition(generation, &[field]),
+        }
+    }
+}
+
+#[cfg(feature = "angular")]
+pub(super) struct RouteDemand {
+    slot: &'static str,
+    output: crate::semantic_intelligence::catalog::Output,
+    kind: FieldDemandKind,
+}
+
+#[cfg(feature = "angular")]
+#[derive(Default)]
+pub(crate) struct ProjectionFieldDemands {
+    pub(crate) ordinary: std::collections::BTreeSet<String>,
+    pub(crate) mapping: std::collections::BTreeSet<String>,
+    pub(crate) arrow: std::collections::BTreeSet<String>,
+}
+
+#[cfg(feature = "angular")]
+pub(super) fn uncovered_route_slots(
     authority: &TypeScriptAuthority,
     plan: &crate::semantic_intelligence::catalog::Plan<String>,
-) -> std::collections::BTreeSet<String> {
-    use crate::semantic_intelligence::catalog::RouteGuardRole;
+    enrolled: &super::class_role_authority::InstalledRouteProjection,
+) -> Vec<RouteDemand> {
+    use crate::semantic_intelligence::catalog::{Output, RouteGuardRole, RouteTargetRole, ROUTE_RESOLVER_SLOT};
     let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
-    let uncovered: std::collections::BTreeSet<_> = plan.guard_fields.iter()
-        .map(String::as_str)
-        .filter(|field| !authority.covers_acquisition(generation, &[*field], &[]))
-        .collect();
-    if uncovered.is_empty() {
-        return Default::default();
+    let mut demands = Vec::new();
+    let mut nominate = |slot: &'static str, output, kind: FieldDemandKind| {
+        if plan.route_fields(slot).any(|field| !kind.covered(authority, generation, field)) {
+            demands.push(RouteDemand { slot, output, kind });
+        }
+    };
+    if enrolled.guards_enrolled {
+        for role in RouteGuardRole::ALL {
+            nominate(role.slot(), Output::RouteGuardMembership(role), FieldDemandKind::Ordinary);
+        }
     }
+    if enrolled.resolvers_enrolled {
+        nominate(ROUTE_RESOLVER_SLOT, Output::RouteResolverMembership, FieldDemandKind::Mapping);
+    }
+    for role in RouteTargetRole::ALL {
+        let applicable = if role == RouteTargetRole::LazyChildren { enrolled.children_enrolled } else { enrolled.components_enrolled };
+        if applicable {
+            let kind = if role == RouteTargetRole::EagerComponent { FieldDemandKind::Ordinary } else { FieldDemandKind::Arrow };
+            nominate(role.slot(), Output::RouteTargetMembership(role), kind);
+        }
+    }
+    demands
+}
+
+#[cfg(feature = "angular")]
+pub(super) fn resolve_uncovered_route_fields(
+    authority: &TypeScriptAuthority,
+    plan: &crate::semantic_intelligence::catalog::Plan<String>,
+    demands: &[RouteDemand],
+    result: &mut ProjectionFieldDemands,
+) {
+    if demands.is_empty() {
+        return;
+    }
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| counts.route_demand_root_passes += 1);
+    let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+    let (package, _) = super::bootstrap_references::route_type();
     let roots: std::collections::BTreeSet<_> = authority.declaration_facets.iter()
         .filter_map(|facet| root(authority, facet)).collect();
-    roots.into_iter().flat_map(|route_type| {
-        super::route_guards::resolve_recipes(authority, route_type, plan, &RouteGuardRole::ALL)
-    }).filter_map(|(field, _)| uncovered.contains(field).then(|| field.to_owned())).collect()
+    for route_type in roots {
+        let mut applicability = crate::semantic_intelligence::typescript::package_applicability(authority, route_type, package);
+        for demand in demands {
+            let Some(field) = super::route_field_profile::selected_field_with(plan, demand.slot, demand.output, &mut applicability) else { continue };
+            if demand.kind.covered(authority, generation, field) {
+                continue;
+            }
+            match demand.kind {
+                FieldDemandKind::Ordinary => &mut result.ordinary,
+                FieldDemandKind::Mapping => &mut result.mapping,
+                FieldDemandKind::Arrow => &mut result.arrow,
+            }.insert(field.to_owned());
+        }
+    }
 }
 
 /// The ordinary compilation consumes one set of source-owned route objects.
@@ -233,7 +320,7 @@ pub(crate) fn compile_routes(
     authority: &TypeScriptAuthority,
     routing_enabled: bool,
     needs_ownership: bool,
-    guards: Option<&super::class_role_authority::InstalledProjection>,
+    installed: Option<&super::class_role_authority::InstalledRouteProjection>,
 ) -> CompilationRoutes {
     let routes = project(authority);
     let mut result = CompilationRoutes::default();
@@ -242,31 +329,48 @@ pub(crate) fn compile_routes(
             result.eager_owned = super::route_components::owned_objects(&routes);
             result.lazy_owned = super::route_lazy_components::owned_objects(&routes);
             result.children_owned = super::route_load_children::owned_objects(&routes);
-            if guards.is_none() {
+            if installed.is_none_or(|routes| !routes.guards_enrolled) {
                 super::route_guards::record_ownership(&routes, &mut result);
             }
             result.resolver_owned = super::route_resolvers::owned_objects(&routes);
         }
-        let resolver = super::route_resolvers::project_selected(authority, &routes);
+        use crate::semantic_intelligence::catalog::RouteTargetRole;
+        let plans = route_plans(authority, installed);
+        let resolver = plans.resolvers.map_or_else(Default::default, |plan| {
+            super::route_resolvers::project_selected_with_plan(authority, &routes, plan)
+        });
         result.routing_edges = resolver.edges;
         result.registrations = Some(resolver.registrations);
-        if let Some(plan) = guard_plan(authority, guards) {
+        if let Some(plan) = plans.guards {
             result.routing_edges.extend(super::route_guards::project_selected(authority, &routes, plan));
         }
-        result.routing_edges.extend(super::route_load_children::project_selected(authority, &routes));
-        result.routing_edges.extend(super::route_components::project_selected(authority, &routes));
-        result.routing_edges.extend(super::route_lazy_components::project_selected(authority, &routes));
+        let targets: Vec<_> = [(RouteTargetRole::LazyChildren, plans.children), (RouteTargetRole::EagerComponent, plans.components), (RouteTargetRole::LazyComponent, plans.components)]
+            .into_iter().filter_map(|(role, plan)| Some((role, plan?))).collect();
+        result.routing_edges.extend(super::route_targets::project_targets(authority, &routes, &targets));
     }
     result.provider_edges = super::route_providers::project_selected(authority, &routes);
     result
 }
 
 #[cfg(feature = "angular")]
-fn guard_plan<'a>(authority: &TypeScriptAuthority, guards: Option<&'a super::class_role_authority::InstalledProjection>) -> Option<&'a crate::semantic_intelligence::catalog::Plan<String>> {
-    match guards {
-        Some(installed) => installed.current_for(authority),
-        None => Some(guard_profile::plan()),
-    }
+type RoutePlan<'a> = Option<&'a crate::semantic_intelligence::catalog::Plan<String>>;
+
+#[cfg(feature = "angular")]
+struct RoutePlans<'a> {
+    guards: RoutePlan<'a>,
+    resolvers: RoutePlan<'a>,
+    components: RoutePlan<'a>,
+    children: RoutePlan<'a>,
+}
+
+#[cfg(feature = "angular")]
+fn route_plans<'a>(authority: &TypeScriptAuthority, installed: Option<&'a super::class_role_authority::InstalledRouteProjection>) -> RoutePlans<'a> {
+    let current = installed.and_then(|routes| routes.current_for(authority));
+    let guards = if installed.is_some_and(|routes| routes.guards_enrolled) { current } else { Some(guard_profile::plan()) };
+    let resolvers = if installed.is_some_and(|routes| routes.resolvers_enrolled) { current } else { Some(super::route_resolvers::profile::plan()) };
+    let components = if installed.is_some_and(|routes| routes.components_enrolled) { current } else { Some(super::route_targets::plan()) };
+    let children = if installed.is_some_and(|routes| routes.children_enrolled) { current } else { Some(super::route_targets::plan()) };
+    RoutePlans { guards, resolvers, components, children }
 }
 
 /// Admission can request one relationship family or several. Lazily share
@@ -275,16 +379,17 @@ fn guard_plan<'a>(authority: &TypeScriptAuthority, guards: Option<&'a super::cla
 pub(crate) struct RouteReplay<'a> {
     authority: &'a TypeScriptAuthority,
     routes: std::cell::OnceCell<Vec<RouteObject<'a>>>,
-    guards: Option<&'a crate::semantic_intelligence::catalog::Plan<String>>,
+    plans: RoutePlans<'a>,
 }
 
 #[cfg(feature = "angular")]
 impl<'a> RouteReplay<'a> {
-    pub(crate) fn new(authority: &'a TypeScriptAuthority, guards: Option<&'a super::class_role_authority::InstalledProjection>) -> Self {
+    pub(crate) fn new(authority: &'a TypeScriptAuthority, installed: Option<&'a super::class_role_authority::InstalledRouteProjection>) -> Self {
+        let plans = route_plans(authority, installed);
         Self {
             authority,
             routes: std::cell::OnceCell::new(),
-            guards: guard_plan(authority, guards),
+            plans,
         }
     }
 
@@ -293,31 +398,40 @@ impl<'a> RouteReplay<'a> {
     }
 
     pub(crate) fn resolvers(&self) -> super::route_resolvers::ResolverProjection {
-        super::route_resolvers::project_selected(self.authority, self.routes())
+        self.plans.resolvers.map_or_else(Default::default, |plan| {
+            super::route_resolvers::project_selected_with_plan(self.authority, self.routes(), plan)
+        })
     }
 
     pub(crate) fn guards(&self, relation: SemanticRelation) -> Vec<SemanticEdge> {
-        self.guards.map_or_else(Vec::new, |plan| {
+        self.plans.guards.map_or_else(Vec::new, |plan| {
             super::route_guards::project_relation(self.authority, self.routes(), relation, plan)
         })
     }
 
     pub(crate) fn all_guards(&self) -> Vec<SemanticEdge> {
-        self.guards.map_or_else(Vec::new, |plan| {
+        self.plans.guards.map_or_else(Vec::new, |plan| {
             super::route_guards::project_selected(self.authority, self.routes(), plan)
         })
     }
 
     pub(crate) fn children(&self) -> Vec<SemanticEdge> {
-        super::route_load_children::project_selected(self.authority, self.routes())
+        self.plans.children.map_or_else(Vec::new, |plan| super::route_targets::project_selected(self.authority, self.routes(), crate::semantic_intelligence::catalog::RouteTargetRole::LazyChildren, plan))
     }
 
     pub(crate) fn eager(&self) -> Vec<SemanticEdge> {
-        super::route_components::project_selected(self.authority, self.routes())
+        self.plans.components.map_or_else(Vec::new, |plan| super::route_targets::project_selected(self.authority, self.routes(), crate::semantic_intelligence::catalog::RouteTargetRole::EagerComponent, plan))
     }
 
     pub(crate) fn lazy(&self) -> Vec<SemanticEdge> {
-        super::route_lazy_components::project_selected(self.authority, self.routes())
+        self.plans.components.map_or_else(Vec::new, |plan| super::route_targets::project_selected(self.authority, self.routes(), crate::semantic_intelligence::catalog::RouteTargetRole::LazyComponent, plan))
+    }
+
+    pub(crate) fn all_components(&self) -> Vec<SemanticEdge> {
+        use crate::semantic_intelligence::catalog::RouteTargetRole;
+        self.plans.components.map_or_else(Vec::new, |plan| {
+            super::route_targets::project_targets(self.authority, self.routes(), &[(RouteTargetRole::EagerComponent, plan), (RouteTargetRole::LazyComponent, plan)])
+        })
     }
 
     pub(crate) fn providers(&self) -> Vec<SemanticEdge> {

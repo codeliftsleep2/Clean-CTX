@@ -229,20 +229,20 @@ impl RouteShape {
         kinds_owned: &[((usize, usize), &'static str)],
     ) -> Vec<crate::layers::meta::semantic::SemanticEdge> {
         self.to_semantic_edges_resolver_ownership(
-            owned,
-            lazy_owned,
-            children_owned,
+            Some(owned),
+            Some(lazy_owned),
+            Some(children_owned),
             Some((guard_owned, kinds_owned)),
-            &[],
+            Some(&[]),
         )
     }
     pub(crate) fn to_semantic_edges_resolver_ownership(
         &self,
-        owned: &[(usize, usize)],
-        lazy_owned: &[(usize, usize)],
-        children_owned: &[(usize, usize)],
+        owned: Option<&[(usize, usize)]>,
+        lazy_owned: Option<&[(usize, usize)]>,
+        children_owned: Option<&[(usize, usize)]>,
         written_guards: Option<WrittenGuardOwnership<'_>>,
-        resolver_owned: &[(usize, usize)],
+        resolver_owned: Option<&[(usize, usize)]>,
     ) -> Vec<crate::layers::meta::semantic::SemanticEdge> {
         use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 
@@ -252,7 +252,7 @@ impl RouteShape {
 
             // Route → RouteMapsTo → Component
             if let Some(ref comp) = route.component
-                && !owned.contains(&route.eager_object_span)
+                && owned.is_some_and(|owned| !owned.contains(&route.eager_object_span))
             {
                 edges.push(SemanticEdge {
                     relation: fields::fields().component_relation,
@@ -264,7 +264,7 @@ impl RouteShape {
             }
 
             if let Some(target) = &route.resolved_load_component
-                && !lazy_owned.contains(&route.eager_object_span)
+                && lazy_owned.is_some_and(|owned| !owned.contains(&route.eager_object_span))
             {
                 edges.push(SemanticEdge {
                     relation: fields::fields().component_relation,
@@ -276,7 +276,7 @@ impl RouteShape {
             }
 
             if let Some(target) = &route.resolved_load_children
-                && !children_owned.contains(&route.eager_object_span)
+                && children_owned.is_some_and(|owned| !owned.contains(&route.eager_object_span))
             {
                 edges.push(SemanticEdge {
                     relation: fields::fields().children_relation,
@@ -313,7 +313,7 @@ impl RouteShape {
             for resolver in route
                 .resolvers
                 .iter()
-                .filter(|_| !resolver_owned.contains(&route.eager_object_span))
+                .filter(|_| resolver_owned.is_some_and(|owned| !owned.contains(&route.eager_object_span)))
             {
                 edges.push(SemanticEdge {
                     relation: fields::fields().resolver_relation,

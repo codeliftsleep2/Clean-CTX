@@ -176,9 +176,11 @@ fn profile() -> &'static Profile {
             module: legacy_definition.module.expect("required NgRx Action package"),
             discriminant: legacy_definition.discriminant.expect("required action discriminant"),
         };
+        let written_effect = written[&Role::Effect].0;
         let mut dispatch_options = rows
             .iter()
-            .find_map(|(_, definition)| definition.effect_options.as_ref())
+            .find(|(name, _)| *name == written_effect)
+            .and_then(|(_, definition)| definition.effect_options.as_ref())
             .expect("required NgRx effect options")
             .iter()
             .filter_map(|(name, option)| (*option == EffectOption::DispatchEnabled).then_some(*name));
@@ -288,8 +290,10 @@ pub(super) fn feature_name_property() -> &'static str {
 }
 
 #[cfg(feature = "angular")]
-pub(super) fn effect_option(name: &str) -> Option<EffectOption> {
-    profile().definitions[written_identity(Role::Effect)]
+pub(super) fn effect_option(factory: &str, name: &str) -> Option<EffectOption> {
+    profile()
+        .definitions
+        .get(factory)?
         .effect_options
         .as_ref()?
         .get(name)

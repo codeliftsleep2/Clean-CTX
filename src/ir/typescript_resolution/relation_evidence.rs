@@ -14,20 +14,20 @@ impl TypeScriptAuthority {
         registrations: Option<&crate::layers::meta::resolver_registrations::ResolverRegistrations>,
         required: bool,
     ) -> bool {
-        self.admits_projection_with_guards(
+        self.admits_projection_with_routes(
             edges, registrations, required,
             #[cfg(feature = "angular")]
             None,
         )
     }
 
-    pub(crate) fn admits_projection_with_guards(
+    pub(crate) fn admits_projection_with_routes(
         &self,
         edges: &[SemanticEdge],
         registrations: Option<&crate::layers::meta::resolver_registrations::ResolverRegistrations>,
         required: bool,
         #[cfg(feature = "angular")]
-        guards: Option<&crate::angular_meta::class_role_authority::InstalledProjection>,
+        installed: Option<&crate::angular_meta::class_role_authority::InstalledRouteProjection>,
     ) -> bool {
         if required && registrations.is_none() {
             return false;
@@ -41,15 +41,40 @@ impl TypeScriptAuthority {
         // One synchronous admission owns this lazy projection. Never retained
         // across calls, source changes, publication or snapshot lifecycles.
         #[cfg(feature = "angular")]
-        let route_replay = crate::angular_meta::route_objects::RouteReplay::new(self, guards);
+        let route_replay = crate::angular_meta::route_objects::RouteReplay::new(self, installed);
         #[cfg(feature = "angular")]
-        let guard_enrolled = guards.is_some();
+        let guard_enrolled = installed.is_some_and(|routes| routes.guards_enrolled);
+        #[cfg(feature = "angular")]
+        let resolver_enrolled = installed.is_some_and(|routes| routes.resolvers_enrolled);
+        #[cfg(feature = "angular")]
+        let component_enrolled = installed.is_some_and(|routes| routes.components_enrolled);
+        #[cfg(feature = "angular")]
+        let children_enrolled = installed.is_some_and(|routes| routes.children_enrolled);
         #[cfg(not(feature = "angular"))]
         let guard_enrolled = false;
+        #[cfg(not(feature = "angular"))]
+        let resolver_enrolled = false;
+        #[cfg(not(feature = "angular"))]
+        let component_enrolled = false;
+        #[cfg(not(feature = "angular"))]
+        let children_enrolled = false;
         #[cfg(feature = "angular")]
         let complete_guards = required && guard_enrolled;
         #[cfg(feature = "angular")]
         if complete_guards && !crate::angular_meta::route_guards::admits_complete(&route_replay.all_guards(), edges) {
+            return false;
+        }
+        #[cfg(feature = "angular")]
+        let complete_components = required && component_enrolled;
+        #[cfg(feature = "angular")]
+        let complete_children = required && children_enrolled;
+        #[cfg(feature = "angular")]
+        if complete_components {
+            let projected = route_replay.all_components();
+            if !crate::layers::meta::semantic::admits_complete_relation(&projected, edges, crate::layers::meta::semantic::SemanticRelation::RouteMapsTo) { return false; }
+        }
+        #[cfg(feature = "angular")]
+        if complete_children && !crate::layers::meta::semantic::admits_complete_relation(&route_replay.children(), edges, crate::layers::meta::semantic::SemanticRelation::LoadsChildren) {
             return false;
         }
         #[cfg(feature = "angular")]
@@ -105,7 +130,7 @@ impl TypeScriptAuthority {
         };
         let admitted = edges.iter().all(|edge| {
             if edge.relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy
-                && (edge.subject.canonical.is_some() || edge.object.canonical.is_some())
+                && (resolver_enrolled || edge.subject.canonical.is_some() || edge.object.canonical.is_some())
             {
                 #[cfg(feature = "angular")]
                 {
@@ -113,7 +138,7 @@ impl TypeScriptAuthority {
                         let projected = resolver_projection.get_or_insert_with(|| route_replay.resolvers());
                         let demanded = edges.iter().filter(|candidate| {
                             candidate.relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy
-                                && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
+                                && (resolver_enrolled || candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
                         });
                         crate::layers::meta::semantic::admits_exact_subset(&projected.edges, demanded)
                     });
@@ -149,14 +174,15 @@ impl TypeScriptAuthority {
                 }
             }
             if edge.relation == crate::layers::meta::semantic::SemanticRelation::LoadsChildren
-                && (edge.subject.canonical.is_some() || edge.object.canonical.is_some())
+                && (children_enrolled || edge.subject.canonical.is_some() || edge.object.canonical.is_some())
             {
                 #[cfg(feature = "angular")]
                 {
+                    if complete_children { return true; }
                     return *admitted_children.get_or_insert_with(|| {
                         let demanded = edges.iter().filter(|candidate| {
                             candidate.relation == edge.relation
-                                && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
+                                && (children_enrolled || candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
                         });
                         crate::layers::meta::semantic::admits_exact_subset(&route_replay.children(), demanded)
                     });
@@ -167,17 +193,18 @@ impl TypeScriptAuthority {
                 }
             }
             if edge.relation == crate::layers::meta::semantic::SemanticRelation::RouteMapsTo
-                && (edge.subject.canonical.is_some() || edge.object.canonical.is_some())
+                && (component_enrolled || edge.subject.canonical.is_some() || edge.object.canonical.is_some())
             {
                 #[cfg(feature = "angular")]
                 {
                     use crate::layers::meta::semantic::{admits_exact_subset, exact_edge_key};
+                    if complete_components { return true; }
                     return *admitted_components.get_or_insert_with(|| {
                         let eager = route_replay.eager();
                         let eager_keys: std::collections::HashSet<_> = eager.iter().map(exact_edge_key).collect();
                         let mut remaining = edges.iter().filter(|candidate| {
                             candidate.relation == edge.relation
-                                && (candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
+                                && (component_enrolled || candidate.subject.canonical.is_some() || candidate.object.canonical.is_some())
                                 && (candidate.call_evidence.is_some() || !eager_keys.contains(&exact_edge_key(candidate)))
                         }).peekable();
                         remaining.peek().is_none() || admits_exact_subset(&route_replay.lazy(), remaining)

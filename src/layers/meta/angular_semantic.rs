@@ -265,27 +265,27 @@ pub(super) fn extract_non_testing_edges(
             extracted_route.as_ref()
         }
     };
-    let guards = evidence.installed_roles.and_then(|roles| roles.guards.as_ref());
+    let installed_routes = evidence.installed_roles.and_then(|roles| roles.routes.as_ref());
     #[cfg(feature = "typescript")]
     let routes = evidence.typescript_authority.map_or_else(Default::default, |authority| {
         crate::angular_meta::route_objects::compile_routes(
             authority,
             routing_enabled,
             routing_shape.is_some(),
-            guards,
+            installed_routes,
         )
     });
     if routing_enabled && let Some(shape) = routing_shape {
         #[cfg(feature = "typescript")]
         edges.extend(shape.to_semantic_edges_resolver_ownership(
-            &routes.eager_owned,
-            &routes.lazy_owned,
-            &routes.children_owned,
-            guards.is_none().then_some((routes.guard_owned.as_slice(), routes.kinds_owned.as_slice())),
-            &routes.resolver_owned,
+            installed_routes.is_none_or(|routes| !routes.components_enrolled).then_some(routes.eager_owned.as_slice()),
+            installed_routes.is_none_or(|routes| !routes.components_enrolled).then_some(routes.lazy_owned.as_slice()),
+            installed_routes.is_none_or(|routes| !routes.children_enrolled).then_some(routes.children_owned.as_slice()),
+            installed_routes.is_none_or(|routes| !routes.guards_enrolled).then_some((routes.guard_owned.as_slice(), routes.kinds_owned.as_slice())),
+            installed_routes.is_none_or(|routes| !routes.resolvers_enrolled).then_some(routes.resolver_owned.as_slice()),
         ));
         #[cfg(not(feature = "typescript"))]
-        edges.extend(shape.to_semantic_edges_resolver_ownership(&[], &[], &[], Some((&[], &[])), &[]));
+        edges.extend(shape.to_semantic_edges_resolver_ownership(Some(&[]), Some(&[]), Some(&[]), Some((&[], &[])), Some(&[])));
     }
 
     #[cfg(feature = "typescript")]

@@ -381,7 +381,7 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
                                     #[cfg(feature = "typescript")]
                                     typescript_authority: authority.typescript_authority.clone(),
                                     #[cfg(feature = "angular")]
-                                    angular_guard_projection: authority.angular_guard_projection.clone(),
+                                    angular_route_projection: authority.angular_route_projection.clone(),
                                     resolver_registrations: authority
                                         .resolver_registrations
                                         .clone(),

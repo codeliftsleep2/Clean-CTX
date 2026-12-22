@@ -35,6 +35,18 @@ pub(crate) struct DemandedOccurrence {
 pub(crate) type DemandedSelection<'a> =
     Result<&'a DemandedOccurrence, crate::semantic_intelligence::Refusal>;
 
+#[cfg(feature = "angular")]
+pub(crate) type DemandedSpanSelections<'a> =
+    std::collections::HashMap<(usize, usize), DemandedSelection<'a>>;
+
+fn record_demanded_occurrence<'a>(selection: &mut DemandedSelection<'a>, site: &'a DemandedOccurrence) {
+    use crate::semantic_intelligence::Refusal;
+    *selection = match selection {
+        Err(Refusal::MissingProof) => Ok(site),
+        _ => Err(Refusal::CompetingProof),
+    };
+}
+
 impl TypeScriptAuthority {
     pub(crate) fn demanded_at(
         &self,
@@ -133,15 +145,43 @@ impl TypeScriptAuthority {
             }
             for (index, &span) in spans.iter().enumerate() {
                 if span.0 < span.1 && span == (site.start, site.end) {
-                    results[index] = if matches!(results[index], Err(Refusal::MissingProof)) {
-                        Ok(site)
-                    } else {
-                        Err(Refusal::CompetingProof)
-                    };
+                    record_demanded_occurrence(&mut results[index], site);
                 }
             }
         }
         Ok(results)
+    }
+
+    /// Dynamic, operation-local selection for a set of already nominated spans.
+    /// Compatible repeated demands share one read; duplicate evidence refuses.
+    #[cfg(feature = "angular")]
+    pub(crate) fn select_demanded_spans(
+        &self,
+        source: &Path,
+        hash: &str,
+        spans: impl IntoIterator<Item = (usize, usize)>,
+    ) -> Result<DemandedSpanSelections<'_>, crate::semantic_intelligence::Refusal> {
+        use crate::semantic_intelligence::Refusal;
+        self.check_demanded_scope(source, hash)?;
+        let mut selected: std::collections::HashMap<_, _> = spans.into_iter()
+            .filter(|(start, end)| start < end)
+            .map(|span| (span, Err(Refusal::MissingProof)))
+            .collect();
+        if selected.is_empty() {
+            return Ok(selected);
+        }
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.typescript_demanded_selection_scans += 1);
+        for site in &self.demanded_occurrences {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|counts| counts.typescript_demanded_selection_visits += 1);
+            if site.source == source && site.source_hash == hash
+                && let Some(selection) = selected.get_mut(&(site.start, site.end))
+            {
+                record_demanded_occurrence(selection, site);
+            }
+        }
+        Ok(selected)
     }
 
     fn check_demanded_scope(
@@ -241,16 +281,21 @@ impl TypeScriptAuthority {
         start: usize,
         end: usize,
     ) -> Option<&DeclarationId> {
-        for mapping in self
-            .resolve_mappings
-            .iter()
-            .filter(|p| p.source == source && p.value == (start, end))
-        {
-            self.resolve_mapping_at(mapping.pair)?;
-        }
+        self.admit_mapping_joins(source, (start, end))?;
         match self.demanded_at(source, hash, start, end)? {
             DemandedValue::Reference(Resolution::Resolved(id)) => Some(id),
             _ => None,
         }
+    }
+
+    pub(super) fn admit_mapping_joins(&self, source: &Path, span: (usize, usize)) -> Option<()> {
+        for mapping in self
+            .resolve_mappings
+            .iter()
+            .filter(|p| p.source == source && p.value == span)
+        {
+            self.resolve_mapping_at(mapping.pair)?;
+        }
+        Some(())
     }
 }

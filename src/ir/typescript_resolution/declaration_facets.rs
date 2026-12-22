@@ -52,6 +52,8 @@ mod objects;
 mod resolve_mappings;
 pub(crate) use invocations::InvocationFacet;
 pub(crate) use resolve_mappings::ResolveMapping;
+#[cfg(feature = "angular")]
+pub(crate) use resolve_mappings::MappingReplay;
 
 struct Demand<'a> {
     resolver: &'a mut Resolver,
@@ -59,6 +61,8 @@ struct Demand<'a> {
     facets: BTreeMap<DeclarationId, DeclarationFacet>,
     packages: Vec<super::package_evidence::PackageExportEvidence>,
     fields: BTreeSet<String>,
+    mapping_fields: BTreeSet<String>,
+    arrow_fields: BTreeSet<String>,
     source_hashes: BTreeMap<std::path::PathBuf, String>,
     occurrences: BTreeMap<(std::path::PathBuf, usize, usize), DemandedOccurrence>,
     invocations: Vec<InvocationFacet>,
@@ -80,10 +84,11 @@ pub(super) fn capture(
     resolver: &mut Resolver,
     request: &Path,
     declarations: &[DeclarationId],
-    fields: &[&str],
+    field_demands: (&[&str], &[&str], &[&str]),
     parameters: &[super::constructor_parameters::ConstructorParameter],
     selected_calls: &[(usize, usize)],
 ) -> CaptureResult {
+    let (fields, mapping_fields, arrow_fields) = field_demands;
     resolver.in_source_project(request, |resolver| {
         let mut demand = Demand {
             resolver,
@@ -97,6 +102,8 @@ pub(super) fn capture(
             mappings: Vec::new(),
             invocation_sites: BTreeSet::new(),
             fields: fields.iter().map(|field| (*field).to_string()).collect(),
+            mapping_fields: mapping_fields.iter().map(|field| (*field).to_string()).collect(),
+            arrow_fields: arrow_fields.iter().map(|field| (*field).to_string()).collect(),
         };
         // Source-owned decorated classes are the demand roots. Dependencies are
         // visited only through their decorator arguments and array references.
@@ -125,7 +132,7 @@ pub(super) fn capture(
                                     demand.resolver,
                                     request,
                                     value,
-                                ) || selected_merge_initializer(
+                                ) || invocations::selected_merge_initializer(
                                     demand.resolver,
                                     request,
                                     value,
@@ -171,32 +178,6 @@ pub(super) fn capture(
             demand.mappings,
         )
     })
-}
-
-fn selected_merge_initializer(
-    resolver: &mut super::Resolver,
-    file: &Path,
-    value: tree_sitter::Node<'_>,
-    selected: &[(usize, usize)],
-) -> bool {
-    if !direct_call(value) {
-        return false;
-    }
-    let Some(callee) = value.child_by_field_name("function") else {
-        return false;
-    };
-    let key = (callee.start_byte(), callee.end_byte());
-    if !selected.contains(&key) {
-        return false;
-    }
-    let Some(source) = resolver.host.read(file) else {
-        return false;
-    };
-    let Ok(span) = crate::ir::invocation_evidence::SourceSpan::new(key.0, key.1) else {
-        return false;
-    };
-    matches!(resolver.value_reference_for_invocation(file, &source, span),
-        Some(Resolution::Resolved(api)) if api.name == "mergeApplicationConfig")
 }
 
 fn direct_call(node: tree_sitter::Node<'_>) -> bool {

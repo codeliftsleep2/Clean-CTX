@@ -219,3 +219,35 @@ fn issue_162_route_component_controls_target_refusals_and_spread_compatibility()
         "historical row remains; not canonical spread evaluation"
     );
 }
+
+#[test]
+fn issue_192_route_provider_field_uses_compiled_membership_and_native_registration() {
+    use crate::semantic_intelligence::catalog::Plan;
+    use std::num::NonZeroUsize;
+    let (root, _) = setup("");
+    let file = root.path().join("routes.ts");
+    let roots = [root.path().to_path_buf()];
+    let source = format!("{PREFIX} export const routes:Routes=[{{path:'selected',component:A,serviceProviders:[Token]}},{{path:'duplicate',serviceProviders:[Token],serviceProviders:[Token]}}];");
+    std::fs::write(&file, &source).unwrap();
+    let mut fields = crate::angular_meta::module_metadata::declaration_fields().to_vec();
+    fields.push("serviceProviders");
+    let native = TypeScriptAuthority::capture_with_declaration_fields(&file, &source, &roots, None, &fields);
+    assert!(native.capture_current);
+    assert!(crate::angular_meta::route_providers::project(&native).is_empty());
+    let mut package = crate::angular_meta::route_providers::reference_package();
+    let compile = |package| Plan::compile([package], NonZeroUsize::MIN, NonZeroUsize::MIN, |claim| Some(claim.to_owned())).unwrap();
+    let old = compile(package.clone());
+    package.revision = 2;
+    package.descriptors[0].revision = 2;
+    package.rules[0].descriptor_revision = 2;
+    package.rules[0].claim = "serviceProviders".into();
+    let changed = compile(package);
+    let projection = crate::angular_meta::route_providers::project_with_plan(&native, &changed);
+    let registrations: Vec<_> = projection.iter().filter(|edge| edge.relation == SemanticRelation::RegistersProvider).collect();
+    assert_eq!(registrations.len(), 1);
+    assert_eq!(registrations[0].subject.name, "selected");
+    assert_eq!(registrations[0].object.name, "Token");
+    assert!(matches!(registrations[0].subject.canonical, Some(CanonicalEndpoint::RouteOccurrence { .. })));
+    assert!(crate::angular_meta::route_providers::project_with_plan(&native, &old).is_empty());
+    assert_eq!(project(&native).len(), 1);
+}

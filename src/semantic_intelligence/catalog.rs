@@ -2,6 +2,8 @@
 //! evidence and never opens the durable store.
 mod compile;
 mod model;
+#[cfg(all(test, any(feature = "angular", feature = "csharp")))]
+pub(crate) use model::Condition;
 #[cfg(all(feature = "angular", feature = "java"))]
 #[path = "catalog/shadow_java_descriptor.rs"]
 mod java_descriptor;
@@ -19,12 +21,12 @@ use crate::semantic_intelligence::{
 };
 pub(crate) use model::{Atom, CLR_ATTRIBUTE_SLOT, CLR_BASE_SLOT, CLR_ENTITY_PROPERTY_SLOT, CLR_WRITTEN_INVOCATION_SLOT, MEMBER_RELATIONSHIP_SLOT, MemberRecipe, Output, Package};
 #[cfg(feature = "angular")]
-pub(crate) use model::RouteGuardRole;
+pub(crate) use model::{RouteGuardRole, RouteTargetRole, ROUTE_RESOLVER_SLOT, ROUTE_PROVIDER_SLOT};
 #[cfg(feature = "csharp")]
 pub(crate) use model::{AttributeRole, BaseRole, CLR_TYPE_AUTHORITY, CLR_WRITTEN_AUTHORITY, PropertyRecipe};
 #[cfg(feature = "csharp")]
 pub(crate) use model::WrittenGenericRecipe;
-#[cfg(any(test, all(feature = "angular", feature = "spring_boot")))]
+#[cfg(any(test, feature = "angular"))]
 pub(crate) use model::{Cardinality, Definition, Descriptor, Endpoint};
 #[cfg(all(feature = "angular", feature = "spring_boot"))]
 pub(crate) use model::HttpRoutePolicy;
@@ -70,7 +72,7 @@ struct ProjectionDefinitions {
     recipes: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     targets: BTreeMap<String, crate::layers::meta::http::EndpointRecipeTarget>,
     members: BTreeMap<String, MemberRecipe>,
-    guard_fields: BTreeSet<String>,
+    route_fields: BTreeMap<String, BTreeSet<String>>,
     jvm_roles: BTreeMap<String, crate::spring_meta::annotations::JvmRoleRecipe>,
 }
 
@@ -91,7 +93,7 @@ pub(crate) struct Plan<Claim> {
     #[cfg(feature = "angular")]
     pub(crate) role_fields: BTreeSet<String>,
     #[cfg(feature = "angular")]
-    pub(crate) guard_fields: BTreeSet<String>,
+    route_fields: BTreeMap<String, BTreeSet<String>>,
     #[cfg(feature = "angular")]
     http_recipes: BTreeMap<String, crate::layers::meta::http::RequestRecipe>,
     #[cfg(feature = "angular")]
@@ -204,7 +206,7 @@ impl<Claim: Eq> Plan<Claim> {
             )?;
         }
         if outputs.values().any(|output| match output {
-            Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::JvmAnnotationClassification(_) => false,
+            Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_) | Output::JvmAnnotationClassification(_) => false,
             Output::HttpConsumerToEndpoint(http) => {
                 !http_domains.contains_key(&http.domain_revision)
             }
@@ -272,7 +274,7 @@ impl<Claim: Eq> Plan<Claim> {
             #[cfg(feature = "angular")]
             role_fields,
             #[cfg(feature = "angular")]
-            guard_fields: endpoints.guard_fields,
+            route_fields: endpoints.route_fields,
             #[cfg(feature = "angular")]
             http_recipes,
             #[cfg(feature = "angular")]
@@ -425,6 +427,11 @@ impl<Claim: Eq> Plan<Claim> {
     #[cfg(feature = "csharp")]
     pub(crate) fn written_generic_recipe(&self, claim: &str) -> Option<&WrittenGenericRecipe> {
         self.written_generic_recipes.get(claim)
+    }
+
+    #[cfg(feature = "csharp")]
+    pub(crate) fn has_written_generic_recipes(&self) -> bool {
+        !self.written_generic_recipes.is_empty()
     }
 
     #[cfg(feature = "csharp")]

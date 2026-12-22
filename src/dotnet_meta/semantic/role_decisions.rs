@@ -70,7 +70,9 @@ pub(crate) fn embedded_property_demand() -> PropertyDemand<'static> {
 }
 
 fn property_demand(plan: Option<&Plan<String>>) -> PropertyDemand<'_> {
-    plan.map_or(PropertyDemand::None, |plan| PropertyDemand::Selected(plan.property_demands()))
+    plan.map(Plan::property_demands)
+        .filter(|demands| !demands.is_empty())
+        .map_or(PropertyDemand::None, PropertyDemand::Selected)
 }
 
 #[cfg(feature = "angular")]
@@ -249,13 +251,27 @@ impl<'a> ClassRoleDecision<'a> {
         &'b self,
         file: &'b str,
     ) -> impl Iterator<Item = &'b PropertyProjection<'a>> + 'b {
-        self.property_plan.filter(|_| !self.native.properties.is_empty()).into_iter().flat_map(move |plan| {
+        self.property_plan
+            .filter(|plan| {
+                !plan.property_demands().is_empty()
+                    && !self.native.properties.is_empty()
+                    && (self.properties.get().is_some()
+                        || self.native.files.iter().any(|owner| owner == file))
+                    && self.base() == Some(BaseRole::DbContext)
+            })
+            .into_iter().flat_map(move |plan| {
             self.properties.get_or_init(|| {
                 let owners: HashSet<_> = self.native.raw_parts.iter()
                     .map(|part| (part.file.as_str(), part.span)).collect();
                 let mut by_file: HashMap<_, Vec<_>> = HashMap::new();
                 for property in &self.native.properties {
-                    if owners.contains(&(property.file.as_str(), property.owner_span)) {
+                    if owners.contains(&(property.file.as_str(), property.owner_span))
+                        && crate::semantic_intelligence::csharp::external_type_identity(&property.type_resolution)
+                            .is_some_and(|identity| {
+                                property.arguments.len() == identity.generic_arity
+                                    && plan.property_demands().indices(identity).is_some()
+                            })
+                    {
                         by_file.entry(property.file.as_str()).or_default().push(PropertyDecision {
                             property,
                             projection: OnceCell::new(),

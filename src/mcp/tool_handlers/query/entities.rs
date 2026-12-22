@@ -565,7 +565,7 @@ fn publish_file_projection(
                     #[cfg(feature = "typescript")]
                     typescript_authority: snapshot.authority.typescript_authority,
                     #[cfg(feature = "angular")]
-                    angular_guard_projection: snapshot.authority.angular_guard_projection,
+                    angular_route_projection: snapshot.authority.angular_route_projection,
                     resolver_registrations: snapshot.authority.resolver_registrations,
                     resolver_registration_scope: snapshot.authority.resolver_registration_scope,
                     fidelity,

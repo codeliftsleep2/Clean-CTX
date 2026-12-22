@@ -183,7 +183,7 @@ export const routes: Routes = [
     let shape = crate::angular_meta::routing::extract_route_shape(source, Fidelity::High)
         .expect("written route shape");
     let ordinary = shape.to_semantic_edges();
-    let enrolled = shape.to_semantic_edges_resolver_ownership(&[], &[], &[], None, &[]);
+    let enrolled = shape.to_semantic_edges_resolver_ownership(Some(&[]), Some(&[]), Some(&[]), None, Some(&[]));
     assert!(ordinary.iter().any(|edge| edge.relation == SemanticRelation::GuardedBy));
     assert!(enrolled.iter().any(|edge| edge.relation == SemanticRelation::RouteMapsTo));
     let expected: Vec<_> = ordinary.into_iter()

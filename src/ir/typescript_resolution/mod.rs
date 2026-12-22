@@ -90,6 +90,8 @@ mod type_versions;
 mod version_ranges;
 mod version_value;
 
+#[cfg(feature = "angular")]
+pub(crate) use capture::CaptureDemands;
 pub(crate) use capture::TypeScriptAuthority;
 pub(crate) use host::{DeclarationId, Host, Namespace, Witness};
 pub(crate) use project_config::OptionValue as CompilerOption;

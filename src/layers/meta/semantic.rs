@@ -396,16 +396,16 @@ impl MemberRelationship {
     }
 }
 
-#[cfg(feature = "angular")]
+#[cfg(any(feature = "angular", feature = "csharp"))]
 type ExactEndpointKey<'a> = (
     &'a crate::layers::meta::semantic::EntityRef,
     &'a Option<String>,
     &'a Option<crate::layers::meta::canonical_endpoint::CanonicalEndpoint>,
 );
-#[cfg(feature = "angular")]
+#[cfg(any(feature = "angular", feature = "csharp"))]
 pub(crate) type ExactEdgeKey<'a> = (SemanticRelation, &'static str, ExactEndpointKey<'a>, ExactEndpointKey<'a>);
 
-#[cfg(feature = "angular")]
+#[cfg(any(feature = "angular", feature = "csharp"))]
 pub(crate) fn exact_edge_key(edge: &SemanticEdge) -> ExactEdgeKey<'_> {
     (
         edge.relation,
@@ -422,6 +422,17 @@ pub(crate) fn admits_exact_subset<'a>(
 ) -> bool {
     let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
     edges.into_iter().all(|edge| edge.call_evidence.is_none() && expected.contains(&exact_edge_key(edge)))
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn admits_complete_relation(projected: &[SemanticEdge], edges: &[SemanticEdge], relation: SemanticRelation) -> bool {
+    let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
+    let mut actual = std::collections::HashSet::new();
+    for edge in edges.iter().filter(|edge| edge.relation == relation) {
+        if edge.call_evidence.is_some() { return false; }
+        actual.insert(exact_edge_key(edge));
+    }
+    actual == expected
 }
 
 #[cfg(test)]

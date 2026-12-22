@@ -64,7 +64,7 @@ pub(super) fn check_field_recapture(
         class_enrolled: true,
         member_plan: None,
         member_dependencies: Vec::new(),
-        guards: None,
+        routes: None,
         scope: shadow.scope.clone(),
         dependencies: Vec::new(),
     };

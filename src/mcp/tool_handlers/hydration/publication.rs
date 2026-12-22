@@ -346,7 +346,7 @@ fn commit_candidate(
                             #[cfg(feature = "typescript")]
                             typescript_authority: authority.typescript_authority,
                             #[cfg(feature = "angular")]
-                            angular_guard_projection: authority.angular_guard_projection,
+                            angular_route_projection: authority.angular_route_projection,
                             resolver_registrations: authority.resolver_registrations,
                             resolver_registration_scope: authority.resolver_registration_scope,
                             fidelity: publication.coverage,

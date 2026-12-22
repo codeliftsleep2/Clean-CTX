@@ -78,6 +78,14 @@ pub(super) fn factory_import_span(
     callee: tree_sitter::Node<'_>,
     role: super::factory_profile::Role,
 ) -> Option<SourceSpan> {
+    factory_import(imports, callee, role).map(|(_, span)| span)
+}
+
+pub(super) fn factory_import<'source>(
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'source, '_>,
+    callee: tree_sitter::Node<'_>,
+    role: super::factory_profile::Role,
+) -> Option<(&'source str, SourceSpan)> {
     let call = callee.parent()?;
     if call
         .children(&mut call.walk())
@@ -92,7 +100,7 @@ pub(super) fn factory_import_span(
         _ => return None,
     };
     let (module, name, import_span) = imports.callee_import(span, member)?;
-    super::factory_profile::matches(module, name, role).then_some(import_span)
+    super::factory_profile::matches(module, name, role).then_some((name, import_span))
 }
 
 impl SelectorDeclarationEvidence {

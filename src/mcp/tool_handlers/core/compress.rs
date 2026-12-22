@@ -229,7 +229,7 @@ pub(crate) fn handle_compress_code_context(id: &Value, params: &Value, state: &M
                                 #[cfg(feature = "typescript")]
                                 typescript_authority: authority.typescript_authority.clone(),
                                 #[cfg(feature = "angular")]
-                                angular_guard_projection: authority.angular_guard_projection.clone(),
+                                angular_route_projection: authority.angular_route_projection.clone(),
                                 resolver_registrations: authority.resolver_registrations.clone(),
                                 resolver_registration_scope: authority.resolver_registration_scope,
                                 fidelity: semantic_fidelity,

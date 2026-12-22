@@ -26,13 +26,13 @@ pub(crate) fn is_role_enrolled(owner: &str) -> bool {
         .is_some()
 }
 
-pub(crate) fn is_guard_enrolled(owner: &str) -> bool {
-    http::reader().is_some_and(|reader| reader.guards_enrolled() && reader.admits(owner))
+pub(crate) fn is_route_enrolled(owner: &str) -> bool {
+    http::reader().is_some_and(|reader| reader.routes_enrolled() && reader.admits(owner))
 }
 
 /// Restore uses a freshly admitted plan and exact recorded witnesses. The
 /// decoded native capture and semantic configuration cannot confer admission.
-pub(crate) fn reprove_guard_snapshot(
+pub(crate) fn reprove_route_snapshot(
     loaded: &mut crate::mcp::compatibility::validator::UntrustedDurableContext,
     path: &Path,
     documents: Option<&crate::pcg::documents::Session>,
@@ -41,7 +41,7 @@ pub(crate) fn reprove_guard_snapshot(
     if loaded.compatibility.semantic_config.as_ref().and_then(|identity| identity.angular.as_ref()).is_none() {
         return Ok(());
     }
-    let Some(owner) = path.to_str().filter(|owner| is_guard_enrolled(owner)) else {
+    let Some(owner) = path.to_str().filter(|owner| is_route_enrolled(owner)) else {
         return Ok(());
     };
     let installed = installed_role_plan(owner, documents).ok_or(CompatibilityFailure::SemanticDependencyStale)?;
@@ -52,11 +52,11 @@ pub(crate) fn reprove_guard_snapshot(
     if persisted != Some(expected) {
         return Err(CompatibilityFailure::SemanticConfigurationIncompatible);
     }
-    let guards = installed.guards.ok_or(CompatibilityFailure::SemanticDependencyStale)?;
+    let guards = installed.routes.ok_or(CompatibilityFailure::SemanticDependencyStale)?;
     if !crate::layers::meta::semantic::SemanticDependency::recorded_current(&loaded.semantic_dependencies, &guards.dependencies) {
         return Err(CompatibilityFailure::SemanticDependencyStale);
     }
-    loaded.authority.angular_guard_projection = Some(guards);
+    loaded.authority.angular_route_projection = Some(guards);
     Ok(())
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn installed_role_plan(
     owner: &str,
     documents: Option<&crate::pcg::documents::Session>,
 ) -> Option<crate::angular_meta::class_role_authority::InstalledRolePlan> {
-    use crate::angular_meta::class_role_authority::{InstalledProjection, InstalledRolePlan};
+    use crate::angular_meta::class_role_authority::{InstalledRouteProjection, InstalledRolePlan};
     let reader = http::reader()?;
     let scope = reader.projection_scope(owner)?.clone();
     let class_enrolled = reader.role_scope(owner).is_some();
@@ -132,10 +132,15 @@ pub(crate) fn installed_role_plan(
             plan
         })
     });
-    let guards = reader.guards_enrolled().then(|| {
-        let admitted = admit_projection(shadow.as_ref().is_some_and(|shadow| shadow.active.plan.route_guard_digest().is_some()));
+    let routes = reader.routes_enrolled().then(|| {
+        let admitted = admit_projection(shadow.as_ref().is_some_and(|shadow| {
+            (reader.guards_enrolled() && shadow.active.plan.route_guard_digest().is_some())
+                || (reader.resolvers_enrolled() && shadow.active.plan.route_resolver_revision().is_some())
+                || (reader.components_enrolled() && shadow.active.plan.route_component_digest().is_some())
+                || (reader.children_enrolled() && shadow.active.plan.route_target_revision(super::super::RouteTargetRole::LazyChildren).is_some())
+        }));
         let (plan, dependencies) = admitted.map_or_else(|| (None, Vec::new()), |(plan, deps)| (Some(plan), deps));
-        InstalledProjection { owner: owner.to_owned(), plan, dependencies }
+        InstalledRouteProjection { owner: owner.to_owned(), plan, dependencies, guards_enrolled: reader.guards_enrolled(), resolvers_enrolled: reader.resolvers_enrolled(), components_enrolled: reader.components_enrolled(), children_enrolled: reader.children_enrolled() }
     });
     Some(InstalledRolePlan {
         plan,
@@ -144,7 +149,7 @@ pub(crate) fn installed_role_plan(
         scope,
         dependencies,
         member_dependencies,
-        guards,
+        routes,
     })
 }
 
@@ -168,7 +173,14 @@ pub(crate) fn role_compatibility_digest(owner: &str) -> Option<Option<[u8; 32]>>
         } else {
             embedded_guard_digest()
         };
-        Some(projection_digest(class, member, guards))
+        let resolver = if reader.resolvers_enrolled() {
+            Some(shadow.active.plan.route_resolver_revision()?.digest)
+        } else {
+            None
+        };
+        let components = if reader.components_enrolled() { Some(shadow.active.plan.route_component_digest()?) } else { None };
+        let children = if reader.children_enrolled() { Some(shadow.active.plan.route_target_revision(super::super::RouteTargetRole::LazyChildren)?.digest) } else { None };
+        Some(projection_digest(class, member, guards, resolver, [components, children]))
     }))
 }
 

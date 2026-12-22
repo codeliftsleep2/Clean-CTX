@@ -366,7 +366,12 @@ fn decode_verb_mappings(method: Method, arguments: &str, endpoint: Option<&Endpo
             path: path.to_owned(),
         });
     };
-    if let Some(path) = mapping_literal(arguments) {
+    if let Some(path) = mapping_literal(arguments)
+        && route_operands::accepts_shorthand(endpoint.map_or(
+            written_route_operands().path.as_slice(),
+            |recipe| recipe.path_members.as_slice(),
+        ))
+    {
         push_mapping(path);
     }
     visit_mapping_fields(arguments, endpoint, |operand, value| {
@@ -417,7 +422,9 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
     if let Some(mappings) = route_operands::java_mappings(arguments, None, None) {
         return mappings;
     }
-    let mut path = mapping_literal(arguments);
+    let mut path = route_operands::accepts_shorthand(&written_route_operands().path)
+        .then(|| mapping_literal(arguments))
+        .flatten();
     let mut method = None;
     visit_mapping_fields(arguments, None, |operand, value| match operand {
         MappingOperand::Path => path = Some(value),

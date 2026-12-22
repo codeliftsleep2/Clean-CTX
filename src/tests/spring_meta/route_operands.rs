@@ -40,4 +40,14 @@ fn issue_192_spring_written_routes_consume_selected_endpoint_operands() {
         decode_verb_mappings(Method::Get, r#"{route: "/object"}"#, Some(&recipe))[0].path,
         "/object"
     );
+    let named_only = EndpointRecipe::decode(
+        r#"{"method":"GET","path_members":["route"]}"#,
+    )
+    .unwrap();
+    assert!(decode_verb_mappings(Method::Get, r#""/positional""#, Some(&named_only)).is_empty());
+    assert!(decode_verb_mappings(Method::Get, r#"{"/positional"}"#, Some(&named_only)).is_empty());
+    assert_eq!(
+        decode_verb_mappings(Method::Get, r#"route = "/named""#, Some(&named_only))[0].path,
+        "/named"
+    );
 }

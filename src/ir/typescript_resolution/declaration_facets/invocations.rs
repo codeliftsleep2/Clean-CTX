@@ -135,3 +135,29 @@ fn direct_router_argument(
 #[cfg(test)]
 #[path = "../../../tests/semantic_intelligence/typescript_optional_chain.rs"]
 mod tests;
+
+pub(super) fn selected_merge_initializer(
+    resolver: &mut super::Resolver,
+    file: &Path,
+    value: tree_sitter::Node<'_>,
+    selected: &[(usize, usize)],
+) -> bool {
+    if !super::direct_call(value) {
+        return false;
+    }
+    let Some(callee) = value.child_by_field_name("function") else {
+        return false;
+    };
+    let key = (callee.start_byte(), callee.end_byte());
+    if !selected.contains(&key) {
+        return false;
+    }
+    let Some(source) = resolver.host.read(file) else {
+        return false;
+    };
+    let Ok(span) = crate::ir::invocation_evidence::SourceSpan::new(key.0, key.1) else {
+        return false;
+    };
+    matches!(resolver.value_reference_for_invocation(file, &source, span),
+        Some(Resolution::Resolved(api)) if api.name == "mergeApplicationConfig")
+}

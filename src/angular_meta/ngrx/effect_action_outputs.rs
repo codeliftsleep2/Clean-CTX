@@ -96,12 +96,12 @@ fn effect_pipe<'tree, 'source>(
     }
     let effect = declaration.child_by_field_name("value")?;
     let (callee, arguments) = call(effect)?;
-    super::super::selector_declarations::factory_import_span(
+    let (factory, _) = super::super::selector_declarations::factory_import(
         imports,
         callee,
         super::super::factory_profile::Role::Effect,
     )?;
-    let callback = effect_callback(arguments, source)?;
+    let callback = effect_callback(arguments, source, factory)?;
     let (pipe, operators) = call(arrow_body(callback)?)?;
     let member = pipe.child_by_field_name("property")?;
     (pipe.kind() == "member_expression"
@@ -196,7 +196,7 @@ pub(super) fn has_import_role(
         .is_some_and(|(module, imported)| factory_profile::matches(module, imported, role))
 }
 
-fn effect_callback<'tree>(arguments: Node<'tree>, source: &str) -> Option<Node<'tree>> {
+fn effect_callback<'tree>(arguments: Node<'tree>, source: &str, factory: &str) -> Option<Node<'tree>> {
     let mut cursor = arguments.walk();
     let mut entries = arguments
         .named_children(&mut cursor)
@@ -215,7 +215,7 @@ fn effect_callback<'tree>(arguments: Node<'tree>, source: &str) -> Option<Node<'
             let value = option.child_by_field_name("value")?;
             let key = key.utf8_text(source.as_bytes()).ok()?;
             if !keys.insert(key)
-                || !match factory_profile::effect_option(key) {
+                || !match factory_profile::effect_option(factory, key) {
                     Some(EffectOption::DispatchEnabled) => value.kind() == "true",
                     Some(EffectOption::Boolean) => matches!(value.kind(), "true" | "false"),
                     None => false,

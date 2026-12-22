@@ -415,7 +415,7 @@ impl super::McpState {
                             #[cfg(feature = "typescript")]
                             typescript_authority: projection.authority.typescript_authority,
                             #[cfg(feature = "angular")]
-                            angular_guard_projection: projection.authority.angular_guard_projection,
+                            angular_route_projection: projection.authority.angular_route_projection,
                             resolver_registrations: projection.authority.resolver_registrations,
                             resolver_registration_scope: projection
                                 .authority

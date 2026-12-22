@@ -11,6 +11,13 @@ use std::collections::BTreeMap;
 #[path = "../../tests/spring_meta/route_operands.rs"]
 mod tests;
 
+pub(super) fn accepts_shorthand(aliases: &[String]) -> bool {
+    // Java's shorthand annotation operand binds to the member named `value`.
+    aliases
+        .binary_search_by(|name| name.as_str().cmp("value"))
+        .is_ok()
+}
+
 /// A named or array-valued Java annotation has a different syntax from the
 /// historical written object carrier. Return None for the latter.
 pub(super) fn java_mappings(arguments: &str, fixed: Option<Method>, endpoint: Option<&EndpointRecipe>) -> Option<Vec<RequestMappingMapping>> {
@@ -45,6 +52,9 @@ pub(super) fn java_mappings(arguments: &str, fixed: Option<Method>, endpoint: Op
         let paths = literal_array(arguments);
         if paths.is_none() && arguments.contains(':') {
             return None;
+        }
+        if !accepts_shorthand(aliases) {
+            return Some(Vec::new());
         }
         return Some(paths.map_or_else(Vec::new, |paths| mappings(paths, fixed.into_iter().collect())));
     }

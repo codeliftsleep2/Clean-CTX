@@ -51,12 +51,14 @@ fn issue_162_replay_p0_unrelated_admission_has_zero_resolver_projections() {
             call_evidence: None,
         };
         replay_metrics::reset();
+        crate::work_observations_af_perf_002::reset();
         assert!(a.admits_relation_evidence(&[edge]));
         assert_eq!(
             replay_metrics::counts(),
             (0, 0),
             "noncanonical compatibility must not trigger canonical resolver projection"
         );
+        assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_mapping_index_builds, 0);
     }
     replay_metrics::reset();
     assert!(a.admits_relation_evidence(&[]));
@@ -80,13 +82,165 @@ fn issue_162_replay_p0_canonical_batch_projects_once_independent_of_edge_count()
 #[test]
 fn issue_162_replay_p0_projection_does_not_repeat_mapping_proof() {
     let (_root, a, _edges) = fixture();
+    crate::work_observations_af_perf_002::reset();
+    assert!(a.resolve_mapping_at(a.resolve_mappings[0].pair).is_some());
+    let work = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(work.typescript_demanded_selection_scans, 1);
+    assert_eq!(work.typescript_demanded_selection_visits, a.demanded_occurrences.len());
     replay_metrics::reset();
+    crate::work_observations_af_perf_002::reset();
     assert_eq!(project(&a).len(), 4);
+    let work = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(work.typescript_mapping_index_builds, 1);
+    assert_eq!(work.typescript_mapping_index_visits, a.resolve_mappings.len());
     assert_eq!(
         replay_metrics::counts(),
         (1, 5),
         "each of the five exact mappings is replayed once; demanded reference must not replay again"
     );
+}
+
+#[test]
+fn issue_192_native_mapping_demands_qualify_selected_fields_independently() {
+    use crate::ir::typescript_resolution::{CaptureDemands, declaration_facets::MappingReplay};
+    use crate::angular_meta::route_resolvers::project_with_plan;
+    use crate::semantic_intelligence::catalog::{Atom, Condition, Package, Plan};
+    use std::num::NonZeroUsize;
+    let (root, _, _) = fixture();
+    let file = root.path().join("routes.ts");
+    let source = SOURCE.replace("resolve:", "lookup:")
+        .replacen("path:'same',lookup:", "path:'same',canActivate:[A],lookup:", 1);
+    std::fs::write(&file, &source).unwrap();
+    let fields = ["path", "resolve", "lookup"];
+    let capture = |mapping_fields: &[&str]| TypeScriptAuthority::capture_with_projection_demands(
+        &file, &source, &[root.path().into()], None,
+        CaptureDemands { fields: &fields, call_apis: &[], mapping_fields, arrow_fields: &[] }, None,
+    );
+    let ordinary = capture(&["resolve"]);
+    let selected = capture(&["lookup"]);
+    assert!(ordinary.capture_current && selected.capture_current);
+    assert!(ordinary.resolve_mappings.is_empty());
+    assert_eq!(selected.resolve_mappings.len(), 5);
+    assert!(!ordinary.preserves_acquisition_of(&selected));
+    assert!(!selected.preserves_acquisition_of(&ordinary));
+    let expanded = ordinary.recapture_with_projection_fields(
+        &source, &[root.path().into()], None, (&[], &["lookup"], &[]), None,
+    ).unwrap();
+    let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
+    assert!(expanded.preserves_acquisition_of(&ordinary));
+    assert!(expanded.covers_mapping_acquisition(generation, &["resolve", "lookup"]));
+    assert_eq!(expanded.resolve_mappings, selected.resolve_mappings);
+    assert!(crate::semantic_intelligence::catalog::shadow::compatible_extension(&ordinary, &expanded));
+    assert!(expanded.recapture_with_projection_fields(
+        &source, &[root.path().into()], None, (&[], &["lookup"], &[]), None,
+    ).is_none());
+    let replay = MappingReplay::new(&selected).unwrap();
+    for mapping in &selected.resolve_mappings {
+        assert!(selected.resolve_mapping_at(mapping.pair).is_some());
+        assert!(replay.by_value("lookup", mapping.owner, mapping.object, mapping.value, &mapping.name).is_some());
+        assert!(replay.by_value("resolve", mapping.owner, mapping.object, mapping.value, &mapping.name).is_none());
+    }
+    assert!(project(&selected).is_empty(), "native shape evidence cannot assign a framework relation");
+    let compile = |package: Package| Plan::compile(
+        [package], NonZeroUsize::new(2).unwrap(), NonZeroUsize::new(2).unwrap(),
+        |claim| Some(claim.to_owned()),
+    ).unwrap();
+    let mut successor = crate::angular_meta::route_resolvers::reference_package();
+    successor.revision = 2;
+    successor.descriptors[0].revision = 2;
+    successor.rules[0].descriptor_revision = 2;
+    successor.rules[0].claim = "lookup".into();
+    successor.rules[0].recognition[0].push(Condition {
+        atom: Atom::ExactVersion("20.0.0".into()), negated: false,
+    });
+    let mut foreign = successor.clone();
+    foreign.rules[0].native_package = "foreign-router".into();
+    assert!(Plan::compile([foreign], NonZeroUsize::MIN, NonZeroUsize::new(2).unwrap(),
+        |claim| Some(claim.to_owned())).is_err());
+    let plan = compile(successor.clone());
+    let result = project_with_plan(&selected, &plan);
+    assert_eq!(result.edges.len(), 4);
+    assert_eq!(result.registrations.records.len(), 5);
+    assert!(project_with_plan(&ordinary, &plan).edges.is_empty());
+
+    let mut wrong_version = successor.clone();
+    wrong_version.rules[0].recognition[0][0].atom = Atom::ExactVersion("19.0.0".into());
+    assert!(project_with_plan(&selected, &compile(wrong_version)).edges.is_empty());
+    let mut competing = successor.clone();
+    let mut other = competing.rules[0].clone();
+    other.id = "competing-field".into();
+    other.claim = "resolve".into();
+    competing.rules.push(other);
+    assert!(project_with_plan(&selected, &compile(competing)).edges.is_empty());
+    successor.rules.clear();
+    let removed = compile(successor);
+    assert!(project_with_plan(&selected, &removed).edges.is_empty());
+    assert_eq!(project_with_plan(&selected, &plan).edges.len(), 4);
+
+    use crate::angular_meta::class_role_authority::{InstalledRolePlan, InstalledRouteProjection};
+    use crate::mcp::semantic_compilation::compile::{CompilationRequest, compile_source_artifact_in_operation};
+    let owner = file.to_str().unwrap();
+    let scope = crate::workspace::scope::WorkspaceScope::new(root.path().to_str().unwrap(), &[]).unwrap();
+    let ticket = root.path().join("resolver-activation");
+    std::fs::write(&ticket, "current").unwrap();
+    let dependency = crate::layers::meta::semantic::SemanticDependency::current(ticket.to_str().unwrap().into());
+    let plan = std::sync::Arc::new(plan);
+    let initial_owner_plan = |plan: Option<std::sync::Arc<Plan<String>>>| InstalledRolePlan {
+        plan: None, class_enrolled: false, member_plan: None, scope: scope.clone(),
+        dependencies: Vec::new(), member_dependencies: Vec::new(),
+        routes: Some(InstalledRouteProjection {
+            owner: owner.to_owned(), plan, guards_enrolled: false, resolvers_enrolled: true,
+            components_enrolled: false, children_enrolled: false,
+            dependencies: vec![dependency.clone()],
+        }),
+    };
+    let production = |request_owner: &str, plan: &InstalledRolePlan| compile_source_artifact_in_operation(
+        CompilationRequest {
+            file_path: request_owner, source: &source, fidelity: crate::compression::Fidelity::High,
+            config: &crate::tests::test_config(), authorized_roots: &[root.path().into()],
+            typescript_project: None, focus: None, skip_set: None, path_alias: request_owner,
+            previous_version: 0, canonical_owner: request_owner,
+            #[cfg(feature = "csharp")]
+            csharp_authority: None,
+        }, None,
+        |owner| plan.for_owner(owner),
+        #[cfg(feature = "csharp")]
+        |_| None,
+    ).unwrap();
+    let resolver_count = |artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact| {
+        artifact.semantic_edges().iter().filter(|edge| edge.relation == SemanticRelation::ResolvedBy).count()
+    };
+    let unrelated_guard = |artifact: &crate::mcp::semantic_compilation::artifact::SemanticCompilationArtifact| {
+        artifact.semantic_edges().iter().any(|edge| edge.relation == SemanticRelation::GuardedBy && edge.object.name == "A")
+    };
+    let pinned = initial_owner_plan(Some(plan));
+    let mut installed = production(owner, &pinned);
+    assert_eq!(resolver_count(&installed), 4);
+    assert!(unrelated_guard(&installed));
+    assert!(installed.typescript_authority().covers_mapping_acquisition(generation, &["lookup"]));
+    assert!(installed.semantic_dependencies().contains(&dependency));
+    let retained = installed.take_retained_authority();
+    assert!(retained.admits_semantic_projection(installed.semantic_edges(), true));
+    let second = root.path().join("other-routes.ts");
+    std::fs::write(&second, &source).unwrap();
+    let second_owner = second.to_str().unwrap();
+    let second_artifact = production(second_owner, &pinned);
+    assert_eq!(resolver_count(&second_artifact), 4);
+    assert_eq!(pinned.routes.as_ref().unwrap().owner, owner);
+    assert!(unrelated_guard(&second_artifact));
+    let foreign = tempfile::tempdir().unwrap();
+    assert!(pinned.for_owner(foreign.path().join("routes.ts").to_str().unwrap()).is_none());
+    let removed = production(owner, &initial_owner_plan(Some(std::sync::Arc::new(removed))));
+    assert_eq!(resolver_count(&removed), 0);
+    assert!(unrelated_guard(&removed));
+    let refused = production(owner, &initial_owner_plan(None));
+    assert_eq!(resolver_count(&refused), 0);
+    assert!(unrelated_guard(&refused));
+    std::fs::write(ticket, "revoked").unwrap();
+    assert!(!retained.is_current(&selected.source_hash));
+    let stale = production(owner, &pinned);
+    assert_eq!(resolver_count(&stale), 0);
+    assert!(unrelated_guard(&stale));
 }
 #[test]
 fn issue_162_replay_p0_fixed_measurement() {

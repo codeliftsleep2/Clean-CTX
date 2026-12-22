@@ -112,17 +112,17 @@ impl McpState {
         #[cfg(feature = "angular")]
         let pinned = installed.as_ref().map(|plan| plan.pin());
         let observe_properties = tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE);
+        let embedded_demand = observe_properties.then(crate::dotnet_meta::semantic::embedded_property_demand);
+        #[cfg(feature = "angular")]
+        let enrolled_demand = pinned.as_ref().filter(|_| observe_properties).map(|plan| plan.property_demand());
         let property_demand = |_file: &str| {
-            if !observe_properties {
-                return crate::ir::csharp_resolution::PropertyDemand::None;
-            }
             #[cfg(feature = "angular")]
-            if let (Some(plan), Some(pinned)) = (&installed, &pinned)
+            if let (Some(plan), Some(demand)) = (&installed, enrolled_demand)
                 && plan.scope.admits(_file)
             {
-                return pinned.property_demand();
+                return demand;
             }
-            crate::dotnet_meta::semantic::embedded_property_demand()
+            embedded_demand.unwrap_or(crate::ir::csharp_resolution::PropertyDemand::None)
         };
         let (resolved_classes, mut dependency_footprints) =
             crate::mcp::semantic_compilation::dependencies::resolve_generation(self, &artifacts, property_demand);

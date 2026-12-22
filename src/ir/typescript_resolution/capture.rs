@@ -56,14 +56,10 @@ pub(crate) struct TypeScriptAuthority {
     pub source_only: bool,
 }
 
-/// In-memory acquisition policy receipt. Restored snapshots must go through
-/// the existing compatibility path and cannot assert demand coverage here.
-#[derive(Clone, Debug)]
-struct CapturedDemandScope {
-    generation: u32,
-    fields: Vec<String>,
-    apis: Vec<(String, String)>,
-}
+#[path = "capture_scope.rs"]
+mod scope;
+use scope::CapturedDemandScope;
+pub(crate) use scope::CaptureDemands;
 
 impl TypeScriptAuthority {
     pub(crate) fn declaration_facet(
@@ -79,54 +75,6 @@ impl TypeScriptAuthority {
         self.declaration_facets
             .binary_search_by(|facet| facet.declaration.cmp(id))
             .ok()
-    }
-
-    pub(crate) fn has_acquisition_scope(&self) -> bool {
-        self.demand_scope.is_some()
-    }
-
-    #[cfg(feature = "angular")]
-    pub(crate) fn preserves_acquisition_of(&self, original: &Self) -> bool {
-        original.demand_scope.as_ref().is_none_or(|original| {
-            self.demand_scope.as_ref().is_some_and(|current| {
-                current.generation == original.generation
-                    && original.fields.iter().all(|field| current.fields.binary_search(field).is_ok())
-                    && original.apis.iter().all(|api| current.apis.binary_search(api).is_ok())
-            })
-        })
-    }
-
-    #[cfg(feature = "angular")]
-    pub(crate) fn covers_recapture_fields(&self, fields: &std::collections::BTreeSet<String>) -> bool {
-        let generation = crate::ir::layers::typescript::SEMANTIC_INPUT_GENERATION;
-        fields.iter().all(|field| self.covers_acquisition(generation, &[field.as_str()], &[]))
-    }
-
-    /// Coverage of acquisition policy, independent of the proof result for
-    /// any occurrence or claim inside that scope.
-    pub(crate) fn covers_acquisition(
-        &self,
-        generation: u32,
-        fields: &[&str],
-        apis: &[(&str, &str)],
-    ) -> bool {
-        self.demand_scope.as_ref().is_some_and(|scope| {
-            scope.generation == generation
-                && fields.iter().all(|field| {
-                    scope
-                        .fields
-                        .binary_search_by(|stored| stored.as_str().cmp(field))
-                        .is_ok()
-                })
-                && apis.iter().all(|api| {
-                    scope
-                        .apis
-                        .binary_search_by(|(package, export)| {
-                            (package.as_str(), export.as_str()).cmp(api)
-                        })
-                        .is_ok()
-                })
-        })
     }
 
     /// Select a unique resolved value occurrence, without assigning a consumer role.
@@ -261,36 +209,55 @@ impl TypeScriptAuthority {
         additional: impl IntoIterator<Item = impl AsRef<str>>,
         operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
     ) -> Option<Self> {
+        let additional: Vec<_> = additional.into_iter().collect();
+        let fields: Vec<_> = additional.iter().map(AsRef::as_ref).collect();
+        self.recapture_with_projection_fields(source, roots, project, (&fields, &[], &[]), operation)
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn recapture_with_projection_fields(
+        &self,
+        source: &str,
+        roots: &[PathBuf],
+        project: Option<&Path>,
+        additional: (&[&str], &[&str], &[&str]),
+        operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
+    ) -> Option<Self> {
         let scope = self.demand_scope.as_ref()?;
-        let additional: Vec<_> = additional
-            .into_iter()
-            .filter(|field| {
-                scope.fields.binary_search_by(|covered| covered.as_str().cmp(field.as_ref())).is_err()
-            })
-            .collect();
-        if additional.is_empty() {
+        let (additional_fields, additional_mappings, additional_arrows) = additional;
+        if self.covers_acquisition(scope.generation, additional_fields, &[])
+            && self.covers_mapping_acquisition(scope.generation, additional_mappings)
+            && self.covers_arrow_acquisition(scope.generation, additional_arrows)
+        {
             return None;
         }
         let fields: Vec<_> = scope
             .fields
             .iter()
             .map(String::as_str)
-            .chain(additional.iter().map(AsRef::as_ref))
+            .chain(additional_fields.iter().copied())
             .collect();
         let apis: Vec<_> = scope
             .apis
             .iter()
             .map(|(package, export)| (package.as_str(), export.as_str()))
             .collect();
-        let extended = Self::capture_in_operation(
+        let mapping_fields: Vec<_> = scope.mapping_fields.iter().map(String::as_str)
+            .chain(additional_mappings.iter().copied()).collect();
+        let arrow_fields: Vec<_> = scope.arrow_fields.iter().map(String::as_str)
+            .chain(additional_arrows.iter().copied()).collect();
+        let extended = Self::capture_with_projection_demands(
             &self.source_route,
             source,
             roots,
             project,
-            (&fields, &apis),
+            CaptureDemands { fields: &fields, call_apis: &apis, mapping_fields: &mapping_fields, arrow_fields: &arrow_fields },
             operation,
         );
-        extended.covers_acquisition(scope.generation, &fields, &apis).then_some(extended)
+        (extended.covers_acquisition(scope.generation, &fields, &apis)
+            && extended.covers_mapping_acquisition(scope.generation, &mapping_fields)
+            && extended.covers_arrow_acquisition(scope.generation, &arrow_fields)
+            && extended.preserves_acquisition_of(self)).then_some(extended)
     }
 
     pub(crate) fn capture_in_operation(
@@ -302,8 +269,29 @@ impl TypeScriptAuthority {
         operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
     ) -> Self {
         let (fields, call_apis) = demands;
-        let fields = normalized_demands(fields);
+        // Compatibility callers historically requested this immediate mapping
+        // shape by selecting the embedded field alongside ordinary fields.
+        let mapping_fields: &[&str] = if fields.contains(&"resolve") { &["resolve"] } else { &[] };
+        let arrow_fields: Vec<_> = fields.iter().copied().filter(|field| super::arrow_selection::legacy_demand_origin(field)).collect();
+        Self::capture_with_projection_demands(
+            file, source, roots, project,
+            CaptureDemands { fields, call_apis, mapping_fields, arrow_fields: &arrow_fields }, operation,
+        )
+    }
+
+    pub(crate) fn capture_with_projection_demands(
+        file: &Path,
+        source: &str,
+        roots: &[PathBuf],
+        project: Option<&Path>,
+        demands: CaptureDemands<'_>,
+        operation: Option<std::sync::Arc<super::shared_acquisition::Operation>>,
+    ) -> Self {
+        let CaptureDemands { fields, call_apis, mapping_fields, arrow_fields } = demands;
+        let fields = normalized_demands(&fields.iter().chain(mapping_fields).chain(arrow_fields).copied().collect::<Vec<_>>());
         let call_apis = normalized_demands(call_apis);
+        let mapping_fields = normalized_demands(mapping_fields);
+        let arrow_fields = normalized_demands(arrow_fields);
         let mut result = Self {
             source: file.to_path_buf(),
             source_route: file.to_path_buf(),
@@ -361,7 +349,7 @@ impl TypeScriptAuthority {
             resolver.host.witnesses.enable();
         }
         resolver.acquisition_policy =
-            serde_json::to_string(&(&fields, &call_apis)).unwrap_or_default();
+            serde_json::to_string(&(&fields, &call_apis, &mapping_fields, &arrow_fields)).unwrap_or_default();
         let capture = (|| {
             result.source = resolver
                 .host
@@ -466,7 +454,7 @@ impl TypeScriptAuthority {
                     &mut resolver,
                     file,
                     &result.declarations,
-                    &fields,
+                    (&fields, &mapping_fields, &arrow_fields),
                     &result.constructor_parameters,
                     &selected,
                 );
@@ -508,6 +496,8 @@ impl TypeScriptAuthority {
                     .into_iter()
                     .map(|(package, export)| (package.to_owned(), export.to_owned()))
                     .collect(),
+                mapping_fields: mapping_fields.into_iter().map(str::to_owned).collect(),
+                arrow_fields: arrow_fields.into_iter().map(str::to_owned).collect(),
             });
         }
         result.witnesses = resolver.host.witnesses.into_vec();
@@ -518,7 +508,7 @@ impl TypeScriptAuthority {
     }
 }
 
-/// Both native demand families are membership sets. Keep the normalized
+/// Native demand families are membership sets. Keep the normalized
 /// acquisition key and the executed demand set identical.
 fn normalized_demands<T: Copy + Ord>(demands: &[T]) -> Vec<T> {
     let mut demands = demands.to_vec();

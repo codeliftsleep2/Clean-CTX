@@ -514,7 +514,7 @@ mod reload;
 #[path = "shadow_compilation.rs"]
 mod compilation;
 pub(crate) use compilation::{
-    CompilationShadow, InstalledFrameworkRoles, installed_role_plan, is_guard_enrolled, is_role_enrolled, reprove_guard_snapshot, role_compatibility_digest,
+    CompilationShadow, InstalledFrameworkRoles, installed_role_plan, is_route_enrolled, is_role_enrolled, reprove_route_snapshot, role_compatibility_digest,
 };
 #[cfg(feature = "csharp")]
 #[path = "shadow_clr_roles.rs"]

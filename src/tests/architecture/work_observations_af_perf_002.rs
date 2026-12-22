@@ -16,6 +16,16 @@ pub(crate) struct Counts {
     pub typescript_demanded_selection_scans: usize,
     #[cfg(feature = "typescript")]
     pub typescript_demanded_selection_visits: usize,
+    #[cfg(feature = "angular")]
+    pub typescript_mapping_index_builds: usize,
+    #[cfg(feature = "angular")]
+    pub typescript_mapping_index_visits: usize,
+    #[cfg(feature = "angular")]
+    pub route_demand_root_passes: usize,
+    #[cfg(feature = "angular")]
+    pub route_target_arrow_replays: usize,
+    #[cfg(feature = "angular")]
+    pub route_target_role_evaluations: usize,
     pub stats_initial_text_renders: usize,
     pub stats_initial_text_input_files: usize,
     pub stats_initial_text_bytes: usize,

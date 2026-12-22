@@ -41,12 +41,12 @@ impl Demand<'_> {
                         raw.into()
                     };
                     if key.is_empty() || self.fields.contains(&key) {
-                        let expression = if key == "resolve" && value.kind() == "object" {
+                        let expression = if self.mapping_fields.contains(&key) && value.kind() == "object" {
                             self.resolve_object(node, property, value, file, source)
                         } else {
                             self.expression(value, file, source)
                         };
-                        if super::super::arrow_selection::demand_origin(&key)
+                        if !key.is_empty() && self.arrow_fields.contains(&key)
                             && let Some((proof, sites)) = super::super::arrow_selection::capture(
                                 self.resolver,
                                 file,

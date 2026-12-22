@@ -55,6 +55,7 @@ pub(crate) fn select_named_fields<'a, 'name>(
     let mut selected: std::collections::BTreeMap<_, _> = names.into_iter()
         .map(|name| (name, Err(Refusal::MissingProof)))
         .collect();
+    if selected.is_empty() { return selected; }
     for (field, value) in fields {
         if let Some(slot) = selected.get_mut(field.as_str()) {
             *slot = if matches!(slot, Err(Refusal::MissingProof)) {
@@ -66,4 +67,3 @@ pub(crate) fn select_named_fields<'a, 'name>(
     }
     selected
 }
-

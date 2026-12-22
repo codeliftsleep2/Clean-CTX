@@ -83,7 +83,9 @@ fn observe_property_dependencies(
     peers: &[&Arc<SemanticCompilationArtifact>],
     obligations: &AncestryObligations,
 ) {
-    if obligations.requirements.is_empty() {
+    if obligations.requirements.is_empty()
+        || !tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE)
+    {
         return;
     }
     let candidates = footprint(owner, peers, obligations);
@@ -320,18 +322,22 @@ pub(crate) fn current_parts(
     #[cfg(feature = "angular")]
     let pinned = installed.as_ref().map(|plan| plan.pin());
     let observe_properties = tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE);
-    let property_demand = |file: &str| {
-        if !observe_properties || file != artifact.canonical_owner() {
-            return PropertyDemand::None;
-        }
+    let owner_property_demand = || {
         #[cfg(feature = "angular")]
         if let Some(plan) = pinned.as_ref() {
             return plan.property_demand();
         }
         crate::dotnet_meta::semantic::embedded_property_demand()
     };
+    let owner_property_demand = if observe_properties {
+        owner_property_demand()
+    } else {
+        PropertyDemand::None
+    };
     let resolved = resolve_units_and_owner_obligations(
-        &units, artifact.canonical_owner(), external, property_demand,
+        &units, artifact.canonical_owner(), external, |file| {
+            if file == artifact.canonical_owner() { owner_property_demand } else { PropertyDemand::None }
+        },
     );
     observe_property_dependencies(artifact.canonical_owner(), &partition, &peers, &resolved.property_dependencies);
     let classes = resolved.classes;

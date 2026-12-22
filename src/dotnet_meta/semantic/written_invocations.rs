@@ -7,7 +7,7 @@ pub(crate) struct WrittenMappingOperands<'a> {
     pub(crate) owner: &'a str,
     pub(crate) invocation: SourceSpan,
     pub(crate) operands: Vec<(SemanticRelation, SourceSpan, &'a str)>,
-    pub(crate) origins: Vec<&'a Origin>,
+    pub(crate) origins: &'a [&'a Origin],
     ancestry: &'a [crate::ir::csharp_resolution::CSharpResolutionEvidence],
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn visit_written_mapping_operands(
     evidence: &InvocationEvidenceView<'_>,
     mut visit: impl FnMut(WrittenMappingOperands<'_>),
 ) {
-    let Some(plan) = roles.written_invocation_plan else {
+    let Some(plan) = roles.written_invocation_plan.filter(|plan| plan.has_written_generic_recipes()) else {
         return;
     };
     let mut parts = None;
@@ -111,7 +111,7 @@ pub(crate) fn visit_written_mapping_operands(
             let (span, written) = arguments.get(output.argument)?;
             Some((output.relation, span, written))
         }).collect();
-        visit(WrittenMappingOperands { owner: &role.native.owner, invocation: occurrence, operands, origins: origins.clone(), ancestry });
+        visit(WrittenMappingOperands { owner: &role.native.owner, invocation: occurrence, operands, origins, ancestry });
     }
 }
 
@@ -149,6 +149,8 @@ pub(crate) fn trace_written_mapping_operands(
             && edge.object.domain == "dotnet"
             && edge.object.entity_type == "Entity"
             && edge.object.file == edge.subject.file
+            && edge.subject.canonical.is_none()
+            && edge.object.canonical.is_none()
             && edge.layer == "dotnet"
             && edge.call_evidence.is_none();
         if !compatible {
@@ -179,7 +181,10 @@ pub(crate) fn trace_written_mapping_operands(
             "Written CLR mapping operands");
     });
     let unmatched_ordinary = remaining.values().sum::<usize>() + incompatible_ordinary;
+    let plan = roles.written_invocation_plan;
     tracing::trace!(target: "clean_ctx::semantic_mapping",
         source = evidence.source_id(), unmatched_written, unmatched_ordinary,
+        plan_available = plan.is_some(),
+        rules_present = plan.is_some_and(|plan| plan.has_written_generic_recipes()),
         "CLR written mapping parity totals");
 }
