@@ -35,6 +35,7 @@ export class Panel {
         p,
         json!({"type":"entities_in_file","file_path":app,"fidelity":"high"}),
     );
+    crate::work_observations_af_perf_002::reset();
     let result = query(
         &state,
         p,
@@ -42,6 +43,7 @@ export class Panel {
             "type":"forward_edges","domain":"angular","entity_type":"Component","name":"Panel"
         }),
     );
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_member_lookup_visits, 8);
     let evidence = |name| {
         &result["edges"]
             .as_array()

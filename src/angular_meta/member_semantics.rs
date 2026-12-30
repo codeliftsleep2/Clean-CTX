@@ -5,7 +5,7 @@ use crate::semantic_intelligence::catalog::{MemberRecipe, Plan};
 use crate::ir::invocation_evidence::{
     DeclarationContextKind, InvocationEvidenceView, InvocationOccurrence, SourceSpan, WrittenCallee,
 };
-use crate::ir::typescript_resolution::member_declarations::MemberDeclaration;
+use crate::ir::typescript_resolution::member_declarations::{MemberDeclaration, MemberLookup};
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use std::collections::BTreeMap;
@@ -22,6 +22,7 @@ struct MemberProjection<'a> {
     plan: Option<Option<&'a Plan<String>>>,
     recipes: MemberRecipes<'a>,
     written_owners: BTreeMap<(usize, usize), Option<&'static str>>,
+    lookup: Option<MemberLookup<'a>>,
 }
 
 #[cfg(test)]
@@ -84,6 +85,7 @@ pub(crate) fn project_with_authority(
         plan: member_plan,
         recipes: MemberRecipes::new(),
         written_owners: BTreeMap::new(),
+        lookup: None,
     };
     for call in evidence.occurrences() {
         if let Some((owner_type, owner, member, kind, member_evidence)) = signal_call(
@@ -199,7 +201,8 @@ fn signal_call<'a>(
     };
     let (owner_type, member_evidence) = match authority {
         Some(authority) => {
-            let evidence = authority.member_at(context.declaration(), call.span())?;
+            let evidence = members.lookup.get_or_insert_with(|| MemberLookup::new(authority))
+                .get(context.declaration(), call.span())?;
             if evidence.owner.name != owner || evidence.member.name != member {
                 return None;
             }

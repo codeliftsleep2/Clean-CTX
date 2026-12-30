@@ -1,7 +1,9 @@
 //! Written Angular signal query declarations over current retained member evidence.
 use super::identity::ResolvedIdentity;
+use super::angular_query_reference::{Syntax, recipe};
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::invocation_evidence::SourceSpan;
+use crate::ir::typescript_resolution::member_declarations::MemberLookup;
 use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority, string_value::decode};
 use crate::layers::meta::semantic::EntityRef;
 use crate::workspace::{index::WorkspaceIndex, scope::WorkspaceScope};
@@ -109,6 +111,8 @@ pub(super) fn append_signals(
     edges: &mut Vec<Value>,
 ) -> bool {
     let mut observed = false;
+    let mut members = None;
+    let mut owner_roles = std::collections::BTreeMap::new();
     for member in &authority.member_declarations {
         if member.owner.name != subject.name || exact.is_some_and(|owner| *owner != member.owner) {
             continue;
@@ -139,13 +143,16 @@ pub(super) fn append_signals(
         };
         let Some(admitted) = span(field)
             .zip(span(call))
-            .and_then(|(field, call)| authority.member_at(field, call))
+            .and_then(|(field, call)| {
+                members.get_or_insert_with(|| MemberLookup::new(authority)).get(field, call)
+            })
         else {
             continue;
         };
         if admitted.owner != member.owner
             || admitted.member != member.member
-            || roles::declaration_role(authority, &admitted.owner) != Some(kind)
+            || *owner_roles.entry(&admitted.owner)
+                .or_insert_with(|| roles::declaration_role(authority, &admitted.owner)) != Some(kind)
         {
             continue;
         }
@@ -197,17 +204,8 @@ pub(super) fn query_api(
         callee
     };
     let api = authority.value_reference_at(span(api_site)?)?;
-    let (relation, plural) = match api.name.as_str() {
-        "viewChild" => ("HasViewQuery", false),
-        "contentChild" => ("HasContentQuery", false),
-        "viewChildren" if !required => ("HasViewQuery", true),
-        "contentChildren" if !required => ("HasContentQuery", true),
-        _ => return None,
-    };
-    if !roles::public_api(authority, api, "@angular/core", &api.name) {
-        return None;
-    }
-    Some((relation, required, plural))
+    let recipe = recipe(authority, api, Syntax::Signal, required)?;
+    Some((recipe.relation(), required, recipe.plural()))
 }
 
 pub(super) fn is_instance_field(field: Node<'_>) -> bool {

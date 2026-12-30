@@ -44,13 +44,48 @@ pub(super) fn project<'a>(
     Some(PropertyProjection { edge, property, entity: operand.identity, origins: origins.collect(), argument_evidence: operand.evidence, ancestry: &class.native.ancestry })
 }
 
-pub(super) fn trace_parity(
+#[cfg(feature = "dotnet")]
+pub(in crate::dotnet_meta) fn trace_compilation(
     classes: &super::RoleDecisions<'_>,
-    class: &ClassRoleDecision<'_>,
     file: &str,
     ordinary: &[SemanticEdge],
 ) {
-    let projected = class.property_relationships(file).inspect(|projection| {
+    if !tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE) {
+        return;
+    }
+    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
+    for edge in ordinary.iter().filter(|edge| edge.relation == super::SemanticRelation::HasEntity) {
+        by_owner.entry(edge.subject.name.as_str()).or_default().push(edge);
+    }
+    let mut decisions = std::collections::BTreeMap::new();
+    for class in classes.iter().filter(|class| {
+        class.native.files.iter().any(|owner| owner == file)
+            && class.base() == Some(super::BaseRole::DbContext)
+    }) {
+        decisions.entry(class.native.owner.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(class));
+    }
+    for (owner, class) in decisions {
+        let Some(class) = class else {
+            tracing::trace!(target: "clean_ctx::semantic_ef", file, owner,
+                "Ambiguous written owner in CLR entity property parity");
+            continue;
+        };
+        let ordinary = by_owner.remove(owner).into_iter().flatten();
+        trace_parity(classes, class, file, ordinary);
+    }
+}
+
+pub(super) fn trace_parity<'ordinary>(
+    classes: &super::RoleDecisions<'_>,
+    class: &ClassRoleDecision<'_>,
+    file: &str,
+    ordinary: impl IntoIterator<Item = &'ordinary SemanticEdge>,
+) {
+    let mut unbound_native = 0;
+    let projected = class.property_relationships(file).filter_map(|projection| {
+        let dependencies = classes.property_dependencies(projection);
         tracing::trace!(
             target: "clean_ctx::semantic_ef",
             owner = %class.native.owner,
@@ -61,14 +96,23 @@ pub(super) fn trace_parity(
             relation = ?projection.edge.relation,
             written_attribute_count = projection.property.written_attributes().count(),
             origins = ?projection.origins,
-            dependencies = ?classes.property_dependencies(projection),
-            "Qualified native EF entity property"
+            dependencies = ?dependencies,
+            "Observed native EF entity property"
         );
+        if dependencies.is_none() {
+            unbound_native += 1;
+            return None;
+        }
+        Some(&projection.edge)
     });
     let (unmatched_ordinary, unmatched_native) =
-        compare_entity_edges(ordinary.iter(), projected.map(|projection| &projection.edge));
+        compare_entity_edges(ordinary.into_iter(), projected);
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.csharp_property_parity_unbound += unbound_native;
+    });
     tracing::trace!(target: "clean_ctx::semantic_ef", file, owner = %class.native.owner,
-        unmatched_ordinary, unmatched_native,
+        unmatched_ordinary, unmatched_native, unbound_native,
         "CLR entity property parity totals");
 }
 

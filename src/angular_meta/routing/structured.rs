@@ -123,25 +123,26 @@ fn parse_object(
 ) {
     let bytes = source.as_bytes();
     let recipe = super::fields::fields();
-    let segment = pair_value(object, recipe.path, bytes)
-        .and_then(|node| quoted(node, bytes))
-        .unwrap_or_default();
+    let guard_fields = super::written_guard_fields();
+    let keys = [
+        recipe.path, recipe.component, recipe.resolve, recipe.lazy_component, recipe.lazy_children,
+        recipe.children, guard_fields[0], guard_fields[1], guard_fields[2], guard_fields[3],
+    ];
+    let [segment, component, resolvers, lazy_component, lazy_children, children, guards @ ..] =
+        select_route_fields(object, keys, bytes);
+    let segment = segment.and_then(|node| quoted(node, bytes)).unwrap_or_default();
     let path = join_path(parent_path, &segment);
-    let component =
-        pair_value(object, recipe.component, bytes).and_then(|node| identifier(node, bytes));
-    let mut guards = Vec::new();
-    let guard_counts = super::written_guard_fields().map(|field| {
-        let names = array_identifiers(pair_value(object, field, bytes), bytes);
+    let component = component.and_then(|node| identifier(node, bytes));
+    let mut guard_names = Vec::new();
+    let guard_counts = guards.map(|value| {
+        let names = array_identifiers(value, bytes);
         let count = names.len();
-        guards.extend(names);
+        guard_names.extend(names);
         count
     });
-    let resolvers = resolve_identifiers(pair_value(object, recipe.resolve, bytes), bytes);
-
-    let load_component_evidence =
-        pair_value(object, recipe.lazy_component, bytes).and_then(|node| lazy_evidence(node, bytes));
-    let load_children_evidence =
-        pair_value(object, recipe.lazy_children, bytes).and_then(|node| lazy_evidence(node, bytes));
+    let resolvers = resolve_identifiers(resolvers, bytes);
+    let load_component_evidence = lazy_component.and_then(|node| lazy_evidence(node, bytes));
+    let load_children_evidence = lazy_children.and_then(|node| lazy_evidence(node, bytes));
     let load_component = load_component_evidence
         .as_ref()
         .map(|(module, _)| module.clone());
@@ -165,12 +166,12 @@ fn parse_object(
         load_children,
         resolved_load_component,
         resolved_load_children,
-        guards,
+        guards: guard_names,
         guard_counts,
         resolvers,
     });
 
-    if let Some(children) = pair_value(object, recipe.children, bytes)
+    if let Some(children) = children
         && children.kind() == "array"
     {
         parse_array(
@@ -184,25 +185,29 @@ fn parse_object(
     }
 }
 
-fn pair_value<'tree>(
+fn select_route_fields<'tree, const N: usize>(
     object: tree_sitter::Node<'tree>,
-    key: &str,
+    keys: [&str; N],
     source: &[u8],
-) -> Option<tree_sitter::Node<'tree>> {
-    let mut cursor = object.walk();
-    object
-        .named_children(&mut cursor)
-        .filter(|node| node.kind() == "pair")
-        .find_map(|pair| {
-            (pair
-                .child_by_field_name("key")?
-                .utf8_text(source)
-                .ok()?
-                .trim_matches(|ch| ch == '\'' || ch == '"')
-                == key)
-                .then(|| pair.child_by_field_name("value"))
-                .flatten()
-        })
+) -> [Option<tree_sitter::Node<'tree>>; N] {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| counts.angular_route_field_scans += 1);
+    let mut selected = [None; N];
+    for member in object.named_children(&mut object.walk()).filter(|node| node.kind() == "pair") {
+        let Some(key) = member.child_by_field_name("key").and_then(|key| key.utf8_text(source).ok()) else {
+            continue;
+        };
+        let key = key.trim_matches(['\'', '"']);
+        let Some(value) = member.child_by_field_name("value") else { continue };
+        for (slot, expected) in selected.iter_mut().zip(keys) {
+            if key == expected {
+                // Preserve written presentation's first explicit value.
+                // Native relationship qualification remains independent.
+                slot.get_or_insert(value);
+            }
+        }
+    }
+    selected
 }
 
 fn quoted(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {

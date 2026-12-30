@@ -388,9 +388,13 @@ def main():
                        action="store_const", const="catalog-attribute")
     modes.add_argument("--measure-publication", choices=("phase-c", "phase-d", "phase-e"))
     parser.add_argument("--publication-run-id")
+    parser.add_argument("--verify-clr-bases", action="store_true",
+                        help="Verify qualified compiler base receipts from the standard CLR fixture")
     modes.add_argument("--jvm-inventory", type=Path,
                        help="Disposable, enrolled JVM service inventory to stale during restore")
     args = parser.parse_args()
+    if args.verify_clr_bases and args.clr_producer_release is not True:
+        parser.error("--verify-clr-bases requires --clr-producer-release")
     if args.publication_run_id and (
         not args.measure_publication
         or len(args.publication_run_id) != 32
@@ -565,6 +569,8 @@ def main():
                CLEAN_CTX_SEMANTIC_SHADOW_PROFILE=str(profile),
                CLEAN_CTX_LOG_FILTER="warn,clean_ctx::semantic_http=trace", CLEAN_CTX_LOG_FORMAT="json")
     env.pop("CLEAN_CTX_SEMANTIC_SHADOW_RELOAD_TICKET", None)
+    if args.verify_clr_bases:
+        env["CLEAN_CTX_LOG_FILTER"] += ",clean_ctx::semantic_clr_bases=trace"
     binary_hash = file_sha256(binary)
     if args.binary_sha256 and binary_hash != args.binary_sha256.lower():
         raise RuntimeError("Clean-CTX executable differs from the focused build receipt")
@@ -677,6 +683,26 @@ def main():
         save(output / "publication-diagnostics.json", events)
         raise RuntimeError(f"Protected HTTP publication did not commit. See {output / 'publication-diagnostics.json'}")
     published = checkpoint(database, caller)
+    if args.verify_clr_bases:
+        symbols = Path(enrollment["evaluated_references"]["symbols"]["path"])
+        rows = [json.loads(row["message"]["text"])
+                for run in read_json(symbols)["runs"] for row in run["results"]
+                if row.get("ruleId") == "CCTX0194"]
+        identities = {"Microsoft.AspNetCore.Mvc.ControllerBase", "System.IEquatable`1"}
+        if len(rows) != len(identities) or {row["type"] for row in rows} != identities:
+            raise RuntimeError("The pinned CLR capture must contain both expected base receipts")
+        expected = {(row["start"], row["end"], row["type"], row["arity"], row["assembly_identity"])
+                    for row in rows if Path(row["source"]).resolve() == endpoint}
+        qualified = [event for event in trace_events(output, "publish")
+                     if event.get("message") == "Qualified compiler base receipt"
+                     and Path(event["owner"]).resolve() == endpoint]
+        actual = {(event["start"], event["end"], event["identity"], event["arity"], event["assembly"])
+                  for event in qualified}
+        save(output / "qualified-clr-base-receipts.json", qualified)
+        if len(expected) != len(identities) or expected != actual:
+            raise RuntimeError("Production qualification did not preserve both pinned CLR base occurrences")
+        checks["qualified_clr_base_receipts"] = True
+        save(receipt, checks)
     unrelated = checkpoint(database, endpoint)
     peer_checkpoints = {peer: checkpoint(database, peer) for peer in peers}
     save(output / "published.json", published)

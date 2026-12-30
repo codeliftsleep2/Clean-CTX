@@ -20,8 +20,11 @@ public sealed class ReferenceEvidenceAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor CompilationReceipt = new(
         "CCTX0193", "Observed C# compilation inputs", "{0}", "CleanCtxEvidence",
         DiagnosticSeverity.Info, isEnabledByDefault: true);
+    private static readonly DiagnosticDescriptor BaseReceipt = new(
+        "CCTX0194", "Exact referenced C# base operand", "{0}", "CleanCtxEvidence",
+        DiagnosticSeverity.Info, isEnabledByDefault: true);
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Receipt, CompilationReceipt];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Receipt, CompilationReceipt, BaseReceipt];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -71,14 +74,26 @@ public sealed class ReferenceEvidenceAnalyzer : DiagnosticAnalyzer
         string? sourceHash = null;
         var textOffset = 0;
         var byteOffset = 0;
-        foreach (var attribute in root.DescendantNodes().OfType<AttributeSyntax>())
+        var observeBases = demands.Any(demand => demand.StartsWith("base:", StringComparison.Ordinal));
+        foreach (var node in root.DescendantNodes())
         {
-            var symbol = context.SemanticModel.GetSymbolInfo(attribute, context.CancellationToken);
-            if (symbol.Symbol is not IMethodSymbol constructor || symbol.CandidateReason != CandidateReason.None)
+            var attribute = node as AttributeSyntax;
+            var baseType = observeBases && node is BaseTypeSyntax operand ? operand.Type : null;
+            var occurrence = (SyntaxNode?)attribute ?? baseType;
+            if (occurrence is null)
                 continue;
-            var type = constructor.ContainingType.ToDisplayString();
-            if (!demands.Contains(type)
-                || !references.TryGetValue(constructor.ContainingAssembly, out var reference)
+            var symbol = context.SemanticModel.GetSymbolInfo(occurrence, context.CancellationToken);
+            if (symbol.CandidateReason != CandidateReason.None)
+                continue;
+            var referencedType = attribute is not null
+                ? (symbol.Symbol as IMethodSymbol)?.ContainingType
+                : symbol.Symbol as INamedTypeSymbol;
+            if (referencedType is null || referencedType.TypeKind == TypeKind.Error)
+                continue;
+            var type = attribute is not null ? referencedType.ToDisplayString() : MetadataName(referencedType);
+            var assembly = referencedType.ContainingAssembly;
+            if (assembly is null || !demands.Contains(attribute is not null ? type : $"base:{type}")
+                || !references.TryGetValue(assembly, out var reference)
                 || reference?.FilePath is not string path
                 || !Path.IsPathFullyQualified(path))
                 continue;
@@ -95,9 +110,21 @@ public sealed class ReferenceEvidenceAnalyzer : DiagnosticAnalyzer
                 sourceHashes.Add(tree, sourceHash);
             }
             // DescendantNodes walks in source order. Advancing the offset
-            // avoids rereading the file prefix for each requested attribute.
-            byteOffset += Encoding.UTF8.GetByteCount(source.AsSpan(textOffset, attribute.SpanStart - textOffset));
-            textOffset = attribute.SpanStart;
+            // avoids rereading the file prefix for each requested occurrence.
+            byteOffset += Encoding.UTF8.GetByteCount(source.AsSpan(textOffset, occurrence.SpanStart - textOffset));
+            textOffset = occurrence.SpanStart;
+            var end = byteOffset + Encoding.UTF8.GetByteCount(source.AsSpan(textOffset, occurrence.Span.Length));
+            if (attribute is null)
+            {
+                var baseReceipt = JsonSerializer.Serialize(new
+                {
+                    source = tree.FilePath, source_hash = sourceHash, start = byteOffset, end,
+                    type, arity = referencedType.Arity, kind = referencedType.TypeKind.ToString(),
+                    assembly = path, assembly_identity = assembly.Identity.ToString(), assembly_hash = assemblyHash,
+                });
+                context.ReportDiagnostic(Diagnostic.Create(BaseReceipt, occurrence.GetLocation(), baseReceipt));
+                continue;
+            }
             var declaration = attribute.Parent?.Parent as MethodDeclarationSyntax;
             var action = declaration is null
                 ? null
@@ -108,10 +135,10 @@ public sealed class ReferenceEvidenceAnalyzer : DiagnosticAnalyzer
                 source = tree.FilePath,
                 source_hash = sourceHash,
                 start = byteOffset,
-                end = byteOffset + Encoding.UTF8.GetByteCount(source.AsSpan(textOffset, attribute.Span.Length)),
+                end,
                 type,
                 assembly = path,
-                assembly_identity = constructor.ContainingAssembly.Identity.ToString(),
+                assembly_identity = assembly.Identity.ToString(),
                 assembly_hash = assemblyHash,
                 operation,
                 action_start = operation is null ? (int?)null : Encoding.UTF8.GetByteCount(source.AsSpan(0, declaration!.SpanStart)),
@@ -120,6 +147,15 @@ public sealed class ReferenceEvidenceAnalyzer : DiagnosticAnalyzer
             });
             context.ReportDiagnostic(Diagnostic.Create(Receipt, attribute.GetLocation(), receipt));
         }
+    }
+
+    private static string MetadataName(INamedTypeSymbol type)
+    {
+        if (type.ContainingType is { } containing)
+            return $"{MetadataName(containing)}+{type.MetadataName}";
+        return type.ContainingNamespace.IsGlobalNamespace
+            ? type.MetadataName
+            : $"{type.ContainingNamespace.ToDisplayString()}.{type.MetadataName}";
     }
 
     private static void ObserveCompilation(

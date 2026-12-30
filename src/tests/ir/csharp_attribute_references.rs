@@ -3,6 +3,63 @@ use crate::ir::csharp_resolution::CSharpSourceSpan;
 use serde_json::json;
 
 #[test]
+fn issue_192_csharp_base_receipt_requires_compiler_manifest_and_unique_span() {
+    use super::base_occurrences::{BaseOccurrence, index};
+
+    let workspace = tempfile::tempdir().unwrap();
+    let source = workspace.path().join("Program.cs");
+    let assembly = workspace.path().join("System.Runtime.dll");
+    std::fs::write(&assembly, b"compiler input").unwrap();
+    let hash = crate::cache::content_hash(b"compiler input");
+    let compilation: CompilationInputs = serde_json::from_value(json!({
+        "assembly":"Program",
+        "sources":[{"path":source,"hash":hash}],
+        "references":[{"path":assembly,"hash":hash}],
+    })).unwrap();
+    let row = json!({
+        "source":source,"source_hash":hash,"start":10,"end":24,
+        "type":"System.IEquatable`1","arity":1,"kind":"Interface",
+        "assembly":assembly,"assembly_identity":"System.Runtime","assembly_hash":hash,
+    });
+    let decode = |row| serde_json::from_value::<BaseOccurrence>(row).unwrap();
+    let evaluated = EvaluatedReferences::decode(&serde_json::to_vec(&json!({
+        "Properties":{"TargetFramework":"net8.0","RuntimeFrameworkVersion":"8.0.99"},
+        "Items":{
+            "Compile":[{"FullPath":source}],
+            "ReferencePath":[{
+                "FullPath":assembly,"FrameworkReferenceName":"Microsoft.NETCore.App",
+                "FrameworkReferenceVersion":"8.0.12","NuGetPackageId":"Microsoft.NETCore.App.Ref",
+                "NuGetPackageVersion":"8.0.12"
+            }]
+        }
+    })).unwrap()).unwrap();
+    let base = decode(row.clone());
+    let owner = crate::dictionary::path::canonical_identity_key(source.to_str().unwrap());
+    let mut verified = HashMap::new();
+    assert!(base.bind(&evaluated, &owner, "stale", &mut verified).is_none());
+    assert!(base.bind(&evaluated, "foreign.cs", &hash, &mut verified).is_none());
+    assert!(verified.is_empty());
+    let reference = base.bind(&evaluated, &owner, &hash, &mut verified).unwrap();
+    assert_eq!(reference.target_framework, "net8.0");
+    assert!(matches!(reference.reference_owner, ReferenceOwner::FrameworkPack { pack_version, .. }
+        if pack_version == "8.0.12"));
+    std::fs::write(&assembly, b"changed compiler input").unwrap();
+    assert!(base.bind(&evaluated, &owner, &hash, &mut HashMap::new()).is_none());
+    let mut independent = row.clone();
+    independent["start"] = json!(30);
+    independent["end"] = json!(44);
+    let rows = index(vec![decode(row.clone()), decode(independent), decode(row.clone())], &compilation);
+    assert!(rows[&owner][&(10, 24)].is_none());
+    assert!(rows[&owner][&(30, 44)].is_some());
+    let mut changed = row.clone();
+    changed["assembly_hash"] = json!(crate::cache::content_hash(b"different reference"));
+    assert!(index(vec![decode(changed)], &compilation)[&owner][&(10, 24)].is_none());
+    let mut changed = row;
+    changed["arity"] = json!(0);
+    assert!(index(vec![decode(changed)], &compilation)[&owner][&(10, 24)].is_none());
+}
+
+#[test]
 fn issue_192_csharp_attribute_receipt_requires_exact_occurrence_and_revision() {
     let workspace = tempfile::tempdir().unwrap();
     let source = workspace.path().join("Controller.cs");
@@ -29,7 +86,9 @@ fn issue_192_csharp_attribute_receipt_requires_exact_occurrence_and_revision() {
         }))
         .unwrap()
     };
-    let receipts = AttributeReferences::decode(&log(vec![row.clone()])).unwrap();
+    let invalid_base = json!({"ruleId":"CCTX0194", "message":{"text":"malformed"}});
+    let receipts = AttributeReferences::decode(&log(vec![row.clone(), invalid_base])).unwrap();
+    assert!(receipts.bases.is_empty());
     let span = CSharpSourceSpan {
         start_byte: 10,
         end_byte: 15,

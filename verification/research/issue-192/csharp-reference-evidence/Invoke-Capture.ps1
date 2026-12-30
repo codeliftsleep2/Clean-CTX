@@ -134,6 +134,36 @@ foreach ($name in $expectedOperations.Keys) {
     }
 }
 
+if (-not $CatalogAttribute -and -not $BuiltInVerbs) {
+    $baseRows = @($log.runs.results | Where-Object ruleId -CEQ 'CCTX0194')
+    if ($baseRows.Count -ne 2) { throw 'Expected compiler class and generic interface base receipts' }
+    $baseSymbols = @($baseRows | ForEach-Object { $_.message.text | ConvertFrom-Json })
+    $sourceText = [IO.File]::ReadAllText($expectedSource, $utf8)
+    $sourceBytes = $utf8.GetBytes($sourceText)
+    $sourceHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($sourceBytes)).ToLowerInvariant()
+    $expectedBases = @(
+        @{ Type = 'Microsoft.AspNetCore.Mvc.ControllerBase'; Written = 'ControllerBase'; Kind = 'Class'; Arity = 0; Pack = 'Microsoft.AspNetCore.App' }
+        @{ Type = 'System.IEquatable`1'; Written = 'IEquatable<int>'; Kind = 'Interface'; Arity = 1; Pack = 'Microsoft.NETCore.App' }
+    )
+    foreach ($expected in $expectedBases) {
+        $matchesBase = @($baseSymbols | Where-Object type -CEQ $expected.Type)
+        if ($matchesBase.Count -ne 1) { throw "Expected one compiler receipt for $($expected.Type)" }
+        $base = $matchesBase[0]
+        $reference = @($evaluated.Items.ReferencePath | Where-Object {
+            $_.FullPath -eq $base.assembly -and $_.FrameworkReferenceName -ceq $expected.Pack -and
+            $_.FrameworkReferenceVersion
+        })
+        if ($base.source -ne $expectedSource -or $base.start -lt 0 -or
+            $base.end -le $base.start -or $base.end -gt $sourceBytes.Length -or
+            $utf8.GetString($sourceBytes, $base.start, ($base.end - $base.start)) -cne $expected.Written -or
+            $base.arity -ne $expected.Arity -or $base.kind -cne $expected.Kind -or
+            $reference.Count -ne 1 -or $base.source_hash -cne $sourceHash -or
+            $base.assembly_hash -cne (Get-FileHash -LiteralPath $reference[0].FullPath).Hash.ToLowerInvariant()) {
+            throw "Compiler base receipt differs from the source or evaluated reference for $($expected.Type)"
+        }
+    }
+}
+
 function Get-Pin([string]$Path) {
     $hex = (Get-FileHash -LiteralPath $Path).Hash
     @{ path = $Path; sha256 = @([Convert]::FromHexString($hex)) }

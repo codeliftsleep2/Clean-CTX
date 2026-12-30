@@ -215,6 +215,8 @@ class Combined {
 }
 TestBed.configureTestingModule({declarations: [Combined]});
 TestBed.createComponent(Combined);
+describe('Combined suite', () => { it('runs', () => {}); });
+const callback = vi.fn();
 "#;
     let (evidence, tree) =
         crate::ir::invocation_evidence::collect_typescript_source_with_tree(source).unwrap();
@@ -244,6 +246,8 @@ TestBed.createComponent(Combined);
         "Φcontrol:name",
         "ΦpipeRx:result$",
         "ΦtestBed:declarations=[Combined]",
+        "Φit:runs",
+        "Φspy:callback",
     ] {
         assert!(rendered.contains(expected), "{rendered}");
     }
@@ -251,7 +255,10 @@ TestBed.createComponent(Combined);
     assert_eq!(counts.typescript_value_import_index_builds, 1);
     assert_eq!(counts.form_shape_parses, 0);
     assert_eq!(counts.reactive_form_evaluations, 1);
-    assert_eq!(counts.test_bed_observation_scans, 1);
+    assert_eq!(counts.test_bed_observation_scans, 0);
+    assert_eq!(counts.test_bed_invocation_scans, 1);
+    assert_eq!(counts.angular_written_testing_call_scans, 0);
+    assert_eq!(counts.angular_testing_relevance_checks, 1);
     assert!(edges.iter().any(|edge| edge.relation
         == crate::layers::meta::semantic::SemanticRelation::Defines
         && edge.subject.domain == "ngrx"

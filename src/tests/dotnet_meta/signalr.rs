@@ -64,11 +64,13 @@ mod tests {
                 public void After() {}
             }
         "#;
+        crate::work_observations_af_perf_002::reset();
         let block = extract_signalr(source, Fidelity::Medium).unwrap();
         let operations: Vec<_> = block.lines.iter().map(String::as_str)
             .filter(|line| line.starts_with("Φgroup:") || line.starts_with("Φuser:"))
             .collect();
         assert_eq!(operations, ["Φgroup:room", "Φuser:userId", "Φgroup:room", "Φuser:userId"]);
+        assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_hub_suffix_operand_decodes, 2);
     }
 
     #[test]

@@ -20,7 +20,7 @@
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Parser, Query, QueryCursor};
 
-use super::annotations::{annotation_patterns, weak_import_qualifier};
+use super::annotations::{annotation_pattern_candidates, weak_import_qualifier};
 use crate::compression::language::safe_java_language;
 
 /// Tree-sitter query to find annotation nodes in Java AST.
@@ -31,18 +31,6 @@ const SPRING_ANNOTATION_QUERY: &str = r#"
 static COMPILED_SPRING_ANNOTATION_QUERY: std::sync::OnceLock<
     Result<Query, tree_sitter::QueryError>,
 > = std::sync::OnceLock::new();
-
-fn strong_annotations() -> impl Iterator<Item = &'static str> {
-    annotation_patterns(true)
-}
-
-/// Spring-specific annotation names that are NOT unique to Spring
-/// (e.g. `@Autowired` is also used in plain Spring, `@Value` can be
-/// used in non-Spring contexts). These count as weak signals and must
-/// be paired with a strong signal to trigger Meta-Layer output.
-fn weak_annotations() -> impl Iterator<Item = &'static str> {
-    annotation_patterns(false)
-}
 
 /// Decide whether the given source code is from a Spring Boot file.
 ///
@@ -136,17 +124,17 @@ fn has_spring_annotation(
 
                 // Try direct match with @ prefix
                 let written_name = text.strip_prefix('@').unwrap_or(text);
-                if strong_annotations()
-                    .any(|annotation| written_name.starts_with(annotation.trim_start_matches('@')))
-                {
-                    return true;
-                }
-
-                if weak_annotations().any(|pattern| {
-                    text.starts_with(pattern)
-                        || text.starts_with(pattern.trim_start_matches('@').trim_end_matches('('))
-                }) && has_spring_import(source, imported) {
-                    return true;
+                for &(pattern, strong) in annotation_pattern_candidates(written_name) {
+                    let name = pattern.trim_start_matches('@');
+                    if strong && written_name.starts_with(name) {
+                        return true;
+                    }
+                    if !strong
+                        && (text.starts_with(pattern) || text.starts_with(name.trim_end_matches('(')))
+                        && has_spring_import(source, imported)
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -161,13 +149,9 @@ fn has_spring_annotation(
 /// A-11 enhancement: We now check if the match is in a comment to avoid
 /// false positives from commented-out code or documentation.
 pub(super) fn string_based_spring_detect(source: &str, imported: &mut Option<bool>) -> bool {
-    let mut patterns: Vec<_> = strong_annotations().map(|pattern| (pattern, true))
-        .chain(weak_annotations().map(|pattern| (pattern, false)))
-        .map(|(pattern, strong)| FallbackPattern {
-            pattern, strong, last_line: None, vetoed: false,
-        }).collect();
+    let mut patterns = std::collections::BTreeMap::<_, FallbackPattern>::new();
     #[cfg(test)]
-    let mut line_visits = 0;
+    let (mut line_visits, mut candidate_checks) = (0, 0);
     for (line_index, line) in source.lines().enumerate() {
         #[cfg(test)]
         {
@@ -179,9 +163,21 @@ pub(super) fn string_based_spring_detect(source: &str, imported: &mut Option<boo
         for (position, _) in line.match_indices('@') {
             let suffix = &line[position..];
             let mut veto = None;
-            for pattern in patterns.iter_mut().filter(|pattern| {
-                !pattern.vetoed && pattern.last_line != Some(line_index) && suffix.starts_with(pattern.pattern)
-            }) {
+            let candidates = annotation_pattern_candidates(&suffix[1..]);
+            #[cfg(test)]
+            {
+                candidate_checks += candidates.len();
+            }
+            for &(prefix, strong) in candidates {
+                if !suffix.starts_with(prefix) {
+                    continue;
+                }
+                let pattern = patterns.entry(prefix).or_insert(FallbackPattern {
+                    strong, last_line: None, vetoed: false,
+                });
+                if pattern.vetoed || pattern.last_line == Some(line_index) {
+                    continue;
+                }
                 pattern.last_line = Some(line_index);
                 pattern.vetoed = *veto.get_or_insert_with(|| {
                     for &byte in &line.as_bytes()[cursor..position] {
@@ -208,14 +204,14 @@ pub(super) fn string_based_spring_detect(source: &str, imported: &mut Option<boo
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| {
         counts.spring_detection_fallback_lines += line_visits;
+        counts.spring_detection_fallback_candidates += candidate_checks;
     });
-    patterns.iter().any(|pattern| pattern.strong && pattern.usable())
-        || patterns.iter().any(|pattern| !pattern.strong && pattern.usable())
+    patterns.values().any(|pattern| pattern.strong && pattern.usable())
+        || patterns.values().any(|pattern| !pattern.strong && pattern.usable())
             && has_spring_import(source, imported)
 }
 
 struct FallbackPattern {
-    pattern: &'static str,
     strong: bool,
     last_line: Option<usize>,
     vetoed: bool,

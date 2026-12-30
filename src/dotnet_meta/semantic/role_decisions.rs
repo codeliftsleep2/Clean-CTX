@@ -188,6 +188,10 @@ impl<'a> RoleDecisions<'a> {
         self.bind_dependencies(projection.dependency_sources())
     }
 
+    pub(super) fn source_revision(&self, source: &str) -> Option<&str> {
+        self.source_revisions?.get(source).copied()
+    }
+
     pub(super) fn bind_dependencies<'b>(
         &self,
         sources: impl IntoIterator<Item = &'b str>,

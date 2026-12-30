@@ -301,8 +301,12 @@ pub(crate) fn run_meta_layer_with_config_path_regions_and_evidence<'a, 'operatio
 
     // Detect testing independently — Vitest specs and TestBed setup do not
     // require Angular decorators. Path evidence is used only for `.spec.ts`.
-    let testing_shape = if testing_enabled && testing::is_testing_source(source_code, path) {
-        precomputed.testing.unwrap_or_else(|| testing::extract_testing_shape_with_regions(source_code, fidelity, lexical_regions))
+    let testing_shape = if testing_enabled {
+        precomputed.testing.unwrap_or_else(|| {
+            testing::is_testing_source(source_code, path)
+                .then(|| testing::extract_testing_shape_with_regions(source_code, fidelity, lexical_regions))
+                .flatten()
+        })
     } else {
         None
     };

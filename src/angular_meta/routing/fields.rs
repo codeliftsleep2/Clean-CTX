@@ -25,6 +25,10 @@ pub(in crate::angular_meta) struct Fields {
     pub(in crate::angular_meta) router_module: &'static str,
     root_method: &'static str,
     child_method: &'static str,
+    pub(super) written_guard_prefix: &'static str,
+    pub(super) written_guard_function: &'static str,
+    pub(super) written_resolver_interface: &'static str,
+    pub(super) written_resolver_function: &'static str,
 }
 
 pub(in crate::angular_meta) fn fields() -> &'static Fields {
@@ -37,6 +41,8 @@ pub(in crate::angular_meta) fn fields() -> &'static Fields {
             fields.lazy_component, fields.lazy_children, fields.resolve,
             fields.router_package, fields.routes_type, fields.provide_router,
             fields.router_module, fields.root_method, fields.child_method,
+            fields.written_guard_prefix, fields.written_guard_function,
+            fields.written_resolver_interface, fields.written_resolver_function,
         ];
         let mut distinct = BTreeSet::new();
         assert!(names.into_iter().all(|name| !name.is_empty() && distinct.insert(name)));

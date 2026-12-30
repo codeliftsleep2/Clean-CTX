@@ -434,6 +434,12 @@ fn is_identifier(value: &str) -> bool {
 
 type GroupFields<T> = BTreeMap<String, WrittenProperty<(usize, T)>>;
 
+fn record_group_field<T>(properties: &mut GroupFields<T>, position: usize, key: &str, value: Option<T>) {
+    if let Some(name) = static_property_name(key) {
+        properties.entry(name).or_default().record(value.map(|value| (position, value)));
+    }
+}
+
 fn ordered_group_fields<T>(properties: GroupFields<T>) -> Vec<(usize, String, T)> {
     let mut selected: Vec<_> = properties.into_iter().filter_map(|(name, property)| {
         let (position, value) = property.unique()?;
@@ -454,15 +460,12 @@ fn extract_group_fields(
     };
     let mut properties = GroupFields::new();
     for (position, entry) in split_top_level_borrowed(object, ',').into_iter().enumerate() {
-        // Accepted keys are identifiers or quoted identifiers, so a colon
-        // inside an unsupported key cannot select its value.
-        let (key, value) = entry.split_once(':')
-            .map_or((entry, None), |(key, value)| (key, Some(value.trim())));
-        let Some(name) = static_property_name(key) else {
-            continue;
-        };
-        properties.entry(name).or_default()
-            .record(value.filter(|value| !value.is_empty()).map(|value| (position, value)));
+        let (key, value) = crate::meta_util::split_once_top_level(entry, ':')
+            .map_or_else(
+                || (entry.split_once('(').map_or(entry, |(key, _)| key), None),
+                |(key, value)| (key, (!value.is_empty()).then_some(value)),
+            );
+        record_group_field(&mut properties, position, key, value);
     }
     let selected = ordered_group_fields(properties);
     let mut fields = Vec::with_capacity(selected.len());

@@ -3,6 +3,35 @@ use crate::semantic_intelligence::catalog::{Plan, written_shapes::embedded_ngrx_
 use std::num::NonZeroUsize;
 
 #[test]
+fn issue_192_ngrx_dependencies_reuse_written_import_index() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = root.path().join("app.ts");
+    let named = root.path().join("state.ts");
+    let type_only = root.path().join("types.ts");
+    std::fs::write(&named, "export const state = {};").unwrap();
+    std::fs::write(&type_only, "export interface State {}").unwrap();
+    let source = "import { StoreModule } from '@ngrx/store'; import './state'; import { state } from './state'; import type { State } from './types'; StoreModule.forRoot(state);";
+    let owner = owner.to_str().unwrap();
+    let tree = parse(source).unwrap();
+    let imports = ValueImportIndex::new(owner, source, tree.root_node());
+    assert_eq!(imports.written_relative_modules().count(), 2);
+    crate::work_observations_af_perf_002::reset();
+    let evaluate = crate::angular_meta::ngrx::object_actions::evaluate_with_profile;
+    let (edges, dependencies) = evaluate(owner, source, Some(&tree), Some(&imports), profile(), (owner, false));
+    assert!(edges.iter().any(|edge| edge.layer == MAP_LAYER && edge.object.name == "state"));
+    assert_eq!(dependencies.len(), 2);
+    for path in [named, type_only] {
+        let expected = crate::dictionary::path::canonical_identity_key(path.to_str().unwrap());
+        assert!(dependencies.iter().any(|entry| entry.file_path == expected && entry.source_hash.is_some()));
+    }
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds, 0);
+    let (fallback_edges, fallback_dependencies) = evaluate(owner, source, None, None, profile(), (owner, false));
+    assert_eq!(fallback_edges.len(), edges.len());
+    assert_eq!(fallback_dependencies, dependencies);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds, 1);
+}
+
+#[test]
 fn issue_192_ngrx_registration_recipe_pins_compatible_native_selection() {
     let reference = include_str!("../../angular_meta/ngrx/factory-reference.json");
     let mut definitions: serde_json::Value = serde_json::from_str(reference).unwrap();

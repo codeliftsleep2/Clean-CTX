@@ -2,7 +2,7 @@
 use super::{
     ConstructionKind, FieldDecl, FieldKind, FormArtifact, FormDecl, GroupFields, ReactiveFormShape,
     bound::{self, ReceiverProofs},
-    normalize_artifacts, ordered_group_fields, static_property_name,
+    normalize_artifacts, ordered_group_fields, record_group_field, static_property_name,
     profile::Profile,
     validators::collect_native_validators,
 };
@@ -114,13 +114,9 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
             let Some((key, value)) = crate::meta_util::written_object_member(property) else {
                 continue;
             };
-            let Some(name) = self.source.get(key.byte_range())
-                .and_then(static_property_name)
-            else {
-                continue;
-            };
-            let value = value.map(|value| (position, value));
-            selected.entry(name).or_default().record(value);
+            if let Some(key) = self.source.get(key.byte_range()) {
+                record_group_field(&mut selected, position, key, value);
+            }
         }
         ordered_group_fields(selected)
             .into_iter()

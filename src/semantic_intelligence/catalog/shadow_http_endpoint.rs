@@ -489,12 +489,15 @@ impl super::ReferenceEvidence {
             .reference
             .action_operation
             .ok_or(Refusal::MissingProof)?;
-        self.symbols
-            .as_ref()
-            .ok_or(Refusal::MissingProof)?
-            .compilation_current(identity, sources, self.inputs.iter(), verified, checked)
-            .then_some(Some(proof))
-            .ok_or(Refusal::Stale)
+        let symbols = self.symbols.as_ref().ok_or(Refusal::MissingProof)?;
+        let first_compilation_check = checked.is_none();
+        if !symbols.compilation_current(identity, sources, self.inputs.iter(), verified, checked) {
+            return Err(Refusal::Stale);
+        }
+        if first_compilation_check && let Some(owner) = action.source.to_str() {
+            symbols.trace_current_base_references(&self.evaluated, owner, &action.source_hash, verified);
+        }
+        Ok(Some(proof))
     }
 
     pub(in crate::semantic_intelligence::catalog::shadow) fn admits_action_owner(

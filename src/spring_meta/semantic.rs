@@ -46,55 +46,21 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
 
     // Controller -> Autowired -> Service
     if includes_autowired(fidelity) {
-        for declared_type in capture.projected_autowired_types() {
-            edges.push(autowired(class_name, declared_type));
-        }
+        edges.extend(capture.projected_autowired_types()
+            .filter_map(|(declared_type, recipe)| recipe.edge(class_name, declared_type)));
     }
 
     // Configuration -> BeanProduces
-    for method in capture.projected_beans() {
-        edges.push(bean_produces(class_name, method));
-    }
+    edges.extend(capture.projected_beans()
+        .filter_map(|(method, recipe)| recipe.edge(class_name, method)));
 
-    if class.configuration_properties {
-        edges.push(configuration_properties(class_name));
-    }
+    edges.extend(class.configuration_properties.and_then(|recipe| recipe.edge(class_name, class_name)));
 
     edges
 }
 
 pub(crate) fn includes_autowired(fidelity: Fidelity) -> bool {
     fidelity == Fidelity::High
-}
-
-pub(crate) fn autowired(class: &str, declared_type: &str) -> SemanticEdge {
-    SemanticEdge {
-        relation: SemanticRelation::Autowired,
-        subject: EntityRef::new("spring", "Controller", class),
-        object: EntityRef::new("spring", "Service", declared_type),
-        layer: "spring",
-        call_evidence: None,
-    }
-}
-
-pub(crate) fn bean_produces(class: &str, method: &str) -> SemanticEdge {
-    SemanticEdge {
-        relation: SemanticRelation::BeanProduces,
-        subject: EntityRef::new("spring", "Configuration", class),
-        object: EntityRef::new("spring", "Bean", method),
-        layer: "spring",
-        call_evidence: None,
-    }
-}
-
-pub(crate) fn configuration_properties(class: &str) -> SemanticEdge {
-    SemanticEdge {
-        relation: SemanticRelation::ConfigurationProperties,
-        subject: EntityRef::new("spring", "Configuration", class),
-        object: EntityRef::new("spring", "Properties", class),
-        layer: "spring",
-        call_evidence: None,
-    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────

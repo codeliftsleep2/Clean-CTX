@@ -141,7 +141,7 @@ fn units(count: usize, density: usize, depth: usize) -> Vec<CSharpCompilationUni
             attributes: vec![],
         })
         .collect();
-    vec![CSharpCompilationUnit { classes }]
+    vec![CSharpCompilationUnit { classes, ..Default::default() }]
 }
 #[test]
 fn afperf_a4_paired_construction_cost() {

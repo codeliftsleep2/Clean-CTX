@@ -1,5 +1,6 @@
 //! Validate retained relation endpoints against their consumed native capture.
 use super::{DeclarationId, TypeScriptAuthority};
+use super::member_declarations::{MemberDeclaration, MemberLookup};
 use crate::layers::meta::canonical_endpoint::CanonicalEndpoint;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge};
 
@@ -143,6 +144,7 @@ impl TypeScriptAuthority {
                 | UsesApplicationConfig | ProvidesRouteConfig)
                 || matches!(edge.subject.entity_type, "ApplicationBootstrap" | "RouterInstallation")
         };
+        let mut members = None;
         let admitted = edges.iter().all(|edge| {
             if edge.relation == crate::layers::meta::semantic::SemanticRelation::ResolvedBy
                 && (resolver_enrolled || edge.subject.canonical.is_some() || edge.object.canonical.is_some())
@@ -358,7 +360,13 @@ impl TypeScriptAuthority {
                     | crate::layers::meta::semantic::SemanticRelation::HasOutput
             ) && (edge.subject.canonical.is_some() || edge.object.canonical.is_some())
             {
-                return self.admits_member_pair(edge);
+                return Self::admits_member_pair(edge, |field, initializer| {
+                    if edges.len() == 1 {
+                        self.member_at(field, initializer)
+                    } else {
+                        members.get_or_insert_with(|| MemberLookup::new(self)).get(field, initializer)
+                    }
+                });
             }
             let (subject, object) = match (&edge.subject.canonical, &edge.object.canonical) {
                 (None, None) => return true,
@@ -405,7 +413,11 @@ impl TypeScriptAuthority {
         true
     }
 
-    fn admits_member_pair(&self, edge: &SemanticEdge) -> bool {
+    fn admits_member_pair<'a>(
+        edge: &SemanticEdge,
+        lookup: impl FnOnce(crate::ir::invocation_evidence::SourceSpan, crate::ir::invocation_evidence::SourceSpan)
+            -> Option<&'a MemberDeclaration>,
+    ) -> bool {
         let (
             Some(CanonicalEndpoint::Declaration {
                 declaration: owner,
@@ -425,7 +437,7 @@ impl TypeScriptAuthority {
         ) else {
             return false;
         };
-        let Some(pair) = self.member_at(field, initializer) else {
+        let Some(pair) = lookup(field, initializer) else {
             return false;
         };
         let expected_owner: crate::layers::meta::canonical_endpoint::CanonicalDeclaration =

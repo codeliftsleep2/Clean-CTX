@@ -1,55 +1,5 @@
 //! Depth-, delimiter-, string-, and comment-aware scanning primitives.
 
-/// Split into trimmed, non-empty top-level segments, respecting strings and nested groups.
-pub fn split_top_level(text: &str, delim: char) -> Vec<String> {
-    let parts = split_top_level_borrowed(text, delim);
-    parts.into_iter().map(str::to_owned).collect()
-}
-
-pub(crate) fn split_top_level_borrowed(text: &str, delim: char) -> Vec<&str> {
-    split_top_level_impl(text, delim, false)
-}
-/// Retain interior empty segments for positional selection.
-pub(crate) fn split_top_level_slots(text: &str, delim: char) -> Vec<&str> {
-    split_top_level_impl(text, delim, true)
-}
-
-fn split_top_level_impl(text: &str, delim: char, retain_empty: bool) -> Vec<&str> {
-    let mut segments = Vec::new();
-    let mut start = 0usize;
-    let mut depth: i32 = 0;
-    let mut chars = text.char_indices().peekable();
-
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '(' | '[' | '{' if depth >= 0 => depth += 1,
-            ')' | ']' | '}' if depth > 0 => depth -= 1,
-            '\'' => {
-                skip_string(&mut chars, i, '\'');
-            }
-            '"' => {
-                skip_string(&mut chars, i, '"');
-            }
-            '`' => {
-                skip_template(&mut chars, i);
-            }
-            c if c == delim && depth == 0 => {
-                let segment = text[start..i].trim();
-                if retain_empty || !segment.is_empty() {
-                    segments.push(segment);
-                }
-                start = i + delim.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    let tail = text[start..].trim();
-    if !tail.is_empty() {
-        segments.push(tail);
-    }
-    segments
-}
-
 /// Find the matching closing bracket for the bracket at `text[open_idx..]`.
 /// `open` must be `(`, `[`, or `{` and is the first char of `text`.
 ///

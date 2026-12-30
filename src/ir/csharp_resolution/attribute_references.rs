@@ -70,6 +70,7 @@ type Occurrences = HashMap<(usize, usize), Option<AttributeReference>>;
 pub(crate) struct AttributeReferences {
     occurrences: HashMap<String, Occurrences>,
     compilation: Option<CompilationInputs>,
+    bases: base_occurrences::BaseOccurrences,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +87,8 @@ struct Input {
     path: String,
     hash: String,
 }
+
+mod base_occurrences;
 
 #[cfg(test)]
 #[path = "../../tests/ir/csharp_attribute_references.rs"]
@@ -109,22 +112,10 @@ impl AttributeReferences {
         if !demands_type(occurrence.type_name()) {
             return None;
         }
-        let name = occurrence.assembly.file_stem()?.to_str()?;
-        let (target_framework, reference) = evaluated.reference(owner, name)?;
-        if occurrence.assembly != reference.assembly {
-            return None;
-        }
-        let path = occurrence.assembly.to_str()?;
-        let hash = verified
-            .entry(path)
-            .or_insert_with(|| crate::layers::meta::semantic::SemanticDependency::read_hash(path));
-        (hash.as_deref() == Some(occurrence.assembly_hash.as_str())).then_some(
-            VerifiedAttributeReference {
-                target_framework,
-                reference_owner: &reference.owner,
-                occurrence,
-            },
-        )
+        let (target_framework, reference_owner) = bind_reference(
+            evaluated, owner, &occurrence.assembly, &occurrence.assembly_hash, verified,
+        )?;
+        Some(VerifiedAttributeReference { target_framework, reference_owner, occurrence })
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
@@ -134,7 +125,14 @@ impl AttributeReferences {
         }
         let mut by_source = HashMap::<String, Occurrences>::new();
         let mut compilation = None;
+        let mut bases = Vec::new();
         for item in sarif.runs.into_iter().flat_map(|run| run.results) {
+            if item.rule_id.as_deref() == Some("CCTX0194") {
+                if let Some(base) = item.message.text.as_deref().and_then(|message| serde_json::from_str(message).ok()) {
+                    bases.push(base);
+                }
+                continue;
+            }
             if item.rule_id.as_deref() == Some("CCTX0193") {
                 let snapshot: CompilationInputs = serde_json::from_str(&item.message.text?).ok()?;
                 if compilation.is_some()
@@ -177,10 +175,29 @@ impl AttributeReferences {
                 .and_modify(|item| *item = None)
                 .or_insert(Some(receipt));
         }
+        let bases = compilation.as_ref().filter(|_| !bases.is_empty())
+            .map(|compilation| base_occurrences::index(bases, compilation)).unwrap_or_default();
         Some(Self {
             occurrences: by_source,
             compilation,
+            bases,
         })
+    }
+
+    pub(crate) fn trace_current_base_references<'a>(
+        &'a self,
+        evaluated: &'a EvaluatedReferences,
+        owner: &str,
+        revision: &str,
+        verified: &mut HashMap<&'a str, Option<String>>,
+    ) {
+        if tracing::enabled!(target: "clean_ctx::semantic_clr_bases", tracing::Level::TRACE) {
+            for base in self.bases.get(owner).into_iter().flat_map(|rows| rows.values().flatten()) {
+                if let Some(reference) = base.bind(evaluated, owner, revision, verified) {
+                    reference.trace(owner);
+                }
+            }
+        }
     }
 
     #[cfg(test)]
@@ -273,4 +290,23 @@ impl AttributeReferences {
     pub(crate) fn compilation_identity(&self) -> Option<&str> {
         Some(self.compilation.as_ref()?.assembly.as_str())
     }
+}
+
+fn bind_reference<'a>(
+    evaluated: &'a EvaluatedReferences,
+    owner: &str,
+    assembly: &'a std::path::Path,
+    assembly_hash: &str,
+    verified: &mut HashMap<&'a str, Option<String>>,
+) -> Option<(&'a str, &'a ReferenceOwner)> {
+    let name = assembly.file_stem()?.to_str()?;
+    let (target_framework, reference) = evaluated.reference(owner, name)?;
+    if assembly != reference.assembly {
+        return None;
+    }
+    let path = assembly.to_str()?;
+    let hash = verified
+        .entry(path)
+        .or_insert_with(|| crate::layers::meta::semantic::SemanticDependency::read_hash(path));
+    (hash.as_deref() == Some(assembly_hash)).then_some((target_framework, &reference.owner))
 }

@@ -43,6 +43,13 @@ fn issue_162_member_identity_admission_refuses_forged_pairs_and_duplicate_eviden
     // Neutral pair admission does not assign Angular roles; production tests
     // separately establish API and owner interpretation.
     assert!(authority.admits_relation_evidence(std::slice::from_ref(&edge)));
+    let mut output = edge.clone();
+    output.relation = SemanticRelation::HasOutput;
+    output.object.entity_type = "OutputField";
+    let batch = [edge.clone(), output];
+    crate::work_observations_af_perf_002::reset();
+    assert!(authority.admits_relation_evidence(&batch));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_member_lookup_visits, 2);
     let mut mismatched = edge.clone();
     mismatched.object.canonical = Some(CanonicalEndpoint::Declaration {
         declaration: (&right.member).into(),
@@ -58,6 +65,7 @@ fn issue_162_member_identity_admission_refuses_forged_pairs_and_duplicate_eviden
     let mut duplicate = authority.clone();
     duplicate.member_declarations.push(left.clone());
     assert!(!duplicate.admits_relation_evidence(std::slice::from_ref(&edge)));
+    assert!(!duplicate.admits_relation_evidence(&batch));
     let mut forged = authority.clone();
     forged
         .member_declarations
@@ -77,7 +85,9 @@ fn issue_162_member_identity_duplicate_fields_remain_refused() {
     let file = root.path().join("app.ts");
     let source = "function input(){return 0;} class Owner { value=input(); value=0; }";
     std::fs::write(&file, source).unwrap();
+    crate::work_observations_af_perf_002::reset();
     let authority = TypeScriptAuthority::capture(&file, source, &[root.path().to_path_buf()]);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_member_name_visits, 2);
     let pair = authority
         .member_declarations
         .first()

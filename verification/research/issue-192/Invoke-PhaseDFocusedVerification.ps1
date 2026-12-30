@@ -9,6 +9,8 @@ param(
     [string]$SpringCapture,
     [string]$SpringRegistrationReceipt,
     [string]$DurableCapture,
+    [switch]$VerifyClrBaseReceipts,
+    [switch]$M1Controls,
     [string]$ClrCatalogCapture,
     [string]$JvmFixture,
     [string]$JvmInventory,
@@ -25,6 +27,9 @@ Push-Location -LiteralPath $workspace
 try {
     if ($ReuseVerifiedBuild -and -not $VerifyReceipt) {
         throw '-ReuseVerifiedBuild requires -VerifyReceipt'
+    }
+    if ($VerifyClrBaseReceipts -and (-not $VerifyReceipt -or -not $DurableCapture)) {
+        throw '-VerifyClrBaseReceipts requires -VerifyReceipt and a fresh standard -DurableCapture'
     }
     if ($RecordProductionInventory -and $VerifyReceipt) {
         throw '-RecordProductionInventory belongs on the focused build invocation'
@@ -203,6 +208,28 @@ try {
         semantic_native_coverage_inventory_has_dispositions_and_traceable_controls = 1
         semantic_native_coverage_framework_claims_follow_native_obligations = 1
         engineering_constitution_candidate_uses_existing_typed_authority_links = 1
+    }
+    if ($M1Controls) {
+        $phaseDChecks = [ordered]@{
+            issue_192_clr_written_bases_reuse_class_owned_compilation_inputs = 1
+            issue_192_clr_direct_base_observation_preserves_operand_and_owner = 1
+            issue_192_clr_source_interface_competes_with_external_identity_at_exact_arity = 1
+            issue_192_csharp_base_receipt_requires_compiler_manifest_and_unique_span = 1
+            issue_192_csharp_attribute_receipt_requires_exact_occurrence_and_revision = 1
+            issue_192_service_names_preserve_compatibility_order_and_coalesce = 1
+            issue_192_automapper_ignore_uses_nearest_written_member_in_order = 1
+            issue_192_signalr_marker_and_graph_share_written_signatures = 1
+            written_signalr_operation_markers_preserve_suffix_scope_and_order = 1
+            issue_192_spring_semantic_members_are_scanned_once_for_combined_roles = 1
+            issue_192_java_shared_field_annotation_projects_each_exact_declarator = 1
+            semantic_catalog_member_release_reuses_native_export_proof = 1
+            issue_162_member_identity_admission_refuses_forged_pairs_and_duplicate_evidence = 1
+            issue_162_member_identity_duplicate_fields_remain_refused = 1
+            angular_signal_queries_content_descendants_is_independent_written_evidence = 1
+            semantic_catalog_ngrx_activation_pins_previous_plan_and_retires_recipe = 1
+            issue_192_ngrx_dependencies_reuse_written_import_index = 1
+            issue_192_ngrx_registration_recipe_pins_compatible_native_selection = 1
+        }
     }
     if ($VerifyReceipt) {
         $expectedChecks = @($phaseDChecks.Keys) + @('clippy', 'build')
@@ -388,8 +415,9 @@ try {
                 $durable.ExitCode = $LASTEXITCODE
                 if ($durable.ExitCode -ne 0) { throw "Phase D durable release verification failed. See $durableLog" }
                 $producerLog = "$durableLog.clr-producer"
+                $baseReceiptArgs = if ($VerifyClrBaseReceipts) { @('--verify-clr-bases') } else { @() }
                 python (Join-Path $PSScriptRoot 'verify_http_lifecycle.py') --binary $binary.Path `
-                    --binary-sha256 $binary.Hash --fixture $fixture --owner-profile $ownerProfile --clr-producer-release 2>&1 |
+                    --binary-sha256 $binary.Hash --fixture $fixture --owner-profile $ownerProfile --clr-producer-release @baseReceiptArgs 2>&1 |
                     Tee-Object -FilePath $producerLog | Out-Host
                 $durable['ProducerExitCode'] = $LASTEXITCODE
                 $durable['ProducerLog'] = $producerLog
@@ -541,7 +569,8 @@ try {
         if ($durableFailure) { throw $durableFailure }
         return $binary.Path
     }
-    $phaseDEvidence = Join-Path $workspace ('target/issue-192-phase-d-' + [Guid]::NewGuid().ToString('N'))
+    $receiptPrefix = if ($M1Controls) { 'issue-192-m1' } else { 'issue-192-phase-d' }
+    $phaseDEvidence = Join-Path $workspace ("target/$receiptPrefix-" + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($phaseDEvidence) | Out-Null
     $phaseDStart = Get-PhaseDSourceIdentity
     $phaseDStart | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $phaseDEvidence 'source-before.json') -Encoding utf8NoBOM

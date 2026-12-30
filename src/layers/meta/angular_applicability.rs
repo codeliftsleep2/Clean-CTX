@@ -22,7 +22,7 @@ fn applies<'a, 'operation>(
     imports: Option<&'operation ValueImportIndex<'a, 'a>>,
     forms: Option<FormShapeEvidence<'a, 'operation>>,
     ngrx: Option<&Profile>,
-) -> Option<(bool, FormShapeEvidence<'a, 'operation>)> {
+) -> Option<(bool, FormShapeEvidence<'a, 'operation>, Option<bool>)> {
     let meta_config = context
         .config
         .and_then(|config| config.meta_layers.get("angular"));
@@ -52,6 +52,7 @@ fn applies<'a, 'operation>(
         .map(|config| config.formly.enabled)
         .unwrap_or(true);
     let mut forms = forms.unwrap_or_else(|| FormShapeEvidence::for_context(context, imports));
+    let mut testing_relevance = None;
     let applicable = is_angular
         || crate::angular_meta::rx::has_rx_context_imports(context.source)
         || ngrx.is_some_and(|profile| {
@@ -62,9 +63,12 @@ fn applies<'a, 'operation>(
         || reactive_forms_enabled && forms.reactive().is_some()
         || formly_enabled && forms.formly().is_some()
         || crate::angular_meta::routing::has_router_imports(context.source)
-        || testing_enabled
-            && crate::angular_meta::testing::is_testing_source(context.source, context.path);
-    applicable.then_some((is_angular, forms))
+        || testing_enabled && {
+            let relevant = crate::angular_meta::testing::is_testing_source(context.source, context.path);
+            testing_relevance = Some(relevant);
+            relevant
+        };
+    applicable.then_some((is_angular, forms, testing_relevance))
 }
 
 pub(super) fn ngrx_profile<'a>(context: &super::MetaLayerContext<'a>) -> Option<&'a Profile> {
@@ -83,7 +87,7 @@ pub(super) fn evaluate_if_applicable(
 ) -> Option<super::MetaLayerOwnedEvaluation> {
     let imports = operation_imports(context);
     let ngrx = ngrx_profile(context);
-    applies(context, imports.as_ref(), None, ngrx).map(|(is_angular, forms)| {
+    applies(context, imports.as_ref(), None, ngrx).map(|(is_angular, forms, testing_relevance)| {
         super::angular_semantic::evaluate_owned(
             layer_name,
             context,
@@ -91,6 +95,7 @@ pub(super) fn evaluate_if_applicable(
             Some(forms),
             imports.as_ref(),
             ngrx,
+            testing_relevance,
         )
     })
 }

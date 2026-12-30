@@ -70,11 +70,17 @@ impl IRPass for MetaLayerPass {
             })
             .map(|capture| (capture.name.clone(), capture.text.clone()))
             .collect();
+        #[cfg(not(feature = "dotnet"))]
         let structured_class_bases = if state.query_string == crate::queries::CS_QUERY {
             structured_csharp_class_bases(&state.captures)
         } else {
             Vec::new()
         };
+        #[cfg(all(feature = "dotnet", feature = "angular"))]
+        let installed_clr = state.installed_framework_roles.clr.as_ref()
+            .filter(|roles| state.query_string == crate::queries::CS_QUERY && roles.scope.admits(&file_provenance));
+        #[cfg(all(feature = "dotnet", feature = "angular"))]
+        let pinned_clr = installed_clr.map(|roles| roles.pin());
         #[cfg(all(feature = "csharp", feature = "dotnet"))]
         let csharp_resolved_classes = if state.query_string == crate::queries::CS_QUERY {
             let unit = crate::ir::csharp_resolution::collect_compilation_unit(
@@ -83,29 +89,67 @@ impl IRPass for MetaLayerPass {
                 &state.instructions,
                 &state.csharp_declarations,
             );
+            use crate::ir::csharp_resolution::PropertyDemand;
+            let mut entity_demand = PropertyDemand::None;
+            if tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE) {
+                entity_demand = crate::dotnet_meta::semantic::embedded_property_demand();
+                #[cfg(feature = "angular")]
+                if let Some(plan) = &pinned_clr {
+                    entity_demand = plan.property_demand();
+                }
+            }
+            let demand = entity_demand.with_attribute_demand(
+                crate::dotnet_meta::serialization::property_observation_demand(state.fidelity),
+            );
+            let observe_base = tracing::enabled!(target: "clean_ctx::semantic_clr_bases", tracing::Level::TRACE)
+                .then_some(crate::dotnet_meta::semantic::trace_direct_base);
             let classes = crate::ir::csharp_resolution::resolve_compilation_class_ancestry(
                 &unit,
                 crate::dotnet_meta::semantic::known_csharp_type_identities(),
-                crate::dotnet_meta::serialization::property_observation_demand(state.fidelity),
+                demand,
+                observe_base,
             );
             state.csharp_declarations.compilation_unit = Some(unit);
             classes
         } else {
             Vec::new()
         };
+        #[cfg(feature = "dotnet")]
+        let structured_class_bases: Vec<_> = state.csharp_declarations.compilation_unit.as_ref()
+            .filter(|_| state.query_string == crate::queries::CS_QUERY)
+            .into_iter()
+            .flat_map(|unit| unit.written_class_bases())
+            .map(|(owner, written)| crate::layers::meta::StructuredClassBase {
+                owner: owner.to_owned(),
+                written: written.to_owned(),
+            })
+            .collect();
+        let invocation_set = crate::ir::invocation_evidence::InvocationEvidenceSet::new(
+            file_provenance.clone(),
+            &state.source,
+            state.invocation_occurrences.clone(),
+        );
+        let invocation_view = invocation_set
+            .view(&file_provenance, &state.source)
+            .expect("compilation-local evidence matches its source");
+        #[cfg(feature = "dotnet")]
+        let clr_source_revisions = (state.query_string == crate::queries::CS_QUERY
+            && (tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE)
+                || tracing::enabled!(target: "clean_ctx::semantic_mapping", tracing::Level::TRACE)))
+            .then(|| std::collections::HashMap::from([(file_provenance.as_str(), invocation_view.source_hash())]));
         #[cfg(all(feature = "dotnet", not(feature = "angular")))]
         let csharp_roles = crate::dotnet_meta::semantic::RoleDecisions::new(&csharp_resolved_classes);
         #[cfg(all(feature = "dotnet", feature = "angular"))]
-        let csharp_roles = if let Some(installed) = state.installed_framework_roles.clr.as_ref()
-            .filter(|roles| state.query_string == crate::queries::CS_QUERY && roles.scope.admits(&file_provenance))
-        {
-            let (roles, digest) = installed.decisions(&csharp_resolved_classes);
+        let csharp_roles = if let (Some(installed), Some(pinned)) = (installed_clr, &pinned_clr) {
+            let (roles, digest) = pinned.decisions(&csharp_resolved_classes);
             state.installed_framework_roles.clr_digest = Some(digest);
             state.installed_framework_roles.clr_dependencies = installed.dependencies.clone();
             roles
         } else {
             crate::dotnet_meta::semantic::RoleDecisions::new(&csharp_resolved_classes)
         };
+        #[cfg(feature = "dotnet")]
+        let csharp_roles = csharp_roles.with_source_revisions(clr_source_revisions.as_ref());
         let mut context = crate::layers::meta::MetaLayerContext::new(
             &state.source,
             path,
@@ -123,14 +167,6 @@ impl IRPass for MetaLayerPass {
                     &file_provenance, &state.source, &syntax.fields, declaration_captures(state),
                 ))
         });
-        let invocation_set = crate::ir::invocation_evidence::InvocationEvidenceSet::new(
-            file_provenance.clone(),
-            &state.source,
-            state.invocation_occurrences.clone(),
-        );
-        let invocation_view = invocation_set
-            .view(&file_provenance, &state.source)
-            .expect("compilation-local evidence matches its source");
         // Some(empty) is authoritative: never reparse a production source.
         context.invocation_evidence = Some(&invocation_view);
         #[cfg(feature = "spring_boot")]
@@ -234,6 +270,7 @@ impl IRPass for MetaLayerPass {
     }
 }
 
+#[cfg(not(feature = "dotnet"))]
 fn structured_csharp_class_bases(
     captures: &[crate::compression::capture_pipeline::CapEntry],
 ) -> Vec<crate::layers::meta::StructuredClassBase> {

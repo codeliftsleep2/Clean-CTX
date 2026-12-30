@@ -23,6 +23,13 @@ fn issue_192_spring_written_detection_vetoes_each_pattern_independently() {
             source.lines().count()
         );
     }
+
+    crate::work_observations_af_perf_002::reset();
+    assert!(!string_based_spring_detect("@Zebra @Zoom class Unrelated {}", &mut None));
+    assert_eq!(
+        crate::work_observations_af_perf_002::snapshot().spring_detection_fallback_candidates,
+        0,
+    );
 }
 
 #[test]

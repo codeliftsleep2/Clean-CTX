@@ -1,6 +1,7 @@
 //! Direct written Angular query decorators on exact current instance fields.
 use super::angular_host_directives::node_span;
 use super::angular_member_queries::{is_instance_field, query_api, query_arguments};
+use super::angular_query_reference::{Syntax, recipe};
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::{
     invocation_evidence::SourceSpan,
@@ -154,13 +155,7 @@ fn query_decorator<'tree>(
     }
     let span = SourceSpan::new(callee.start_byte(), callee.end_byte()).ok()?;
     let declaration = authority.value_reference_at(span)?;
-    let (relation, form) = match declaration.name.as_str() {
-        "ViewChild" => ("HasViewQuery", "singular"),
-        "ContentChild" => ("HasContentQuery", "singular"),
-        "ViewChildren" => ("HasViewQuery", "plural"),
-        "ContentChildren" => ("HasContentQuery", "plural"),
-        _ => return None,
-    };
-    roles::public_api(authority, declaration, "@angular/core", &declaration.name)
-        .then_some((decorator, call, relation, form))
+    let recipe = recipe(authority, declaration, Syntax::Decorator, false)?;
+    let form = if recipe.plural() { "plural" } else { "singular" };
+    Some((decorator, call, recipe.relation(), form))
 }

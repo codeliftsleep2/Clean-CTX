@@ -1,6 +1,6 @@
 //! Typed recognition and projection knowledge for native annotation roles.
 use super::{AnnotationKind, native_role_allowed};
-use crate::{layers::meta::semantic::SemanticRelation, semantic_intelligence::JvmAnnotationTarget};
+use crate::{layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation}, semantic_intelligence::JvmAnnotationTarget};
 use serde::{Deserialize, Serialize};
 
 /// The endpoint selection is independent of the annotation's spelling and
@@ -32,6 +32,26 @@ pub(crate) struct JvmRoleRecipe {
 }
 
 impl JvmRoleRecipe {
+    /// Project an independently qualified owner and selected operand.
+    pub(crate) fn edge(self, owner: &str, operand: &str) -> Option<SemanticEdge> {
+        let (relation, subject, object, value) = match self.projection? {
+            JvmProjection::SameDeclaration { relation: SemanticRelation::ConfigurationProperties } =>
+                (SemanticRelation::ConfigurationProperties, "Configuration", "Properties", owner),
+            JvmProjection::EnclosingType { relation: SemanticRelation::BeanProduces, .. } =>
+                (SemanticRelation::BeanProduces, "Configuration", "Bean", operand),
+            JvmProjection::DeclaredFieldType { relation: SemanticRelation::Autowired, .. } =>
+                (SemanticRelation::Autowired, "Controller", "Service", operand),
+            _ => return None,
+        };
+        Some(SemanticEdge {
+            relation,
+            subject: EntityRef::new("spring", subject, owner),
+            object: EntityRef::new("spring", object, value),
+            layer: "spring",
+            call_evidence: None,
+        })
+    }
+
     pub(crate) fn projects_configuration_properties(self) -> bool {
         matches!(self.projection, Some(JvmProjection::SameDeclaration {
             relation: SemanticRelation::ConfigurationProperties,

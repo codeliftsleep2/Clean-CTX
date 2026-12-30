@@ -202,25 +202,67 @@ pub(super) fn metadata_relationships(
         std::collections::BTreeMap::new();
     let mut methods = std::collections::HashMap::new();
     let mut declarations = std::collections::HashMap::new();
-    for declaration in &syntax.declarations {
-        declarations.entry((declaration.annotation.start, declaration.annotation.end,
-            declaration.declaration.start, declaration.declaration.end))
-            .or_insert_with(WrittenProperty::default).record(Some(declaration));
+    let include_fields = crate::spring_meta::semantic::includes_autowired(fidelity);
+    let field_roles: Vec<_> = if include_fields { unique_field_roles(roles).collect() } else { Vec::new() };
+    let mut enclosing_demands = std::collections::HashSet::new();
+    for &role in &field_roles {
+        if let (Some(field), Some(JvmProjection::DeclaredFieldType { owner_role, alternate_owner_role, .. })) =
+            (role.observation.occurrence.field_owner(), role.recipe.projection)
+        {
+            enclosing_demands.insert((field.binary_type.as_str(), owner_role));
+            if let Some(alternate) = alternate_owner_role {
+                enclosing_demands.insert((field.binary_type.as_str(), alternate));
+            }
+        }
+    }
+    let declaration_key = |occurrence: &super::Occurrence, start, end| {
+        (occurrence.span.0, occurrence.span.1, start, end)
+    };
+    for role in roles {
+        let occurrence = role.observation.occurrence;
+        if role.recipe.projects_configuration_properties() && let Some(ty) = occurrence.type_owner() {
+            enclosing_demands.insert((ty.binary_type.as_str(), role.recipe.role));
+        }
+        if let Some(method) = occurrence.method_owner() {
+            // The admitted method role vocabulary currently has one role.
+            *methods.entry((method.start, method.end)).or_insert(0usize) += 1;
+            if let Some(owner_role) = role.recipe.bean_owner_role() {
+                enclosing_demands.insert((method.binary_type.as_str(), owner_role));
+                declarations.entry(declaration_key(occurrence, method.start, method.end))
+                    .or_insert_with(WrittenProperty::default);
+            }
+        }
+    }
+    for role in roles {
+        let occurrence = role.observation.occurrence;
+        if let Some(ty) = occurrence.type_owner()
+            && enclosing_demands.contains(&(ty.binary_type.as_str(), role.recipe.role))
+        {
+            declarations.entry(declaration_key(occurrence, ty.start, ty.end))
+                .or_insert_with(WrittenProperty::default);
+        }
+    }
+    if !declarations.is_empty() {
+        for declaration in &syntax.declarations {
+            if let Some(needed) = declarations.get_mut(&(declaration.annotation.start, declaration.annotation.end,
+                declaration.declaration.start, declaration.declaration.end)) {
+                #[cfg(test)]
+                crate::work_observations_af_perf_002::update(|work| work.jvm_requested_declaration_operands += 1);
+                needed.record(Some(declaration));
+            }
+        }
     }
     let written_declaration = |occurrence: &super::Occurrence, start, end| {
-        declarations.get(&(occurrence.span.0, occurrence.span.1, start, end))?
+        declarations.get(&declaration_key(occurrence, start, end))?
             .unique_ref().copied()
     };
     for role in roles {
-        if let Some(method) = role.observation.occurrence.method_owner() {
-            // The admitted method role vocabulary currently has one role.
-            // Count exact written occurrences before projecting the relation.
-            *methods.entry((method.start, method.end)).or_insert(0usize) += 1;
-        }
         let Some(ty) = role.observation.occurrence.type_owner() else {
             continue;
         };
-        let label = written_declaration(role.observation.occurrence, ty.start, ty.end)
+        let key = declaration_key(role.observation.occurrence, ty.start, ty.end);
+        let Some(written) = declarations.get(&key) else { continue };
+        let label = written.unique_ref().copied()
             .filter(|declaration| declaration.enclosing_type.is_none())
             .and_then(|declaration| source.get(declaration.name.clone()));
         let classified = owners.entry(ty.binary_type.as_str()).or_default();
@@ -258,7 +300,7 @@ pub(super) fn metadata_relationships(
                     .copied()
                 else { continue };
                 if !std::ptr::eq(selected, role) { continue; }
-                let mut edge = crate::spring_meta::semantic::configuration_properties(label);
+                let Some(mut edge) = role.recipe.edge(label, label) else { continue };
                 let endpoint = declaration(ty.start, ty.end, label, "type_declaration");
                 attach_declaration(&mut edge.subject, endpoint.clone());
                 attach_declaration(&mut edge.object, endpoint);
@@ -288,7 +330,7 @@ pub(super) fn metadata_relationships(
                 let Some(written) = written_declaration(occurrence, method.start, method.end)
                 else { continue };
                 let Some(method) = occurrence.qualified_method_owner(ty, written, source) else { continue };
-                let mut edge = crate::spring_meta::semantic::bean_produces(label, &method.name);
+                let Some(mut edge) = role.recipe.edge(label, &method.name) else { continue };
                 attach_declaration(
                     &mut edge.subject,
                     declaration(ty.start, ty.end, label, "type_declaration"),
@@ -302,12 +344,9 @@ pub(super) fn metadata_relationships(
             _ => {}
         }
     }
-    if !crate::spring_meta::semantic::includes_autowired(fidelity) {
-        return;
-    }
     let mut written_fields = None;
     let mut field_owners = std::collections::HashMap::new();
-    for role in unique_field_roles(roles) {
+    for &role in &field_roles {
         let occurrence = role.observation.occurrence;
         let Some(field) = occurrence.field_owner() else { continue };
         let origin = &role.resolved.primary.origin;
@@ -349,12 +388,22 @@ pub(super) fn metadata_relationships(
         let written_fields = written_fields.get_or_insert_with(|| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|work| work.jvm_field_syntax_indexes += 1);
-            let mut index = std::collections::HashMap::new();
+            let mut index: std::collections::HashMap<_, _> = field_roles.iter()
+                .filter(|role| matches!(role.recipe.projection, Some(JvmProjection::DeclaredFieldType {
+                    relation: SemanticRelation::Autowired, ..
+                })))
+                .filter_map(|role| {
+                    let occurrence = role.observation.occurrence;
+                    let field = occurrence.field_owner()?;
+                    Some(((occurrence.span.0, occurrence.span.1, field.name.as_str()), WrittenProperty::default()))
+                }).collect();
             for field in &syntax.fields {
                 let Some(name) = source.get(field.name.clone()) else { continue };
-                index.entry((field.annotation.start, field.annotation.end, name))
-                    .or_insert_with(WrittenProperty::default)
-                    .record(Some(field));
+                if let Some(needed) = index.get_mut(&(field.annotation.start, field.annotation.end, name)) {
+                    #[cfg(test)]
+                    crate::work_observations_af_perf_002::update(|work| work.jvm_requested_field_operands += 1);
+                    needed.record(Some(field));
+                }
             }
             index
         });
@@ -363,7 +412,7 @@ pub(super) fn metadata_relationships(
             .and_then(|occurrence| occurrence.unique_ref().copied())
         else { continue };
         let Some(written_type) = occurrence.qualified_display_type(ty, syntax, source) else { continue };
-        let mut edge = crate::spring_meta::semantic::autowired(label, written_type);
+        let Some(mut edge) = role.recipe.edge(label, written_type) else { continue };
         attach_declaration(&mut edge.subject, declaration(ty.start, ty.end, label, "type_declaration"));
         let mut provenance: Vec<_> = matching.iter().map(|(_, enclosing, _)| *enclosing).collect();
         provenance.push(role);

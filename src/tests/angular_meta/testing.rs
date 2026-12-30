@@ -7,23 +7,12 @@ use crate::angular_meta::testing::{
 
 #[test]
 fn testing_shape_has_no_count_only_rescan_path() {
-    let implementation = include_str!("../../angular_meta/testing.rs");
-    let literal_call_section = implementation
-        .split_once("fn collect_literal_calls(")
-        .and_then(|(_, tail)| tail.split_once("fn call_positions("))
-        .map(|(section, _)| section)
-        .expect("testing literal-call helper boundaries");
-
-    assert!(
-        !literal_call_section.contains("fn count_calls("),
-        "testing extraction must derive counts from the calls it already collected"
-    );
+    crate::work_observations_af_perf_002::reset();
+    let shape = extract_testing_shape(BASIC_SPEC, Fidelity::High).expect("testing shape");
+    assert!(shape.render(Fidelity::High).contains("describes=1 tests=1"));
     assert_eq!(
-        literal_call_section
-            .matches("call_positions(source")
-            .count(),
+        crate::work_observations_af_perf_002::snapshot().angular_written_testing_call_scans,
         1,
-        "literal-call collection must not add a second count-only position scan"
     );
 }
 
@@ -72,6 +61,15 @@ fn red_a1_spec_path_activates_without_angular_decorators() {
 fn red_a2_describe_activates_non_spec_without_angular_edge() {
     assert!(is_testing_source(BASIC_SPEC, Path::new("foo.ts")));
     assert!(extract_testing_semantic_edges(BASIC_SPEC, Path::new("foo.ts")).is_empty());
+    let regions = crate::meta_util::LexicalRegions::new(BASIC_SPEC);
+    let context = crate::layers::meta::MetaLayerContext::new(
+        BASIC_SPEC, Path::new("foo.ts"), &[], &[], Fidelity::High, None, &regions,
+    );
+    crate::work_observations_af_perf_002::reset();
+    let (outputs, edges, _) = crate::layers::LayerRegistry::default().evaluate_meta_layers_context(&context);
+    assert!(outputs.iter().any(|output| output.rendered.contains("describes=1 tests=1")));
+    assert!(edges.is_empty());
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().angular_testing_relevance_checks, 1);
 }
 
 #[test]
@@ -437,10 +435,11 @@ fn angular_testbed_symbolic_edge_requires_a_complete_identifier_argument() {
         "TestBed.createComponent(AccountComponent || OtherComponent);",
         "TestBed.createComponent(AccountComponent ? AccountComponent : OtherComponent);",
         "$TestBed.createComponent(AccountComponent);",
+        "TestBed.createComponent(...components, AccountComponent);",
     ] {
         assert!(extract_testing_semantic_edges(source, Path::new("custom.spec.ts")).is_empty());
     }
-    let source = "TestBed.createComponent(AccountComponent , options);";
+    let source = "TestBed.createComponent(/* explicit component */ AccountComponent, ...options);";
     let edges = extract_testing_semantic_edges(source, Path::new("custom.spec.ts"));
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].object.name, "AccountComponent");

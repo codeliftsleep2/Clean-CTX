@@ -24,6 +24,8 @@ public sealed class OrdersController : ControllerBase
 
 namespace Foreign
 {
+    internal interface IOrderIdentity : IEquatable<int> { }
+
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class HttpGetAttribute(string route) : Attribute
     {

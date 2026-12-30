@@ -23,7 +23,7 @@ pub(crate) fn evidence(
     evidence_with_profile(source_id, source, tree, imports, super::factory_profile::profile())
 }
 
-#[cfg(feature = "angular")]
+#[cfg(all(test, feature = "angular"))]
 pub(crate) fn evidence_with_profile(
     source_id: &str,
     source: &str,
@@ -31,6 +31,38 @@ pub(crate) fn evidence_with_profile(
     imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
     profile: &super::factory_profile::Profile,
 ) -> Vec<SemanticEdge> {
+    with_object_evidence(source_id, source, tree, imports, profile, |edges, _| edges)
+        .unwrap_or_default()
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn evaluate_with_profile(
+    source_id: &str,
+    source: &str,
+    tree: Option<&tree_sitter::Tree>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
+    profile: &super::factory_profile::Profile,
+    (dependency_owner, needs_existing_dependencies): (&str, bool),
+) -> (Vec<SemanticEdge>, Vec<crate::layers::meta::semantic::SemanticDependency>) {
+    with_object_evidence(source_id, source, tree, imports, profile, |edges, imports| {
+        let dependencies = if needs_existing_dependencies || edges.iter().any(|edge| is_evidence_layer(edge.layer)) {
+            import_dependencies(dependency_owner, imports)
+        } else {
+            Vec::new()
+        };
+        (edges, dependencies)
+    }).unwrap_or_default()
+}
+
+#[cfg(feature = "angular")]
+fn with_object_evidence<T>(
+    source_id: &str,
+    source: &str,
+    tree: Option<&tree_sitter::Tree>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
+    profile: &super::factory_profile::Profile,
+    project: impl FnOnce(Vec<SemanticEdge>, &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>) -> T,
+) -> Option<T> {
     let fallback = if tree.is_none() {
         parse_evidence_tree(source)
     } else {
@@ -41,7 +73,7 @@ pub(crate) fn evidence_with_profile(
         .map(tree_sitter::Tree::root_node)
         .filter(|root| !root.has_error())
     else {
-        return Vec::new();
+        return None;
     };
     let mut output = Vec::new();
     let local;
@@ -61,7 +93,7 @@ pub(crate) fn evidence_with_profile(
     let mut registrations = Vec::new();
     walk(root, &evidence, &mut output, &mut registrations);
     output.extend(registrations);
-    output
+    Some(project(output, imports))
 }
 
 #[cfg(feature = "angular")]
@@ -75,56 +107,16 @@ fn parse_evidence_tree(source: &str) -> Option<tree_sitter::Tree> {
 /// Current direct-relative imports are semantic dependencies for the
 /// cross-file action/reducer evidence carried by this source file.
 #[cfg(feature = "angular")]
-pub(crate) fn dependencies(
+fn import_dependencies(
     source_id: &str,
-    source: &str,
-    tree: Option<&tree_sitter::Tree>,
+    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
 ) -> Vec<crate::layers::meta::semantic::SemanticDependency> {
-    let fallback = if tree.is_none() {
-        parse_evidence_tree(source)
-    } else {
-        None
-    };
-    let Some(root) = tree
-        .or(fallback.as_ref())
-        .map(tree_sitter::Tree::root_node)
-        .filter(|root| !root.has_error())
-    else {
-        return Vec::new();
-    };
-    let mut paths = Vec::new();
-    collect_import_paths(root, source_id, source.as_bytes(), &mut paths);
-    paths.sort();
-    paths.dedup();
+    let paths: std::collections::BTreeSet<_> = imports.written_relative_modules()
+        .filter_map(|module| resolve_module_path(source_id, module)).collect();
     paths
         .into_iter()
         .map(crate::layers::meta::semantic::SemanticDependency::current)
         .collect()
-}
-
-#[cfg(feature = "angular")]
-fn collect_import_paths(
-    node: tree_sitter::Node<'_>,
-    source_id: &str,
-    source: &[u8],
-    output: &mut Vec<String>,
-) {
-    if node.kind() == "import_statement" {
-        if let Some(module) = node
-            .child_by_field_name("source")
-            .and_then(|string| string.named_child(0))
-            .and_then(|fragment| fragment.utf8_text(source).ok())
-            .filter(|module| module.starts_with("./") || module.starts_with("../"))
-            && let Some(path) = resolve_module_path(source_id, module)
-        {
-            output.push(path);
-        }
-        return;
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        collect_import_paths(child, source_id, source, output);
-    }
 }
 
 #[cfg(feature = "angular")]

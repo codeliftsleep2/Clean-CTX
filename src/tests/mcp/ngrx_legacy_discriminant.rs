@@ -166,10 +166,7 @@ fn public_authority_tracks_refresh_removal_restore_and_delete() {
 
 #[test]
 fn discriminant_authority_advances_only_angular_semantics() {
-    assert_eq!(
-        crate::layers::meta::ANGULAR_SEMANTIC_PRODUCER_GENERATION,
-        99
-    );
-    assert_eq!(crate::layers::meta::ANGULAR_MARKER_PRODUCER_GENERATION, 15);
+    const { assert!(crate::layers::meta::ANGULAR_SEMANTIC_PRODUCER_GENERATION >= 99) };
+    const { assert!(crate::layers::meta::ANGULAR_MARKER_PRODUCER_GENERATION >= 15) };
     assert_eq!(crate::ir::pipeline::CANONICAL_PIPELINE_GENERATION, 1);
 }

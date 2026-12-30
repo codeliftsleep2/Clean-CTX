@@ -191,7 +191,7 @@ fn issue_192_written_form_array_uses_only_its_elements_argument() {
 #[test]
 fn issue_192_written_form_group_refuses_competing_fields_only() {
     let source = "import { FormGroup } from '@angular/forms';\n\
-        form = new FormGroup({ first: [''], competing: [''], 'competing': [''], last: cond ? 'a' : 'b' });";
+        form = new FormGroup({ first: [''], competing: [''], 'competing': [''], method: [''], method() {}, last: cond ? 'a' : 'b' });";
     let regions = crate::meta_util::LexicalRegions::new(source);
     let output = super::extract_with_root(source, &regions, None, None)
         .unwrap().render(Fidelity::High);

@@ -19,6 +19,16 @@ use crate::dotnet_meta::MetaBlock;
 ///
 /// Returns `None` when the class is not an AutoMapper Profile.
 pub fn extract_automapper(class_source: &str, fidelity: Fidelity) -> Option<MetaBlock> {
+    extract_automapper_with_mappings(class_source, fidelity, &mut WrittenMappings::default())
+}
+
+pub(super) type WrittenMappings<'a> = std::collections::HashMap<&'a str, Vec<(&'a str, &'a str)>>;
+
+pub(super) fn extract_automapper_with_mappings<'a>(
+    class_source: &'a str,
+    fidelity: Fidelity,
+    mappings: &mut WrittenMappings<'a>,
+) -> Option<MetaBlock> {
     let mut lines = Vec::new();
 
     // Detect Profile class
@@ -34,7 +44,8 @@ pub fn extract_automapper(class_source: &str, fidelity: Fidelity) -> Option<Meta
 
     // Extract CreateMap mappings
     lines.extend(
-        written_mappings(class_source)
+        select_written_mappings(class_source, mappings)
+            .iter()
             .map(|(source, destination)| build_mapfrom_line(source, destination)),
     );
 
@@ -57,7 +68,18 @@ pub fn extract_automapper(class_source: &str, fidelity: Fidelity) -> Option<Meta
 
 // Written compatibility operands shared by markers and qualified profile edges.
 // This preserves the legacy spelling and ordering without asserting call identity.
-pub(super) fn written_mappings(class_source: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(super) fn select_written_mappings<'a, 'cache>(
+    class_source: &'a str,
+    mappings: &'cache mut WrittenMappings<'a>,
+) -> &'cache [(&'a str, &'a str)] {
+    mappings.entry(class_source).or_insert_with(|| {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.clr_written_mapping_scans += 1);
+        written_mappings(class_source).collect()
+    })
+}
+
+fn written_mappings(class_source: &str) -> impl Iterator<Item = (&str, &str)> {
     super::written_operands::type_lists_for_prefixes(class_source, super::detect::written_mapping_prefixes()).filter_map(|(types, _)| {
         let (source, destination) = types.split_once(',')?;
         Some((source.trim(), destination.trim()))
@@ -69,18 +91,15 @@ fn extract_ignored_members(class_source: &str) -> Vec<String> {
     let mut ignored = Vec::new();
     let mut previous = None;
 
-    // Look for .Ignore() patterns
-    let mut search_start = 0;
     let mapping = super::detect::written_mapping();
-    while ignored.len() < 5
-        && let Some(pos) = class_source[search_start..].find(mapping.ignore)
-    {
-        let actual_pos = search_start + pos;
-        let before = &class_source[..actual_pos];
-
-        // Look backwards for ForMember(dest => dest.MemberName)
-        if let Some(for_member_pos) = before.rfind(mapping.member) {
-            let for_member_rest = &before[for_member_pos + mapping.member.len()..];
+    let mut members = class_source.match_indices(mapping.member).peekable();
+    let mut member_end = None;
+    for (ignore, _) in class_source.match_indices(mapping.ignore) {
+        while members.peek().is_some_and(|(start, _)| *start + mapping.member.len() <= ignore) {
+            member_end = members.next().map(|(start, _)| start + mapping.member.len());
+        }
+        if let Some(member_end) = member_end {
+            let for_member_rest = &class_source[member_end..ignore];
 
             // Look for dest => dest.MemberName or src => src.MemberName
             if let Some(arrow_pos) = for_member_rest.find("=>") {
@@ -97,12 +116,13 @@ fn extract_ignored_members(class_source: &str) -> Vec<String> {
                     if !member_name.is_empty() && previous != Some(member_name) {
                         ignored.push(build_ignore_line(member_name));
                         previous = Some(member_name);
+                        if ignored.len() == 5 {
+                            break;
+                        }
                     }
                 }
             }
         }
-
-        search_start = actual_pos + 1;
     }
 
     ignored

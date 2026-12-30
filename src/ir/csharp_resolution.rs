@@ -17,7 +17,7 @@ mod compilation;
 #[cfg(all(feature = "angular", feature = "csharp"))]
 pub(crate) mod evaluated_references;
 #[cfg(feature = "dotnet")]
-pub(crate) use compilation::resolve_compilation_class_ancestry;
+pub(crate) use compilation::{DirectBaseObservation, resolve_compilation_class_ancestry};
 #[cfg(test)]
 pub(crate) use compilation::resolve_compilation_units;
 #[cfg(test)]

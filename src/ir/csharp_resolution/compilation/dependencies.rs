@@ -103,7 +103,7 @@ fn index_and_owner_obligations(
             crate::work_observations_af_perf_002::update(|c| c.a4.symbol_part_visits[0] += 1);
             inputs.insert(input);
             input.part.clone()
-        }));
+        }).chain(units.iter().flat_map(|unit| unit.other_types.iter().cloned())));
     #[cfg(test)]
     inputs.observe_storage();
     let obligations = collect_obligations(&inputs, seed, known_external, &index);
@@ -160,7 +160,9 @@ fn record_property_obligations(input: &ClassInput, properties: &[ResolvedPropert
     let mut scope = input.scope.clone();
     scope.containing_type_path.push(input.part.key.name.clone());
     for property in properties {
-        record_operand(input, &scope, &property.written_type, property.type_span, &property.type_resolution, obligations);
+        if property.type_requested {
+            record_operand(input, &scope, &property.written_type, property.type_span, &property.type_resolution, obligations);
+        }
         for argument in property.arguments.iter().filter(|argument| argument.requested) {
             record_operand(input, &scope, &argument.written, argument.span, &argument.resolution, obligations);
         }
@@ -224,7 +226,7 @@ fn index_and_obligations(
             crate::work_observations_af_perf_002::update(|c| c.a4.symbol_part_visits[1] += 1);
             inputs.insert(input);
             input.part.clone()
-        }));
+        }).chain(units.iter().flat_map(|unit| unit.other_types.iter().cloned())));
     #[cfg(test)]
     inputs.observe_storage();
     let obligations = files

@@ -46,6 +46,36 @@ mod tests {
     }
 
     #[test]
+    fn issue_192_services_and_di_markers_share_written_registration_selection() {
+        let source = "interface ICache {} interface IDisposable {} class Startup {
+            void Configure() {
+                services.AddScoped<ICache, Cache>();
+                services.AddSingleton<IDisposable, Resource>();
+            }
+        }";
+        crate::work_observations_af_perf_002::reset();
+        let block = extract_general(source, Fidelity::Medium).unwrap();
+        assert!(block.lines.iter().any(|line| line == "Φsvc:ICache"));
+        assert!(!block.lines.iter().any(|line| line == "Φsvc:IDisposable"));
+        assert!(block.lines.iter().any(|line| line.starts_with("Φdi:IDisposable")));
+        assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_registration_scans, 1);
+    }
+
+    #[test]
+    fn issue_192_service_names_preserve_compatibility_order_and_coalesce() {
+        let source = "class PlainService {} internal class InternalService {}
+            public class PublicService {} public class InternalService {}
+            interface IPlainService {} public interface IPublicService {}
+            class Startup { void Configure() {
+                services.AddScoped<IPlainService, PlainService>();
+                services.AddScoped<IPublicService, PublicService>();
+            } }";
+        let markers = extract_general(source, Fidelity::Medium).unwrap();
+        let services: Vec<_> = markers.lines.iter().filter_map(|line| line.strip_prefix("Φsvc:")).collect();
+        assert_eq!(services, ["PublicService", "InternalService", "PlainService", "IPublicService", "IPlainService"]);
+    }
+
+    #[test]
     fn test_extracts_validation() {
         let source = r#"
             public class UserValidator : AbstractValidator<User> {

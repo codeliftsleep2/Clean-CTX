@@ -63,6 +63,12 @@ fn semantic_catalog_ngrx_activation_pins_previous_plan_and_retires_recipe() {
         retired.plan.definition_revision(formly_slot, Output::FormlyShape).unwrap().digest,
     );
     assert!(retired.plan.formly_profile().is_some());
+    let digest = |snapshot: &Plan<String>| {
+        written_shapes::compatibility_digest([0; 32], [false; 2], true, Some(snapshot)).unwrap()
+    };
+    assert_ne!(digest(&baseline.plan), digest(&updated.plan));
+    assert_ne!(digest(&updated.plan), digest(&retired.plan));
+    assert_ne!(digest(&baseline.plan), digest(&retired.plan));
 
     use crate::angular_meta::{class_role_authority::InstalledRolePlan, form_shapes::InstalledWrittenProjection};
     use crate::compression::Fidelity;

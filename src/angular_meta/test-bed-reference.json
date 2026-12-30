@@ -1,8 +1,8 @@
 {
   "module": "@angular/core/testing",
   "receiver": "TestBed",
-  "configuration_method": "configureTestingModule",
-  "component_method": "createComponent",
+  "configuration": {"method":"configureTestingModule","argument":0,"allow_trailing":false},
+  "component": {"method":"createComponent","argument":0,"allow_trailing":true},
   "fields": [
     {"name":"providers","object_member":"provide"},
     {"name":"imports"},

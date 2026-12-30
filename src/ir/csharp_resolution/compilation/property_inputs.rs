@@ -73,8 +73,48 @@ pub(crate) enum PropertyDemand<'a> {
         names: &'a [&'a str],
         external: &'a [CSharpTypeIdentity],
     },
+    #[cfg(feature = "dotnet")]
+    SelectedWithAttributes {
+        demands: &'a PropertyArgumentDemands,
+        names: &'a [&'a str],
+        external: &'a [CSharpTypeIdentity],
+    },
     #[cfg(test)]
     All,
+}
+
+#[cfg(any(test, feature = "dotnet"))]
+type WrittenAttributeFilter<'a> = (&'a [&'a str], &'a [CSharpTypeIdentity]);
+
+impl<'a> PropertyDemand<'a> {
+    fn selected(self) -> Option<&'a PropertyArgumentDemands> {
+        match self {
+            Self::Selected(demands) => Some(demands),
+            #[cfg(feature = "dotnet")]
+            Self::SelectedWithAttributes { demands, .. } => Some(demands),
+            _ => None,
+        }
+    }
+
+    #[cfg(any(test, feature = "dotnet"))]
+    fn written_attributes(self) -> Option<WrittenAttributeFilter<'a>> {
+        match self {
+            Self::WrittenAttributes { names, external } => Some((names, external)),
+            #[cfg(feature = "dotnet")]
+            Self::SelectedWithAttributes { names, external, .. } => Some((names, external)),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "dotnet")]
+    pub(crate) fn with_attribute_demand(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Selected(demands), Self::WrittenAttributes { names, external }) =>
+                Self::SelectedWithAttributes { demands, names, external },
+            (Self::None, attributes) => attributes,
+            (selected, _) => selected,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +157,7 @@ impl WrittenFieldAttribute {
 impl PropertyInputs {
     #[cfg(any(test, feature = "dotnet"))]
     pub(super) fn written_fields(&self, demand: PropertyDemand<'_>) -> Vec<WrittenField> {
-        let PropertyDemand::WrittenAttributes { names, .. } = demand else {
+        let Some((names, _)) = demand.written_attributes() else {
             return Vec::new();
         };
         self.fields.iter().filter(|field| {
@@ -134,6 +174,7 @@ pub(crate) struct ResolvedProperty {
     pub name: String,
     pub span: CSharpSourceSpan,
     pub type_span: CSharpSourceSpan,
+    pub(super) type_requested: bool,
     pub written_type: String,
     pub type_resolution: CSharpResolution<CSharpTypeIdentity>,
     pub arguments: Vec<ResolvedTypeArgument>,
@@ -379,9 +420,10 @@ pub(super) fn resolve<'a>(
         });
         with_attribute_evidence(resolution.clone(), &input.part.file, span)
     };
+    let selected = demand.selected().filter(|demand| !demand.is_empty());
     input.properties.properties.iter().filter_map(|property| {
         #[cfg(any(test, feature = "dotnet"))]
-        if let PropertyDemand::WrittenAttributes { names, external } = demand {
+        let attribute_evidence = demand.written_attributes().map(|(names, external)| {
             let attributes: Vec<_> = property.attributes.iter()
                 .filter(|attribute| !attribute.explicit_target)
                 .filter_map(|attribute| {
@@ -413,27 +455,30 @@ pub(super) fn resolve<'a>(
                     Some(attribute)
                 })
                 .collect();
-            return (!attributes.is_empty()).then(|| ResolvedProperty {
-                file: input.part.file.clone(),
-                owner_span: input.part.span,
-                name: property.name.clone(),
-                span: property.span,
-                type_span: property.type_span,
-                written_type: property.written_type.clone(),
-                type_resolution: CSharpResolution::Unresolved(CSharpResolutionReason::MissingAuthority),
-                arguments: Vec::new(),
-                attributes,
-            });
-        }
-        if let PropertyDemand::Selected(demands) = demand
-            && !*nominated_types.entry(property.written_type.as_str())
+            attributes
+        });
+        #[cfg(not(any(test, feature = "dotnet")))]
+        let attribute_evidence: Option<Vec<AttributeInput>> = None;
+        let nominated = selected.is_some_and(|demands| {
+            *nominated_types.entry(property.written_type.as_str())
                 .or_insert_with(|| demands.may_match(&property.written_type, &scope))
-        {
+        });
+        let catalog_type = nominated || {
+            #[cfg(test)]
+            { matches!(demand, PropertyDemand::All) }
+            #[cfg(not(test))]
+            { false }
+        };
+        if !catalog_type && attribute_evidence.as_ref().is_none_or(Vec::is_empty) {
             return None;
         }
-        let type_resolution = resolve(&property.written_type, property.type_span);
-        let indices = match (demand, &type_resolution) {
-            (PropertyDemand::Selected(demands), CSharpResolution::Resolved { identity, .. })
+        let type_resolution = if catalog_type {
+            resolve(&property.written_type, property.type_span)
+        } else {
+            CSharpResolution::Unresolved(CSharpResolutionReason::MissingAuthority)
+        };
+        let indices = match (selected, &type_resolution) {
+            (Some(demands), CSharpResolution::Resolved { identity, .. })
                 if identity.origin == super::super::CSharpTypeIdentityOrigin::KnownExternal =>
             {
                 demands.indices(identity)
@@ -450,10 +495,21 @@ pub(super) fn resolve<'a>(
             name: property.name.clone(),
             span: property.span,
             type_span: property.type_span,
+            type_requested: catalog_type,
             written_type: property.written_type.clone(),
-            attributes: property.attributes.clone(),
+            attributes: if catalog_type {
+                let mut attributes = property.attributes.clone();
+                for observed in attribute_evidence.into_iter().flatten() {
+                    if let Some(attribute) = attributes.iter_mut().find(|attribute| attribute.span == observed.span) {
+                        *attribute = observed;
+                    }
+                }
+                attributes
+            } else {
+                attribute_evidence.unwrap_or_default()
+            },
             type_resolution,
-            arguments: property.arguments.iter().enumerate().map(|(index, (span, written))| {
+            arguments: property.arguments.iter().filter(|_| catalog_type).enumerate().map(|(index, (span, written))| {
                 let requested = all || indices.is_some_and(|indices| indices.contains(&index));
                 ResolvedTypeArgument {
                     span: *span,

@@ -29,6 +29,10 @@ enum OwnerRole {
 struct PositionDefinition {
     field: &'static str,
     owners: Vec<OwnerRole>,
+    #[serde(default)]
+    written_owners: Vec<OwnerRole>,
+    #[serde(default)]
+    argument: usize,
     relation: SemanticRelation,
 }
 
@@ -98,13 +102,24 @@ impl Position {
     }
 
     pub(super) fn admits(self, kind: ClassKind) -> bool {
-        let role = match kind {
-            ClassKind::Component => OwnerRole::Component,
-            ClassKind::Directive => OwnerRole::Directive,
-            ClassKind::Module => OwnerRole::Module,
-            ClassKind::Service | ClassKind::Pipe => return false,
-        };
-        self.definition().owners.contains(&role)
+        owner_role(kind).is_some_and(|role| self.definition().owners.contains(&role))
+    }
+
+    pub(super) fn written_admits(self, kind: ClassKind) -> bool {
+        owner_role(kind).is_some_and(|role| self.definition().written_owners.contains(&role))
+    }
+
+    pub(super) fn argument(self) -> usize {
+        self.definition().argument
+    }
+}
+
+fn owner_role(kind: ClassKind) -> Option<OwnerRole> {
+    match kind {
+        ClassKind::Component => Some(OwnerRole::Component),
+        ClassKind::Directive => Some(OwnerRole::Directive),
+        ClassKind::Module => Some(OwnerRole::Module),
+        ClassKind::Service | ClassKind::Pipe => None,
     }
 }
 

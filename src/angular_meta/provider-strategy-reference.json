@@ -1,7 +1,7 @@
 [
   {"field":"provide"},
-  {"field":"useClass","projection":{"strategy":"Class","relation":"ProviderUsesClass","entity_type":"ProviderClass"}},
-  {"field":"useFactory","projection":{"strategy":"Factory","relation":"ProviderUsesFactory","entity_type":"ProviderFactory"}},
-  {"field":"useValue","projection":{"strategy":"Value","relation":"ProviderUsesValue","entity_type":"ProviderValue"}},
+  {"field":"useClass","projection":{"strategy":"Class","relation":"ProviderUsesClass","entity_type":"ProviderClass","written_direct":true}},
+  {"field":"useFactory","projection":{"strategy":"Factory","relation":"ProviderUsesFactory","entity_type":"ProviderFactory","written_direct":true}},
+  {"field":"useValue","projection":{"strategy":"Value","relation":"ProviderUsesValue","entity_type":"ProviderValue","written_direct":true}},
   {"field":"useExisting","projection":{"strategy":"Existing","relation":"ProviderUsesExisting","entity_type":"ProviderToken"}}
 ]

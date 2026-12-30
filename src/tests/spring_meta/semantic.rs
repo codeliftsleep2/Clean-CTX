@@ -73,7 +73,10 @@ class Orders /* { */ {
     DuplicateService competing;
 
     @Autowired
-    void configure() {}
+    void configure(@Autowired OrderService parameter) {
+        @Autowired OrderService local;
+        @Bean Object localBean;
+    }
 
     @Unrelated(value = @Autowired) OrderService unrelated;
 
@@ -144,6 +147,7 @@ class Orders /* { */ {
     assert_eq!(observed.spring_detection_parses, 0);
     assert_eq!(observed.spring_class_annotation_scans, 1);
     assert_eq!(observed.spring_field_annotation_scans, 1);
+    assert_eq!(observed.spring_member_annotation_scans, 1);
     assert_eq!(observed.spring_method_scan_calls, 1);
     assert_eq!(observed.spring_method_route_decodes, 1);
     assert_eq!(observed.spring_class_route_decodes, 2);
@@ -197,7 +201,7 @@ class Orders /* { */ {
     assert_eq!(capture.method_bean_names(false).count(), 0);
     assert_eq!(crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls, 0);
     assert!(capture.method_bean_names(true).eq(["read", "service", "formatter"]));
-    assert!(capture.projected_autowired_types().eq(["OrderService"]));
+    assert!(capture.projected_autowired_types().map(|(name, _)| name).eq(["OrderService"]));
     #[cfg(feature = "angular")]
     assert_eq!(crate::meta_util::construction_count() - lexical_scans, 1);
     assert!(capture.method_bean_names(true).eq(["read", "service", "formatter"]));

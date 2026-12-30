@@ -96,7 +96,7 @@ pub(crate) fn project_annotations(
     }
 
     // Emit @ConfigurationProperties marker
-    if class.configuration_properties {
+    if class.configuration_properties.is_some() {
         lines.push(build_configuration_properties_line(class_name));
     }
 
@@ -150,11 +150,15 @@ pub(crate) struct Annotation<'a> {
 }
 
 impl Annotation<'_> {
-    pub(crate) fn request_mappings(&self) -> &[RequestMappingMapping] {
+    fn request_mappings(&self, _method_owner: bool) -> &[RequestMappingMapping] {
         self.request_mappings.get_or_init(|| {
             #[cfg(test)]
             crate::work_observations_af_perf_002::update(|counts| {
-                counts.spring_class_route_decodes += 1;
+                if _method_owner {
+                    counts.spring_method_route_decodes += 1;
+                } else {
+                    counts.spring_class_route_decodes += 1;
+                }
             });
             match self.recipe.role {
                 AnnotationKind::Verb(method) => decode_verb_mappings(method, self.arg, self.endpoint),
@@ -190,6 +194,9 @@ fn next_code_annotation<'a>(source: &'a str, cursor: &mut usize, is_non_code: &i
     }
     None
 }
+
+#[path = "annotations/member_scope.rs"]
+mod member_scope;
 
 /// Advance over exactly one annotation operand list, including nested operands.
 fn take_annotation_arguments<'a>(source: &'a str, cursor: &mut usize) -> Option<&'a str> {
@@ -237,10 +244,20 @@ fn compile_written_recipe(row: &WrittenAnnotation<'_>) -> WrittenRecipe {
     (row.role_recipe(), None)
 }
 
-pub(super) fn annotation_patterns(strong: bool) -> impl Iterator<Item = &'static str> {
-    annotation_profile()
-        .values()
-        .filter_map(move |row| (row.strong == strong).then_some(row.pattern))
+type DetectionIndex = std::collections::BTreeMap<u8, Vec<(&'static str, bool)>>;
+
+pub(super) fn annotation_pattern_candidates(written_name: &str) -> &'static [(&'static str, bool)] {
+    static INDEX: std::sync::OnceLock<DetectionIndex> = std::sync::OnceLock::new();
+    let Some(initial) = written_name.as_bytes().first() else { return &[] };
+    INDEX.get_or_init(|| {
+        let mut patterns = DetectionIndex::new();
+        for row in annotation_profile().values() {
+            let name = row.pattern.strip_prefix('@').expect("annotation pattern");
+            let initial = *name.as_bytes().first().expect("nonempty annotation pattern");
+            patterns.entry(initial).or_default().push((row.pattern, row.strong));
+        }
+        patterns
+    }).get(initial).map_or(&[], Vec::as_slice)
 }
 
 #[derive(serde::Deserialize)]
@@ -462,56 +479,32 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
 }
 
 fn visit_method_annotations<'a>(
-    body: &'a str,
-    is_non_code: impl Fn(usize) -> bool,
+    annotations: &[member_scope::MemberAnnotation<'a>],
     mut visit: impl FnMut(&'a str, JvmRoleRecipe, Option<&'static EndpointRecipe>, &'a str),
 ) {
-    #[cfg(test)]
-    crate::work_observations_af_perf_002::update(|counts| {
-        counts.spring_method_scan_calls += 1;
-        counts.spring_method_scan_bytes += body.len();
-    });
-    let bytes = body.as_bytes();
-    let len = bytes.len();
-    let mut cursor = 0;
+    let mut continuation = None;
     let mut pending = Vec::new();
-    while let Some(name) = next_code_annotation(body, &mut cursor, &is_non_code) {
-        let (recipe, endpoint) = classify_annotation(name);
-        let relevant = recipe.projects_bean()
-            || matches!(recipe.role, AnnotationKind::Verb(_) | AnnotationKind::RequestMapping);
-        let Some(arguments) = take_annotation_arguments(body, &mut cursor) else { break };
-        if relevant {
-            pending.push((recipe, endpoint, arguments));
+    for annotation in annotations {
+        if continuation.take() != Some(annotation.start) {
+            pending.clear();
         }
-        if pending.is_empty() {
-            continue;
+        let (recipe, endpoint) = annotation.recipe;
+        if recipe.projects_bean() || matches!(recipe.role, AnnotationKind::Verb(_) | AnnotationKind::RequestMapping) {
+            pending.push((recipe, endpoint, annotation.arguments));
         }
-
-        while cursor < len {
-            match bytes[cursor] {
-                // Continue the same declaration's annotation stack.
-                b'@' if !is_non_code(cursor) => break,
-                b'(' if !is_non_code(cursor) => {
-                    let head = body[..cursor].trim_end();
-                    let name = head.rsplit(|ch: char| {
-                        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$'))
-                    }).next().unwrap_or_default();
-                    for (recipe, endpoint, arguments) in pending.drain(..) {
-                        if !name.is_empty() {
-                            visit(name, recipe, endpoint, arguments);
-                        }
+        match annotation.boundary {
+            member_scope::Boundary::Annotation(next) => continuation = Some(next),
+            member_scope::Boundary::Method(head) => {
+                let name = head.rsplit(|ch: char| {
+                    !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$'))
+                }).next().unwrap_or_default();
+                for (recipe, endpoint, arguments) in pending.drain(..) {
+                    if !name.is_empty() {
+                        visit(name, recipe, endpoint, arguments);
                     }
-                    cursor += 1;
-                    break;
                 }
-                // A field initializer or type body cannot own a method role.
-                b'=' | b';' | b'{' | b'}' if !is_non_code(cursor) => {
-                    pending.clear();
-                    cursor += 1;
-                    break;
-                }
-                _ => cursor += 1,
             }
+            _ => pending.clear(),
         }
     }
 }

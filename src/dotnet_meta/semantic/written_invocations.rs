@@ -15,8 +15,12 @@ impl WrittenMappingOperands<'_> {
     pub(super) fn dependencies(
         &self,
         roles: &RoleDecisions<'_>,
-        source: &str,
+        evidence: &InvocationEvidenceView<'_>,
     ) -> Option<Vec<crate::layers::meta::semantic::SemanticDependency>> {
+        let source = evidence.source_id();
+        if roles.source_revision(source)? != evidence.source_hash() {
+            return None;
+        }
         roles.bind_dependencies(
             std::iter::once(source).chain(self.ancestry.iter().map(|proof| proof.file.as_str())),
         )
@@ -158,29 +162,34 @@ pub(crate) fn trace_written_mapping_operands(
             .or_insert(0usize) += 1;
     }
     let mut unmatched_written = 0;
+    let mut unbound_written = 0;
     let mut dependencies = std::collections::HashMap::new();
     visit_written_mapping_operands(roles, evidence, |operands| {
+        // One pinned source revision and one exact retained ancestry slice
+        // determine the dependency set for every compatible mapping call.
+        let ancestry = (operands.ancestry.as_ptr(), operands.ancestry.len());
+        let dependencies = dependencies.entry(ancestry)
+            .or_insert_with(|| operands.dependencies(roles, evidence));
+        tracing::trace!(target: "clean_ctx::semantic_mapping",
+            owner = operands.owner, occurrence = ?operands.invocation,
+            operands = ?operands.operands, origins = ?operands.origins,
+            ?dependencies,
+            "Written CLR mapping operands");
+        if dependencies.is_none() {
+            unbound_written += 1;
+            return;
+        }
         for &(relation, _, value) in &operands.operands {
             match remaining.get_mut(&(relation, operands.owner, value.trim())) {
                 Some(count) if *count != 0 => *count -= 1,
                 _ => unmatched_written += 1,
             }
         }
-        // One pinned source revision and one exact retained ancestry slice
-        // determine the dependency set for every compatible mapping call.
-        let ancestry = (operands.ancestry.as_ptr(), operands.ancestry.len());
-        let dependencies = dependencies.entry(ancestry)
-            .or_insert_with(|| operands.dependencies(roles, evidence.source_id()));
-        tracing::trace!(target: "clean_ctx::semantic_mapping",
-            owner = operands.owner, occurrence = ?operands.invocation,
-            operands = ?operands.operands, origins = ?operands.origins,
-            ?dependencies,
-            "Written CLR mapping operands");
     });
     let unmatched_ordinary = remaining.values().sum::<usize>() + incompatible_ordinary;
     let plan = roles.written_invocation_plan;
     tracing::trace!(target: "clean_ctx::semantic_mapping",
-        source = evidence.source_id(), unmatched_written, unmatched_ordinary,
+        source = evidence.source_id(), unmatched_written, unmatched_ordinary, unbound_written,
         plan_available = plan.is_some(),
         rules_present = plan.is_some_and(|plan| plan.has_written_generic_recipes()),
         "CLR written mapping parity totals");

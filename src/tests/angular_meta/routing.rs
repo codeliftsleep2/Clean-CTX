@@ -37,10 +37,13 @@ export const routes: Routes = [{
 }];
 "#;
     crate::meta_util::reset_legacy_membership_call_count();
+    crate::work_observations_af_perf_002::reset();
 
     let shape = extract_route_shape(source, Fidelity::High).expect("route shape");
 
     assert_eq!(shape.routes.len(), 1);
+    #[cfg(feature = "typescript")]
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().angular_route_field_scans, 1);
     assert_eq!(
         crate::meta_util::legacy_membership_call_count(),
         0,
@@ -316,7 +319,9 @@ export class UserResolver implements Resolve<User> {
   resolve(): Observable<User> { return of(null); }
 }
 "#;
+    crate::work_observations_af_perf_002::reset();
     let shape = extract_route_shape(src, Fidelity::Medium).expect("should detect guards/resolvers");
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().angular_route_class_name_scans, 1);
     // Only the real guard and resolver should be extracted — no phantom
     // entries from the commented-out `implements` / `Resolve<User>`.
     assert_eq!(

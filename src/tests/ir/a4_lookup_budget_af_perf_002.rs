@@ -142,11 +142,12 @@ fn af002_a4_lookup_frozen_equivalence() {
     for (i, classes) in cases.into_iter().enumerate() {
         let units = vec![CSharpCompilationUnit {
             classes: classes.clone(),
+            ..Default::default()
         }];
         compare(&units, &["Z.cs", "A.cs", "Missing.cs", "Z.cs"]);
         let split: Vec<_> = classes
             .into_iter()
-            .map(|c| CSharpCompilationUnit { classes: vec![c] })
+            .map(|c| CSharpCompilationUnit { classes: vec![c], ..Default::default() })
             .collect();
         compare(&split, &["Z.cs", "A.cs", "Missing.cs"]);
         eprintln!("AF002_A4_EQUIVALENCE case={i}");
@@ -176,7 +177,7 @@ fn af002_a4_lookup_construction_budget() {
                 input(&name, &format!("Owner{}.cs", i % files), base.as_deref())
             })
             .collect();
-        let units = vec![CSharpCompilationUnit { classes }];
+        let units = vec![CSharpCompilationUnit { classes, ..Default::default() }];
         let names: Vec<_> = (0..files).map(|i| format!("Owner{i}.cs")).collect();
         let seeds: Vec<_> = names.iter().map(String::as_str).collect();
         // Semantic checks occur before the measured interval and before any RED.

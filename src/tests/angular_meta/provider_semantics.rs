@@ -236,6 +236,26 @@ fn provider_spelling_outside_proven_angular_decorator_is_negative() {
 class Fake { static config = { providers: [{ provide: TOKEN, useClass: Impl }] }; }
 /* class */class Plain {}
 "#;
+    let qualified_source = r#"
+import { NgModule } from '@angular/core';
+@NgModule(wrap({ providers: [{ provide: TOKEN, useClass: Impl }] }))
+class NestedConfig {}
+@NgModule(...options, { providers: [{ provide: TOKEN, useClass: Impl }] })
+class ShiftedConfig {}
+@NgModule({ providers: [{ provide: TOKEN, useClass: Impl }], providers() {} })
+class CompetingProviders {}
+class TOKEN {}
+class Impl {}
+@NgModule({ providers: [{ provide: TOKEN, useClass: Impl }] })
+class Established {}
+"#;
+    let project = |owner| super::project(
+        "C:/fixture/main.ts", qualified_source, owner, crate::angular_meta::decorators::ClassKind::Module,
+    );
+    for owner in ["NestedConfig", "ShiftedConfig", "CompetingProviders"] {
+        assert!(project(owner).is_empty(), "{owner}");
+    }
+    assert!(project("Established").iter().any(|edge| edge.relation == SemanticRelation::RegistersProvider));
     assert!(edges(source).iter().all(|edge| {
         !matches!(
             edge.relation,
@@ -256,13 +276,21 @@ fn issue_192_local_provider_pairs_reuse_qualification_within_admission() {
     let root = directory.path();
     crate::tests::angular_authority_fixture::install(root);
     let source = "import { NgModule } from '@angular/core'; class A {} class B {} class TokenA {} class TokenB {}
-        @NgModule({ providers: [{ provide: TokenA, useClass: A }, { provide: TokenB, useClass: B }] }) export class AppModule {}";
+        @NgModule({ providers: [{ provide: TokenA, useClass: A }, { provide: TokenB, useClass: B }] }) export class AppModule {}
+        @NgModule(...options, { providers: [{ provide: TokenA, useClass: A }] }) class ShiftedModule {}
+        @NgModule(null, { providers: [{ provide: TokenA, useClass: A }] }) class LaterModule {}";
     let file = root.join("main.ts");
     std::fs::write(&file, source).unwrap();
     let authority = TypeScriptAuthority::capture_with_declaration_fields(
         &file, source, &[root.to_path_buf()], None,
         crate::angular_meta::module_metadata::declaration_fields(),
     );
+    let position = crate::angular_meta::provider_position::Position::Ordinary;
+    for owner in ["ShiftedModule", "LaterModule"] {
+        assert!(crate::angular_meta::string_token_authority::provider_array_at(
+            &authority, owner, position,
+        ).is_none(), "{owner}");
+    }
     let edges = super::project_with_authority(
         file.to_str().unwrap(),
         source,

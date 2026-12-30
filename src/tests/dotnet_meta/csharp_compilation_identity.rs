@@ -115,6 +115,12 @@ fn issue_192_native_property_operand_retains_exact_cross_source_declaration_part
     incomplete_revisions.remove(base_file);
     let incomplete_roles = RoleDecisions::with_plan(&classes, plan).with_source_revisions(Some(&incomplete_revisions));
     assert!(incomplete_roles.property_dependencies(projection).is_none());
+    let incomplete_role = incomplete_roles.iter().find(|role| role.native.owner == "Context").unwrap();
+    crate::work_observations_af_perf_002::reset();
+    super::property_relationships::trace_parity(
+        &incomplete_roles, incomplete_role, &property.file, std::slice::from_ref(&projection.edge),
+    );
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_parity_unbound, 1);
     for retain_local in [true, false] {
         let mut incomplete = property.clone();
         let argument = &mut incomplete.arguments[0];
@@ -143,7 +149,10 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
     use std::num::NonZeroUsize;
     let compiler = compile("using Microsoft.EntityFrameworkCore;
         class Entity {} class Context : DbContext {
+            [System.Text.Json.Serialization.JsonPropertyName("entities")]
             public DbSet<Entity> Entities { get; set; }
+            [System.Text.Json.Serialization.JsonPropertyName("label")]
+            public string Label { get; set; }
             public DbSet<Missing> Unknown { get; set; }
             public Other<Missing> Irrelevant { get; set; } }
         namespace Foreign { class DbSet<T> {} class Context {
@@ -199,6 +208,20 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
     assert!(!foreign.arguments[0].requested);
     assert!(matches!(foreign.arguments[0].resolution, crate::ir::csharp_resolution::CSharpResolution::Unresolved(_)));
     assert_eq!(crate::work_observations_af_perf_002::snapshot().csharp_property_type_resolutions, 7);
+    let external = [crate::ir::csharp_resolution::CSharpTypeIdentity::known_external(
+        "System.Text.Json.Serialization.JsonPropertyNameAttribute",
+    )];
+    let combined = resolve_demand(PropertyDemand::Selected(embedded.property_demands())
+        .with_attribute_demand(PropertyDemand::WrittenAttributes {
+            names: &["JsonPropertyName"], external: &external,
+        }));
+    let properties = combined.iter().flat_map(|class| &class.properties).collect::<Vec<_>>();
+    let entities = properties.iter().find(|property| property.name == "Entities").unwrap();
+    assert!(entities.arguments[0].requested);
+    assert_eq!(entities.written_attributes().count(), 1);
+    let label = properties.iter().find(|property| property.name == "Label").unwrap();
+    assert_eq!(label.written_attributes().count(), 1);
+    assert!(label.arguments.is_empty());
     let selected_roles = RoleDecisions::with_plan(&selected, embedded);
     assert!(selected_roles.iter().any(|class| {
         class.property_relationships(&class.native.raw_parts[0].file)
@@ -574,3 +597,6 @@ fn compilation_identity_real_class_arity_survives_method_generics() {
         }
     }
 }
+
+#[path = "csharp_compilation_property_demand.rs"]
+mod property_demand;

@@ -1,8 +1,7 @@
 //! Field-level Spring annotation parsing.
 
 use super::{
-    AnnotationKind, JvmRoleRecipe, classify_annotation, next_code_annotation,
-    skip_written_whitespace, take_annotation_arguments,
+    AnnotationKind, JvmRoleRecipe, classify_annotation, member_scope::{Boundary, MemberAnnotation},
 };
 use crate::semantic_intelligence::WrittenProperty;
 
@@ -18,19 +17,19 @@ pub(crate) struct FieldAnnotations<'a> {
     pub(crate) values: Vec<&'a str>,
 }
 
-pub(super) fn collect_field_annotations<'a>(body: &'a str, is_non_code: impl Fn(usize) -> bool) -> FieldAnnotations<'a> {
+pub(super) fn collect_field_annotations<'a>(annotations: &[MemberAnnotation<'a>]) -> FieldAnnotations<'a> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| {
         counts.spring_field_annotation_scans += 1;
     });
     let mut fields = FieldAnnotations::default();
-    let bytes = body.as_bytes();
-    let mut cursor = 0;
-
+    let mut continuation = None;
     let mut pending: Option<[WrittenProperty<JvmRoleRecipe>; 2]> = None;
-    while let Some(annotation) = next_code_annotation(body, &mut cursor, &is_non_code) {
-        let Some(_) = take_annotation_arguments(body, &mut cursor) else { break };
-        let (recipe, _) = classify_annotation(annotation);
+    for annotation in annotations {
+        if continuation.take() != Some(annotation.start) {
+            pending = None;
+        }
+        let (recipe, _) = annotation.recipe;
         if let Some(slot) = field_role_slot(recipe.role) {
             pending.get_or_insert_with(Default::default)[slot].record(Some(recipe));
         }
@@ -38,18 +37,13 @@ pub(super) fn collect_field_annotations<'a>(body: &'a str, is_non_code: impl Fn(
             continue;
         }
 
-        skip_written_whitespace(bytes, &mut cursor);
-        let declaration_start = cursor;
-        while let Some(&byte) = bytes.get(cursor) {
-            if matches!(byte, b'@' | b';' | b'=' | b'(' | b'{' | b'}') && !is_non_code(cursor) {
-                break;
+        match annotation.boundary {
+            Boundary::Annotation(next) => {
+                continuation = Some(next);
+                continue;
             }
-            cursor += 1;
-        }
-        match bytes.get(cursor) {
-            Some(b'@') => continue,
-            Some(b';' | b'=') => {
-                if let Some((name, type_name)) = written_field_head(&body[declaration_start..cursor])
+            Boundary::Field(head) => {
+                if let Some((name, type_name)) = written_field_head(head)
                     && let Some([autowired, value]) = pending.take()
                 {
                     if let Some(recipe) = autowired.unique() {
@@ -178,7 +172,9 @@ fn written_field_baseline(class: &str) -> FieldAnnotations<'_> {
     let regions = crate::meta_util::LexicalRegions::new(class);
     super::capture::written_class_body(class, |offset| regions.contains(offset))
         .map_or_else(FieldAnnotations::default, |(start, body)| {
-            collect_field_annotations(body, |offset| regions.contains(start + offset))
+            let is_non_code = |offset| regions.contains(start + offset);
+            let annotations = super::member_scope::collect(body, is_non_code);
+            collect_field_annotations(&annotations)
         })
 }
 

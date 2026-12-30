@@ -297,7 +297,7 @@ fn issue_192_java_autowired_projection_requires_independent_owner_and_field_type
 
 #[test]
 fn issue_192_java_shared_field_annotation_projects_each_exact_declarator() {
-    let source = "@Controller class Example { @Autowired List<Service>[] first, second[]; }";
+    let source = "@Controller class Example { @Autowired List<Service>[] first, second[]; @Unrelated Service ignored; }\n@Unrelated class Other {}";
     let annotation = source.find("@Autowired").unwrap();
     let (captures, tree) = crate::compression::capture_pipeline::run_core_capture_pipeline_with_tree(
         crate::compression::language::safe_java_language().unwrap(), crate::queries::JAVA_QUERY,
@@ -310,7 +310,7 @@ fn issue_192_java_shared_field_annotation_projects_each_exact_declarator() {
         archive: "context.jar".into(),
         class_digest: "a".repeat(64),
         owner: Some(AnnotationOwner::Type(TypeOwner {
-            start: 0, end: source.len(), binary_type: "Example".into(),
+            start: 0, end: source.find('\n').unwrap(), binary_type: "Example".into(),
         })),
         members: HashMap::new(),
     };
@@ -351,6 +351,8 @@ fn issue_192_java_shared_field_annotation_projects_each_exact_declarator() {
     assert_eq!(descriptors, ["[Ljava/util/List;", "[[Ljava/util/List;"]);
     let work = crate::work_observations_af_perf_002::snapshot();
     assert_eq!((work.jvm_field_owner_selections, work.jvm_field_syntax_indexes), (1, 1));
+    assert_eq!(work.jvm_requested_declaration_operands, 1);
+    assert_eq!(work.jvm_requested_field_operands, 2);
     crate::work_observations_af_perf_002::reset();
     metadata_relationships(
         &roles, source, "Example.java", "revision", &fields, crate::compression::Fidelity::Low,
@@ -358,6 +360,8 @@ fn issue_192_java_shared_field_annotation_projects_each_exact_declarator() {
     );
     let work = crate::work_observations_af_perf_002::snapshot();
     assert_eq!((work.jvm_field_owner_selections, work.jvm_field_syntax_indexes), (0, 0));
+    assert_eq!(work.jvm_requested_declaration_operands, 0);
+    assert_eq!(work.jvm_requested_field_operands, 0);
     let wrong_rank = field("second", source.find(';').unwrap() + 1, "[Ljava/util/List;");
     let roles: Vec<_> = [(&controller, &context), (&first, &beans), (&wrong_rank, &beans)]
         .into_iter().map(|(occurrence, dependency)| {

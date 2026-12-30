@@ -323,3 +323,21 @@ fn extract_decl_name_preserves_assignment_property_and_optional_behavior() {
         );
     }
 }
+
+#[test]
+fn issue_192_written_object_members_retain_complete_values_and_order() {
+    use crate::meta_util::visit_written_object_members;
+
+    let source = r#"{ "colon:key": choose ? {a: 1} : {b: 2}, shorthand, missing: }"#;
+    let mut properties = Vec::new();
+    visit_written_object_members(source, |position, key, value| {
+        properties.push((position, key, value));
+    }).unwrap();
+    assert_eq!(properties, [
+        (0, r#""colon:key""#, Some("choose ? {a: 1} : {b: 2}")),
+        (1, "shorthand", None),
+        (2, "missing", None),
+    ]);
+    assert!(visit_written_object_members("{ key: value, ...other }", |_, _, _| {}).is_none());
+    assert!(visit_written_object_members("{ key: value, [name]: other }", |_, _, _| {}).is_none());
+}

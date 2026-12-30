@@ -26,6 +26,8 @@ struct Namespace<'a> {
 struct Imports<'a> {
     named: BTreeMap<&'a str, Vec<Named<'a>>>,
     namespaces: BTreeMap<&'a str, Vec<Namespace<'a>>>,
+    #[cfg(feature = "angular")]
+    relative_modules: std::collections::BTreeSet<&'a str>,
 }
 
 /// Acquisition and revision are pinned to the same source and retained tree.
@@ -74,6 +76,11 @@ impl<'source, 'tree> ValueImportIndex<'source, 'tree> {
             collect_imports(self.root, self.source.as_bytes(), &mut imports);
             imports
         })
+    }
+
+    #[cfg(feature = "angular")]
+    pub(crate) fn written_relative_modules(&self) -> impl Iterator<Item = &'source str> + '_ {
+        self.imports().relative_modules.iter().copied()
     }
 
     fn reference(&self, span: SourceSpan) -> Option<Node<'tree>> {
@@ -243,12 +250,6 @@ fn collect_imports<'a>(root: Node<'_>, source: &'a [u8], output: &mut Imports<'a
             pending.extend(node.named_children(&mut node.walk()));
             continue;
         }
-        if node
-            .children(&mut node.walk())
-            .any(|child| child.kind() == "type")
-        {
-            continue;
-        }
         let Some(module) = node
             .child_by_field_name("source")
             .and_then(|string| string.named_child(0))
@@ -256,6 +257,13 @@ fn collect_imports<'a>(root: Node<'_>, source: &'a [u8], output: &mut Imports<'a
         else {
             continue;
         };
+        #[cfg(feature = "angular")]
+        if relative_module(module) {
+            output.relative_modules.insert(module);
+        }
+        if node.children(&mut node.walk()).any(|child| child.kind() == "type") {
+            continue;
+        }
         let Ok(statement_span) = SourceSpan::new(node.start_byte(), node.end_byte()) else {
             continue;
         };

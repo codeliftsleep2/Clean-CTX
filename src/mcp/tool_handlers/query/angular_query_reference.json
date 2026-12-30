@@ -1,0 +1,10 @@
+[
+  {"export":"ViewChild","syntax":"decorator","target":"view","form":"singular"},
+  {"export":"ViewChildren","syntax":"decorator","target":"view","form":"plural"},
+  {"export":"ContentChild","syntax":"decorator","target":"content","form":"singular"},
+  {"export":"ContentChildren","syntax":"decorator","target":"content","form":"plural"},
+  {"export":"viewChild","syntax":"signal","target":"view","form":"singular","required":true},
+  {"export":"viewChildren","syntax":"signal","target":"view","form":"plural"},
+  {"export":"contentChild","syntax":"signal","target":"content","form":"singular","required":true},
+  {"export":"contentChildren","syntax":"signal","target":"content","form":"plural"}
+]

@@ -1,0 +1,7 @@
+[
+  {"callee":"describe","role":"suite","relevance":true},
+  {"callee":"it","role":"test"},
+  {"callee":"vi.fn","role":"assigned_mock","relevance":true},
+  {"callee":"vi.spyOn","role":"member_spy"},
+  {"callee":"vi.mock","role":"module_mock"}
+]

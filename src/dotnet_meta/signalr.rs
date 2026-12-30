@@ -22,6 +22,14 @@ use crate::dotnet_meta::MetaBlock;
 ///
 /// Returns `None` when the class is not a SignalR Hub.
 pub fn extract_signalr(class_source: &str, fidelity: Fidelity) -> Option<MetaBlock> {
+    extract_signalr_with_signatures(class_source, fidelity, &mut WrittenSignatures::default())
+}
+
+pub(super) fn extract_signalr_with_signatures<'a>(
+    class_source: &'a str,
+    fidelity: Fidelity,
+    signatures: &mut WrittenSignatures<'a>,
+) -> Option<MetaBlock> {
     let mut lines = Vec::new();
 
     // Detect Hub class
@@ -40,7 +48,7 @@ pub fn extract_signalr(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
 
     // Extract hub methods
     if fidelity != Fidelity::Low {
-        lines.extend(extract_hub_methods(class_source, fidelity));
+        lines.extend(extract_hub_methods(class_source, signatures.select(class_source)));
     }
 
     // Extract connection lifecycle events
@@ -71,35 +79,54 @@ fn extract_client_interface(source: &str) -> Option<&str> {
 
 // Written compatibility signatures. Marker and edge consumers retain their own
 // lifecycle exclusions and qualification rules.
-fn written_public_signatures(
-    source: &str,
-) -> impl Iterator<Item = (&str, &str, &str, &str)> {
-    source
-        .match_indices("public ")
-        .filter_map(move |(start, prefix)| {
-            let rest = &source[start + prefix.len()..];
-            let (signature, parameters) = rest.split_once('(')?;
-            let name = signature.split_whitespace().last().unwrap_or("");
-            Some((name, signature, parameters, rest))
-        })
+#[derive(Clone, Copy)]
+struct WrittenSignature<'a> {
+    name: &'a str,
+    head: &'a str,
+    parameters: &'a str,
+    rest: &'a str,
 }
 
-#[cfg(feature = "csharp")]
-pub(super) fn written_edge_methods(source: &str) -> impl Iterator<Item = &str> {
-    let exclusions = &reference().edge_excluded_method_prefixes;
-    written_public_signatures(source).filter_map(move |(name, _, _, _)| {
-        (!name.is_empty() && !exclusions.iter().any(|prefix| name.starts_with(*prefix)))
-            .then_some(name)
-    })
+#[derive(Default)]
+pub(super) struct WrittenSignatures<'a>(std::collections::HashMap<&'a str, Vec<WrittenSignature<'a>>>);
+
+impl<'a> WrittenSignatures<'a> {
+    fn select(&mut self, source: &'a str) -> &[WrittenSignature<'a>] {
+        self.0.entry(source).or_insert_with(|| {
+            #[cfg(test)]
+            crate::work_observations_af_perf_002::update(|work| work.clr_written_hub_signature_scans += 1);
+            source
+                .match_indices("public ")
+                .filter_map(|(start, prefix)| {
+                    let rest = &source[start + prefix.len()..];
+                    let (head, parameters) = rest.split_once('(')?;
+                    let name = head.split_whitespace().last().unwrap_or("");
+                    Some(WrittenSignature { name, head, parameters, rest })
+                })
+                .collect()
+        })
+    }
+
+    #[cfg(feature = "csharp")]
+    pub(super) fn edge_methods(&mut self, source: &'a str) -> impl Iterator<Item = &'a str> + '_ {
+        let exclusions = &reference().edge_excluded_method_prefixes;
+        self.select(source).iter().filter_map(move |signature| {
+            let name = signature.name;
+            (!name.is_empty() && !exclusions.iter().any(|prefix| name.starts_with(*prefix)))
+                .then_some(name)
+        })
+    }
 }
 
 /// Extract hub methods with client invocations.
-fn extract_hub_methods(class_source: &str, _fidelity: Fidelity) -> Vec<String> {
+fn extract_hub_methods(class_source: &str, signatures: &[WrittenSignature<'_>]) -> Vec<String> {
     let mut methods = Vec::new();
     let profile = reference();
     let client_target = std::cell::OnceCell::new();
     let last_group_operation = std::cell::OnceCell::new();
-    for (name, signature, parameters, rest) in written_public_signatures(class_source) {
+    let mut groups = WrittenSuffixOperand::new(class_source, profile.groups);
+    let mut users = WrittenSuffixOperand::new(class_source, profile.user);
+    for &WrittenSignature { name, head: signature, parameters, rest } in signatures {
         let Some((parameters, _)) = parameters.split_once(')') else {
             continue;
         };
@@ -122,9 +149,13 @@ fn extract_hub_methods(class_source: &str, _fidelity: Fidelity) -> Vec<String> {
         if last_group_operation.get_or_init(|| {
             profile.group_operations.iter().filter_map(|pattern| class_source.rfind(*pattern)).max()
         }).is_some_and(|last| last >= offset) {
-            methods.extend(extract_group_operation(rest, profile.groups));
+            methods.extend(groups.select(offset, |tail| {
+                let (operation, _) = tail.split_once(';')?;
+                extract_group_name(operation.trim())
+            }).map(build_group_line));
         }
-        methods.extend(extract_user_operations(rest));
+        methods.extend(users.select(offset, |tail| tail.split_once(')').map(|(user, _)| user.trim()))
+            .map(build_user_line));
     }
     methods
 }
@@ -148,11 +179,31 @@ fn detect_client_target(method_body: &str) -> Option<&str> {
     None
 }
 
-/// Extract group management operations within a method.
-fn extract_group_operation(method_body: &str, carrier: &str) -> Option<String> {
-    let (_, rest) = method_body.split_once(carrier)?;
-    let (operation, _) = rest.split_once(';')?;
-    extract_group_name(operation.trim()).map(build_group_line)
+/// Written compatibility selects the first carrier in a signature's suffix.
+/// Signature offsets advance monotonically, so competing consumers of one
+/// suffix occurrence can reuse its operand without changing presentation.
+struct WrittenSuffixOperand<'a> {
+    source: &'a str,
+    matches: std::str::MatchIndices<'a, &'a str>,
+    current: Option<(usize, Option<&'a str>)>,
+}
+
+impl<'a> WrittenSuffixOperand<'a> {
+    fn new(source: &'a str, carrier: &'a str) -> Self {
+        Self { source, matches: source.match_indices(carrier), current: None }
+    }
+
+    fn select(&mut self, offset: usize, decode: impl FnOnce(&'a str) -> Option<&'a str>) -> Option<&'a str> {
+        if let Some((start, value)) = self.current && start >= offset {
+            return value;
+        }
+        let (start, matched) = self.matches.find(|(start, _)| *start >= offset)?;
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|work| work.clr_hub_suffix_operand_decodes += 1);
+        let value = decode(&self.source[start + matched.len()..]);
+        self.current = Some((start, value));
+        value
+    }
 }
 
 /// Extract group name from a Groups operation.
@@ -166,13 +217,6 @@ fn extract_group_name(operation: &str) -> Option<&str> {
     }
 
     None
-}
-
-/// Extract user targeting operations within a method.
-fn extract_user_operations(method_body: &str) -> Option<String> {
-    let (_, rest) = method_body.split_once(reference().user)?;
-    let (user_id, _) = rest.split_once(')')?;
-    Some(build_user_line(user_id.trim()))
 }
 
 /// Extract connection lifecycle events.

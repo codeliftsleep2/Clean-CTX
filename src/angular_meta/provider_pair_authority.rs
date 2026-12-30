@@ -28,11 +28,14 @@ struct StrategyProjection<'a> {
     strategy: Strategy,
     relation: SemanticRelation,
     entity_type: &'a str,
+    #[serde(default)]
+    written_direct: bool,
 }
 
 struct ProviderOperands {
     token: &'static str,
     strategies: Vec<(&'static str, StrategyProjection<'static>)>,
+    by_strategy: [usize; 4],
 }
 
 fn provider_operands() -> &'static ProviderOperands {
@@ -52,17 +55,13 @@ fn provider_operands() -> &'static ProviderOperands {
             .into_iter()
             .filter_map(|(field, strategy)| Some((field, strategy?)))
             .collect();
-        for strategy in [
-            Strategy::Class,
-            Strategy::Factory,
-            Strategy::Existing,
-            Strategy::Value,
-        ] {
-            assert_eq!(
-                strategies.iter().filter(|(_, value)| value.strategy == strategy).count(),
-                1
-            );
-        }
+        let by_strategy = Strategy::ALL.map(|strategy| {
+            let mut matching = strategies.iter().enumerate()
+                .filter(|(_, (_, projection))| projection.strategy == strategy);
+            let (index, _) = matching.next().expect("complete provider strategy definitions");
+            assert!(matching.next().is_none(), "unique provider strategy definition");
+            index
+        });
         let mut relations = std::collections::HashSet::new();
         assert!(strategies.iter().all(|(_, projection)| {
             matches!(
@@ -73,8 +72,9 @@ fn provider_operands() -> &'static ProviderOperands {
                     | SemanticRelation::ProviderUsesExisting
             ) && relations.insert(projection.relation)
                 && !projection.entity_type.trim().is_empty()
+                && !(projection.strategy == Strategy::Existing && projection.written_direct)
         }), "distinct provider projections");
-        ProviderOperands { token, strategies }
+        ProviderOperands { token, strategies, by_strategy }
     })
 }
 
@@ -87,18 +87,26 @@ pub(super) fn token_field() -> &'static str {
 }
 
 impl Strategy {
+    pub(super) const ALL: [Self; 4] = [Self::Class, Self::Factory, Self::Existing, Self::Value];
+
+    pub(super) fn index(self) -> usize {
+        self as usize
+    }
+
     fn definition(self) -> (&'static str, &'static StrategyProjection<'static>) {
-        provider_operands()
-            .strategies
-            .iter()
-            .find_map(|(field, projection)| (projection.strategy == self).then_some((*field, projection)))
-            .expect("complete provider strategy definitions")
+        let operands = provider_operands();
+        let (field, projection) = &operands.strategies[operands.by_strategy[self.index()]];
+        (*field, projection)
+    }
+
+    pub(super) fn supports_written_direct(self) -> bool {
+        self.definition().1.written_direct
     }
 
     pub(super) fn field(self) -> &'static str {
         self.definition().0
     }
-    fn from_field(field: &str) -> Option<Self> {
+    pub(super) fn from_field(field: &str) -> Option<Self> {
         provider_operands().strategies
             .iter()
             .find_map(|(name, projection)| (*name == field).then_some(projection.strategy))

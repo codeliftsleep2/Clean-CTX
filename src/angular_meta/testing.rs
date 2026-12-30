@@ -13,6 +13,9 @@ use crate::meta_util::LexicalRegions;
 
 #[path = "testing_test_bed.rs"]
 mod test_bed;
+#[path = "testing_written_calls.rs"]
+mod written_calls;
+use written_calls::{Calls, Role, Site};
 
 /// Marker vocabulary emitted by the Angular testing meta-layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,10 +137,11 @@ impl TestingShape {
 
 /// Testing eligibility is path-aware but independent of Angular decorators.
 pub fn is_testing_source(source: &str, path: &Path) -> bool {
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| counts.angular_testing_relevance_checks += 1);
     path.to_string_lossy().ends_with(".spec.ts")
-        || source.contains("describe(")
+        || written_calls::is_relevant(source)
         || test_bed::has_receiver_signal(source)
-        || source.contains("vi.fn(")
 }
 
 /// Extract generic testing markers. The caller owns path-based eligibility;
@@ -152,20 +156,20 @@ pub(crate) fn extract_testing_shape_with_regions(
     _fidelity: Fidelity,
     lexical_regions: &LexicalRegions,
 ) -> Option<TestingShape> {
-    let observed = test_bed::observe(source, None, None, true, false);
-    shape_from_observations(source, lexical_regions, observed.summaries)
+    let observed = test_bed::observe(source, None, None, None, true, false);
+    shape_from_observations(source, Calls::collect(source, lexical_regions), observed.summaries)
 }
 
 fn shape_from_observations(
     source: &str,
-    lexical_regions: &LexicalRegions,
+    calls: Calls,
     test_bed: Vec<String>,
 ) -> Option<TestingShape> {
-    let describes = collect_literal_calls(source, "describe", lexical_regions);
-    let tests = collect_literal_calls(source, "it", lexical_regions);
+    let describes = collect_literal_calls(source, calls.for_role(Role::Suite));
+    let tests = collect_literal_calls(source, calls.for_role(Role::Test));
     let describe_count = describes.len();
     let test_count = tests.len();
-    let spies = extract_vitest_spies(source, lexical_regions);
+    let spies = extract_vitest_spies(source, &calls);
     let shape = TestingShape {
         describe_count,
         test_count,
@@ -182,23 +186,36 @@ pub fn extract_testing_semantic_edges(source: &str, path: &Path) -> Vec<Semantic
     if !is_testing_source(source, path) {
         return Vec::new();
     }
-    let observed = test_bed::observe(source, None, None, false, true);
+    let observed = test_bed::observe(source, None, None, None, false, true);
     project_testing_edges(path, observed.components)
 }
 
-pub(crate) fn evaluate_with_context<'source, 'tree>(
+pub(crate) fn evaluate_applicable<'source, 'tree>(
     source: &'source str,
     path: &Path,
     lexical_regions: &LexicalRegions,
     tree: Option<&'tree tree_sitter::Tree>,
     imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'source, 'tree>>,
+    invocations: Option<&crate::ir::invocation_evidence::InvocationEvidenceView<'_>>,
 ) -> (Option<TestingShape>, Vec<SemanticEdge>) {
-    if !is_testing_source(source, path) {
-        return (None, Vec::new());
-    }
-    let observed = test_bed::observe(source, tree, imports, true, true);
+    let mut bed_sites = Vec::new();
+    let calls = if let Some(view) = invocations.filter(|view| view.borrows_source(source))
+        && tree.is_some_and(|tree| !tree.root_node().has_error())
+    {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.test_bed_invocation_scans += 1);
+        let demand_bed = test_bed::has_receiver_signal(source);
+        Calls::from_invocations(source, lexical_regions, view, |call| {
+            if demand_bed && let Some(span) = test_bed::candidate(view, call) {
+                bed_sites.push(span);
+            }
+        })
+    } else {
+        Calls::collect(source, lexical_regions)
+    };
+    let observed = test_bed::observe(source, tree, imports, invocations.map(|_| bed_sites.as_slice()), true, true);
     (
-        shape_from_observations(source, lexical_regions, observed.summaries),
+        shape_from_observations(source, calls, observed.summaries),
         project_testing_edges(path, observed.components),
     )
 }
@@ -249,43 +266,13 @@ struct LiteralCall {
     body_end: Option<usize>,
 }
 
-fn collect_literal_calls(
-    source: &str,
-    name: &str,
-    lexical_regions: &LexicalRegions,
-) -> Vec<LiteralCall> {
-    let needle = format!("{name}(");
-    call_positions(source, &needle, lexical_regions)
-        .into_iter()
-        .filter_map(|start| {
-            let open = start + name.len();
-            let (value, _) = first_literal_argument(source, open + 1)?;
-            let close = find_matching(source, open, '(', ')')?;
-            let body_end = callback_body_end(source, open, close);
-            Some(LiteralCall {
-                value,
-                start,
-                body_end,
-            })
-        })
-        .collect()
-}
-
-fn call_positions(source: &str, needle: &str, lexical_regions: &LexicalRegions) -> Vec<usize> {
-    let mut positions = Vec::new();
-    let mut offset = 0;
-    while let Some(relative) = source[offset..].find(needle) {
-        let start = offset + relative;
-        let boundary_ok = start == 0
-            || !source.as_bytes()[start - 1].is_ascii_alphanumeric()
-                && source.as_bytes()[start - 1] != b'_'
-                && source.as_bytes()[start - 1] != b'.';
-        if boundary_ok && !lexical_regions.contains(start) {
-            positions.push(start);
-        }
-        offset = start + needle.len();
-    }
-    positions
+fn collect_literal_calls(source: &str, calls: impl Iterator<Item = Site>) -> Vec<LiteralCall> {
+    calls.filter_map(|Site { start, open }| {
+        let (value, _) = first_literal_argument(source, open + 1)?;
+        let close = find_matching(source, open, '(', ')')?;
+        let body_end = callback_body_end(source, open, close);
+        Some(LiteralCall { value, start, body_end })
+    }).collect()
 }
 
 fn first_literal_argument(source: &str, mut start: usize) -> Option<(String, usize)> {
@@ -351,17 +338,16 @@ fn describe_hierarchy(calls: Vec<LiteralCall>) -> Vec<String> {
     result
 }
 
-fn extract_vitest_spies(source: &str, lexical_regions: &LexicalRegions) -> Vec<String> {
+fn extract_vitest_spies(source: &str, calls: &Calls) -> Vec<String> {
     let mut spies = BTreeSet::new();
-    for start in call_positions(source, "vi.fn(", lexical_regions) {
+    for Site { start, .. } in calls.for_role(Role::AssignedMock) {
         let name = enclosing_object_assignment(source, start)
             .unwrap_or_else(|| assignment_target_before(source, start));
         if let Some(name) = name {
             spies.insert(name.to_string());
         }
     }
-    for start in call_positions(source, "vi.spyOn(", lexical_regions) {
-        let open = start + "vi.spyOn".len();
+    for Site { open, .. } in calls.for_role(Role::MemberSpy) {
         let Some(close) = find_matching(source, open, '(', ')') else {
             continue;
         };
@@ -374,8 +360,7 @@ fn extract_vitest_spies(source: &str, lexical_regions: &LexicalRegions) -> Vec<S
             spies.insert(format!("{}.{}", args[0].trim(), method));
         }
     }
-    for start in call_positions(source, "vi.mock(", lexical_regions) {
-        let open = start + "vi.mock".len();
+    for Site { open, .. } in calls.for_role(Role::ModuleMock) {
         if let Some((module, _)) = first_literal_argument(source, open + 1) {
             spies.insert(format!("module:{module}"));
         }

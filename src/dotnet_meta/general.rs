@@ -27,11 +27,10 @@ use crate::dotnet_meta::MetaBlock;
 pub fn extract_general(class_source: &str, fidelity: Fidelity) -> Option<MetaBlock> {
     let mut lines = Vec::new();
 
-    // Extract services
-    lines.extend(extract_services(class_source));
+    let registrations = WrittenRegistrations::collect(class_source);
 
-    // Extract DI registrations
-    lines.extend(extract_di_registrations(class_source));
+    lines.extend(extract_services(class_source, &registrations));
+    lines.extend(registrations.markers());
 
     // Extract validation attributes
     lines.extend(extract_validation(class_source));
@@ -55,40 +54,47 @@ pub fn extract_general(class_source: &str, fidelity: Fidelity) -> Option<MetaBlo
     }
 }
 
-/// Known .NET framework interfaces that should NOT be flagged as service interfaces.
-/// These are built-in .NET types that follow the "I" prefix convention but are
-/// not application-level services or repositories.
-fn known_framework_interfaces() -> &'static [&'static str] {
-    static INTERFACES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    INTERFACES.get_or_init(|| {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServiceReference<'a> {
+    #[serde(borrow)]
+    implementation_suffixes: Vec<&'a str>,
+    interface_prefix: &'a str,
+    #[serde(borrow)]
+    framework_interfaces: std::collections::BTreeSet<&'a str>,
+}
+
+fn service_reference() -> &'static ServiceReference<'static> {
+    static REFERENCE: std::sync::OnceLock<ServiceReference<'static>> = std::sync::OnceLock::new();
+    REFERENCE.get_or_init(|| {
         serde_json::from_str(include_str!("framework-interface-reference.json"))
-            .expect("valid .NET framework interface reference")
+            .expect("valid embedded service marker reference")
     })
 }
 
 /// Extract service classes (interfaces and implementations).
-fn extract_services(class_source: &str) -> Vec<String> {
+fn extract_services(class_source: &str, registrations: &WrittenRegistrations<'_>) -> Vec<String> {
     let mut services = Vec::new();
 
     // Find all class/interface names
     let names = extract_all_class_names(class_source);
+    let reference = service_reference();
 
-    for name in &names {
+    for name in names {
         // Service implementations (convention-based)
-        if name.ends_with("Service") || name.ends_with("Repository") {
+        if reference.implementation_suffixes.iter().any(|suffix| name.ends_with(*suffix)) {
             services.push(build_service_line(name));
             continue;
         }
 
         // Interfaces starting with 'I' (convention) — but exclude known framework types
-        if name.starts_with('I')
-            && name.len() > 1
-            && !known_framework_interfaces().contains(&name.as_str())
+        if name.strip_prefix(reference.interface_prefix).is_some_and(|rest| !rest.is_empty())
+            && !reference.framework_interfaces.contains(name)
         {
             // Also require the name to appear in a DI registration context or
             // be referenced as a constructor parameter to avoid false positives
             // from generic usage of I-prefixed names in comments or strings.
-            if appears_in_di_context(class_source, name)
+            if registrations.mentions(name)
                 || appears_as_constructor_param(class_source, name)
             {
                 services.push(build_service_line(name));
@@ -97,14 +103,6 @@ fn extract_services(class_source: &str) -> Vec<String> {
     }
 
     services
-}
-
-/// Check if an interface name appears in a DI registration context
-/// (AddScoped, AddSingleton, AddTransient, AddDbContext).
-fn appears_in_di_context(source: &str, name: &str) -> bool {
-    super::detect::written_registration_prefixes()
-        .iter()
-        .any(|prefix| source.contains(&format!("{prefix}{name}")))
 }
 
 /// Check if an interface name appears as a constructor parameter.
@@ -125,57 +123,59 @@ fn appears_as_constructor_param(source: &str, name: &str) -> bool {
 }
 
 /// Extract all class/interface names from source.
-fn extract_all_class_names(source: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let patterns = [
-        "public class ",
-        "internal class ",
-        "private class ",
-        "protected class ",
-        "class ",
-        "public interface ",
-        "internal interface ",
-        "interface ",
-    ];
-
-    for pattern in &patterns {
-        let mut search_start = 0;
-        while let Some(pos) = source[search_start..].find(pattern) {
-            let actual_pos = search_start + pos;
-            let start = actual_pos + pattern.len();
-            let rest = &source[start..];
-            let end = rest
-                .find(|c: char| c == ':' || c == '<' || c.is_whitespace() || c == '{')
+fn extract_all_class_names(source: &str) -> Vec<&str> {
+    let mut groups: [Vec<&str>; 8] = std::array::from_fn(|_| Vec::new());
+    for (keyword, modifiers, first_group) in [
+        ("class ", &["public ", "internal ", "private ", "protected "][..], 0),
+        ("interface ", &["public ", "internal "][..], 5),
+    ] {
+        for (start, _) in source.match_indices(keyword) {
+            let rest = &source[start + keyword.len()..];
+            let end = rest.find(|c: char| matches!(c, ':' | '<' | '{') || c.is_whitespace())
                 .unwrap_or(rest.len());
-            let name = rest[..end].trim().to_string();
-            if !name.is_empty() && !names.contains(&name) {
-                names.push(name);
+            let name = &rest[..end];
+            if !name.is_empty() {
+                // A modifier-specific match precedes the same unqualified
+                // match in the compatibility marker ordering.
+                let priority = modifiers.iter().position(|modifier| source[..start].ends_with(modifier))
+                    .unwrap_or(modifiers.len());
+                groups[first_group + priority].push(name);
             }
-            search_start = start + end;
         }
     }
-
-    names
+    let mut seen = std::collections::HashSet::new();
+    groups.into_iter().flatten().filter(|name| seen.insert(*name)).collect()
 }
 
-/// Extract DI registration patterns.
-fn extract_di_registrations(class_source: &str) -> Vec<String> {
-    let mut registrations = Vec::new();
+/// One written selection shared by service relevance and DI marker rendering.
+struct WrittenRegistrations<'a>(Vec<(&'static str, &'a str)>);
 
-    for &pattern in super::detect::written_registration_prefixes() {
-        for (types, _) in super::written_operands::type_lists(class_source, pattern) {
-            let (service, implementation) = types.split_once(',').unwrap_or((types, types));
-            registrations.push(build_di_line(
-                service.trim(),
-                &format!("{pattern}{}>", implementation.trim()),
-            ));
+impl<'a> WrittenRegistrations<'a> {
+    fn collect(source: &'a str) -> Self {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.clr_written_registration_scans += 1);
+        let mut occurrences = Vec::new();
+        for &prefix in super::detect::written_registration_prefixes() {
+            occurrences.extend(source.match_indices(prefix).map(|(start, _)| {
+                (prefix, &source[start + prefix.len()..])
+            }));
         }
+        Self(occurrences)
     }
 
-    registrations.dedup();
-    // Keep the complete recognized written-fact set. Presentation economics
-    // must not silently discard registrations before downstream rendering.
-    registrations
+    fn mentions(&self, name: &str) -> bool {
+        self.0.iter().any(|(_, operand)| operand.starts_with(name))
+    }
+
+    fn markers(&self) -> Vec<String> {
+        let mut markers: Vec<_> = self.0.iter().filter_map(|(prefix, operand)| {
+            let (types, _) = super::written_operands::type_list_tail(operand)?;
+            let (service, implementation) = types.split_once(',').unwrap_or((types, types));
+            Some(build_di_line(service.trim(), &format!("{prefix}{}>", implementation.trim())))
+        }).collect();
+        markers.dedup();
+        markers
+    }
 }
 
 /// Extract validation attributes and FluentValidation validators.

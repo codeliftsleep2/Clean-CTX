@@ -79,15 +79,31 @@ pub(crate) struct CSharpResolvedMethod {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct CSharpCompilationUnit {
     classes: Vec<ClassInput>,
+    other_types: Vec<CSharpDeclarationPart>,
 }
 
 #[cfg(feature = "csharp")]
 impl CSharpCompilationUnit {
+    #[cfg(feature = "dotnet")]
+    pub(crate) fn written_class_bases(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.written_class_base_operands().filter_map(|(owner, operands)| {
+            let (_, written) = operands.first()?;
+            (!written.is_empty()).then_some((owner, written.as_str()))
+        })
+    }
+
+    #[cfg(feature = "dotnet")]
+    pub(crate) fn written_class_base_operands(&self) -> impl Iterator<Item = (&str, &[WrittenBaseOperand])> {
+        self.classes.iter().map(|input| (input.part.key.name.as_str(), input.written_bases.as_slice()))
+    }
+
     /// Neutral declaration evidence for producer-owned reference obligations.
     pub(crate) fn declaration_parts(&self) -> impl Iterator<Item = &CSharpDeclarationPart> {
-        self.classes.iter().map(|input| &input.part)
+        self.classes.iter().map(|input| &input.part).chain(&self.other_types)
     }
 }
+
+type WrittenBaseOperand = (CSharpSourceSpan, String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInput {
@@ -95,6 +111,7 @@ struct ClassInput {
     scope: Scope,
     raw_class: String,
     non_class_members: Vec<CSharpSourceSpan>,
+    written_bases: Vec<WrittenBaseOperand>,
     method_ids: Vec<String>,
     methods: Vec<MethodInput>,
     attributes: Vec<AttributeInput>,
@@ -136,13 +153,10 @@ struct Scope {
 }
 
 #[cfg(feature = "dotnet")]
-pub(crate) fn resolve_compilation_class_ancestry(
-    unit: &CSharpCompilationUnit,
-    known_external: &[CSharpTypeIdentity],
-    property_demand: PropertyDemand<'_>,
-) -> Vec<CSharpResolvedClass> {
-    resolve_compilation_units_for_properties(std::slice::from_ref(unit), known_external, |_| property_demand)
-}
+#[path = "compilation/direct_bases.rs"]
+mod direct_bases;
+#[cfg(feature = "dotnet")]
+pub(crate) use direct_bases::{DirectBaseObservation, resolve_compilation_class_ancestry};
 
 pub(crate) fn collect_compilation_unit(
     captures: &[CapEntry],
@@ -152,9 +166,7 @@ pub(crate) fn collect_compilation_unit(
 ) -> CSharpCompilationUnit {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| counts.csharp_compilation_unit_collections += 1);
-    CSharpCompilationUnit {
-        classes: class_inputs(captures, file, instructions, declarations),
-    }
+    class_inputs(captures, file, instructions, declarations)
 }
 
 #[cfg(test)]
@@ -165,7 +177,7 @@ pub(crate) fn resolve_compilation_units(
     resolve_compilation_units_for_properties(units, known_external, |_| PropertyDemand::All)
 }
 
-#[cfg(any(test, feature = "dotnet"))]
+#[cfg(test)]
 pub(crate) fn resolve_compilation_units_for_properties<'a>(
     units: &[CSharpCompilationUnit],
     known_external: &[CSharpTypeIdentity],
@@ -173,7 +185,7 @@ pub(crate) fn resolve_compilation_units_for_properties<'a>(
 ) -> Vec<CSharpResolvedClass> {
     let parts = units
         .iter()
-        .flat_map(|unit| unit.classes.iter().map(|input| input.part.clone()));
+        .flat_map(|unit| unit.declaration_parts().cloned());
     let index = CSharpSourceSymbolIndex::build(parts);
     resolve_indexed_units(units, known_external, &index, property_demand, |_, _| {})
 }
@@ -232,6 +244,7 @@ fn resolve_indexed_units<'a>(
 
     index
         .resolved_symbols()
+        .filter(|symbol| symbol.kind == super::CSharpDeclarationKind::Class)
         .map(|symbol| {
             let mut class = CSharpResolvedClass {
                 owner: symbol.key.name.clone(),
@@ -334,12 +347,14 @@ fn resolve_direct_base(
     )
 }
 
+mod other_types;
+
 fn class_inputs(
     captures: &[CapEntry],
     file: &str,
     instructions: &[crate::ir::opcodes::CoreOp],
     declarations: &CSharpDeclarationInputs,
-) -> Vec<ClassInput> {
+) -> CSharpCompilationUnit {
     let attributes = index_attribute_captures(captures, &declarations.property_captures, declarations);
     let mut methods = index_methods(captures, declarations, &attributes);
     let mut nesting = index_class_nesting(captures);
@@ -360,7 +375,8 @@ fn class_inputs(
             _ => {}
         }
     }
-    captures
+    let other_types = other_types::collect(captures, file, declarations, &nesting, &namespaces);
+    let classes = captures
         .iter()
         .filter(|capture| capture.name == "class.root")
         .filter_map(|owner| {
@@ -369,13 +385,13 @@ fn class_inputs(
             let class_nesting = nesting.remove(&span).unwrap_or_default();
             let scope = scope_for(span, class_nesting.parents, &namespaces, &imports);
             let generic_arity = declarations
-                .class_arities
+                .type_arities
                 .get(&(owner.start_byte, owner.end_byte))
                 .copied()
                 .unwrap_or(0);
-            let base_references = class_nesting.first_base
-                .map(|base| vec![base.raw_text.trim().to_string()])
-                .unwrap_or_default();
+            let written_bases: Vec<_> = class_nesting.bases.into_iter()
+                .map(|base| (span(base), base.raw_text.trim().to_owned())).collect();
+            let base_references = written_bases.first().map(|(_, written)| written.clone()).into_iter().collect();
             let part = CSharpDeclarationPart {
                 key: CSharpSymbolKey {
                     namespace_path: scope.namespace_path.clone(),
@@ -399,13 +415,15 @@ fn class_inputs(
                 part,
                 raw_class: owner.raw_text.clone(),
                 non_class_members: class_nesting.non_class_members,
+                written_bases,
                 method_ids,
                 methods,
                 attributes: direct_attributes(&attributes, (owner.start_byte, owner.end_byte), declarations, "csharp.class_attribute", &declarations.type_targeted_attributes),
                 properties: properties.remove(&(span.start_byte, span.end_byte)).unwrap_or_default(),
             })
         })
-        .collect()
+        .collect();
+    CSharpCompilationUnit { classes, other_types }
 }
 
 fn scope_for(
@@ -477,7 +495,7 @@ fn is_file_scoped_namespace(capture: &CapEntry) -> bool {
 #[derive(Default)]
 struct ClassNesting<'a> {
     parents: Vec<String>,
-    first_base: Option<&'a CapEntry>,
+    bases: Vec<&'a CapEntry>,
     non_class_members: Vec<CSharpSourceSpan>,
 }
 
@@ -493,21 +511,27 @@ fn index_class_nesting(captures: &[CapEntry]) -> HashMap<CSharpSourceSpan, Class
         while owners.last().is_some_and(|owner| !contains(owner, capture)) {
             owners.pop();
         }
-        if capture.name == "class.root" {
+        if capture.name == "csharp.base_type" {
+            if let Some(owner) = owners.last().filter(|owner| owner.name == "class.root") {
+                let bases = &mut nesting.entry(span(owner)).or_default().bases;
+                if bases.last().is_none_or(|base| span(base) != span(capture)) {
+                    bases.push(capture);
+                }
+            }
+        } else if capture.name == "class.root" {
             nesting.entry(span(capture)).or_default().parents = owners.iter()
                 .filter(|owner| owner.start_byte < capture.start_byte && capture.end_byte < owner.end_byte)
                 .map(|owner| owner.text.clone())
                 .collect();
             owners.push(capture);
-        } else if let Some(owner) = owners.last() {
-            let owner = nesting.entry(span(owner)).or_default();
-            if capture.name == "csharp.base_type" {
-                if owner.non_class_members.last().is_none_or(|member| member.end_byte <= capture.start_byte) {
-                    owner.first_base.get_or_insert(capture);
-                }
-            } else if owner.non_class_members.last().is_none_or(|last| last.end_byte <= capture.start_byte) {
-                owner.non_class_members.push(span(capture));
+        } else {
+            if let Some(owner) = owners.last().filter(|owner| owner.name == "class.root") {
+                nesting.entry(span(owner)).or_default().non_class_members.push(span(capture));
             }
+            nesting.entry(span(capture)).or_default().parents = owners.iter()
+                .filter(|owner| span(owner) != span(capture))
+                .map(|owner| owner.text.clone()).collect();
+            owners.push(capture);
         }
     }
     nesting

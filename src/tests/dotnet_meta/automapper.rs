@@ -47,6 +47,24 @@ mod tests {
     }
 
     #[test]
+    fn issue_192_automapper_ignore_uses_nearest_written_member_in_order() {
+        let source = "class OrderProfile : Profile { void Configure() {
+            unrelated.Ignore();
+            ForMember(dest => dest.First, opt => opt.Ignore());
+            ForMember(dest => dest.First, opt => opt.Ignore());
+            ForMember(unknown, opt => opt.Ignore());
+            ForMember(dest => dest.Second, opt => opt.Ignore());
+            ForMember(dest => dest.Third, opt => opt.Ignore());
+            ForMember(dest => dest.Fourth, opt => opt.Ignore());
+            ForMember(dest => dest.Fifth, opt => opt.Ignore());
+            ForMember(dest => dest.Unrendered, opt => opt.Ignore());
+        } }";
+        let block = extract_automapper(source, Fidelity::Medium).unwrap();
+        let ignored: Vec<_> = block.lines.iter().filter_map(|line| line.strip_prefix("Φignore:")).collect();
+        assert_eq!(ignored, ["First", "Second", "Third", "Fourth", "Fifth"]);
+    }
+
+    #[test]
     fn test_returns_none_for_non_profile() {
         let source = r#"
             public class Service {

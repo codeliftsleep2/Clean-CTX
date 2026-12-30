@@ -408,7 +408,6 @@ impl<'a> WrittenTypeArguments<'a> {
 }
 
 impl<'a> InvocationEvidenceView<'a> {
-    #[cfg(feature = "angular")]
     pub(crate) fn borrows_source(&self, source: &str) -> bool {
         std::ptr::eq(self.source, source)
     }

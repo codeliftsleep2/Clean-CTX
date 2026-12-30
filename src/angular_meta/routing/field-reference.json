@@ -15,5 +15,9 @@
   "route_argument":0,
   "router_module":"RouterModule",
   "root_method":"forRoot",
-  "child_method":"forChild"
+  "child_method":"forChild",
+  "written_guard_prefix":"Can",
+  "written_guard_function":"CanActivateFn",
+  "written_resolver_interface":"Resolve<",
+  "written_resolver_function":"ResolveFn"
 }

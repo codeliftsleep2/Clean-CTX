@@ -25,9 +25,6 @@ mod extraction_metrics;
 mod structured;
 pub(super) mod fields;
 
-// Guard/resolver extraction moved to `routing/extract_guards.rs`; the entry
-// helpers stay module-internal (`pub(super)`) and are used here.
-use extract_guards::{extract_guards, extract_resolvers};
 
 // ---------------------------------------------------------------------------
 // RouteKind — single source of truth for Routing marker vocabulary
@@ -460,8 +457,7 @@ pub(crate) fn extract_route_shape_with_tree(
         ..RouteShape::default()
     };
 
-    extract_guards(source, &mut shape, lexical_regions);
-    extract_resolvers(source, &mut shape, lexical_regions);
+    extract_guards::extract_declarations(source, &mut shape, lexical_regions);
 
     (!shape.is_empty()).then_some(shape)
 }

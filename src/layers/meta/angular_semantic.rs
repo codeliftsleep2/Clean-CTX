@@ -317,7 +317,7 @@ pub(super) fn evaluate(
 ) -> super::MetaLayerEvaluation {
     let imports = super::angular_applicability::operation_imports(context);
     let ngrx = super::angular_applicability::ngrx_profile(context);
-    evaluate_owned(layer_name, context, precomputed_angular, None, imports.as_ref(), ngrx).evaluation
+    evaluate_owned(layer_name, context, precomputed_angular, None, imports.as_ref(), ngrx, None).evaluation
 }
 
 pub(super) fn evaluate_owned<'a, 'operation>(
@@ -327,6 +327,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
     forms: Option<crate::angular_meta::form_shapes::FormShapeEvidence<'a, 'operation>>,
     imports: Option<&'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'a>>,
     ngrx_profile: Option<&crate::angular_meta::ngrx::factory_profile::Profile>,
+    testing_relevance: Option<bool>,
 ) -> super::MetaLayerOwnedEvaluation {
     let meta_config = context
         .config
@@ -418,8 +419,10 @@ pub(super) fn evaluate_owned<'a, 'operation>(
         .flatten();
     #[cfg(feature = "csharp")]
     let mut http_requests = Vec::new();
-    let (testing_shape, testing_edges) = if meta_config.map(|config| config.testing.enabled).unwrap_or(true) {
-        crate::angular_meta::testing::evaluate_with_context(context.source, context.path, context.lexical_regions, context.typescript_tree, imports)
+    let (testing_shape, testing_edges) = if meta_config.is_none_or(|config| config.testing.enabled)
+        && testing_relevance.unwrap_or_else(|| crate::angular_meta::testing::is_testing_source(context.source, context.path))
+    {
+        crate::angular_meta::testing::evaluate_applicable(context.source, context.path, context.lexical_regions, context.typescript_tree, imports, context.invocation_evidence)
     } else { (None, Vec::new()) };
     let mut forms = forms.unwrap_or_else(|| crate::angular_meta::form_shapes::FormShapeEvidence::for_context(context, imports));
     let form_dependencies = forms.take_dependencies();
@@ -518,6 +521,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
             invocations: context.invocation_evidence,
         },
     );
+    let mut ngrx_dependencies = Vec::new();
     if let Some(ngrx_profile) = ngrx_profile {
         semantic_edges = crate::angular_meta::ngrx::action_imports::refine_candidates(
             context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
@@ -558,13 +562,17 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                 semantic_edges.push(discriminant.transition_edge());
             }
         }
-        semantic_edges.extend(crate::angular_meta::ngrx::object_actions::evidence_with_profile(
+        let (edges, dependencies) = crate::angular_meta::ngrx::object_actions::evaluate_with_profile(
             context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
             context.source,
             context.typescript_tree,
             imports,
             ngrx_profile,
-        ));
+            (&context.path.to_string_lossy(), semantic_edges.iter()
+                .any(|edge| crate::angular_meta::ngrx::object_actions::is_evidence_layer(edge.layer))),
+        );
+        semantic_edges.extend(edges);
+        ngrx_dependencies = dependencies;
     }
     semantic_edges.extend(testing_edges);
     let mut semantic_dependencies = routing_shape
@@ -572,17 +580,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
         .unwrap_or_default();
     semantic_dependencies.extend(module_dependencies);
     semantic_dependencies.extend(form_dependencies);
-    if ngrx_enabled
-        && semantic_edges
-            .iter()
-            .any(|edge| crate::angular_meta::ngrx::object_actions::is_evidence_layer(edge.layer))
-    {
-        semantic_dependencies.extend(crate::angular_meta::ngrx::object_actions::dependencies(
-            &context.path.to_string_lossy(),
-            context.source,
-            context.typescript_tree,
-        ));
-    }
+    semantic_dependencies.extend(ngrx_dependencies);
     #[cfg(feature = "typescript")]
     let resolver_registration_scope = Some(
         meta_config.is_none_or(|value| value.routing.enabled)

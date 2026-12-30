@@ -21,16 +21,19 @@ fn issue_192_written_mapping_operands_use_one_native_invocation_view() {
     let classes = resolved(&compiler);
     let evidence = compiler.invocation_evidence.as_ref().unwrap();
     let view = evidence.view(evidence.source_id(), source).unwrap();
-    let revisions = std::collections::HashMap::from([(evidence.source_id(), "mapping-source")]);
+    let revisions = std::collections::HashMap::from([(evidence.source_id(), evidence.source_hash())]);
     let roles = RoleDecisions::new(&classes).with_source_revisions(Some(&revisions));
     crate::compression::capture_pipeline::reset_parse_count();
     crate::work_observations_af_perf_002::reset();
     let mut claims = Vec::new();
     written_invocations::visit_written_mapping_operands(&roles, &view, |operands| {
         assert_eq!(operands.owner, "Mapping");
-        let dependencies = operands.dependencies(&roles, evidence.source_id()).unwrap();
+        let dependencies = operands.dependencies(&roles, &view).unwrap();
         assert_eq!(dependencies.len(), 1);
-        assert_eq!(dependencies[0].source_hash.as_deref(), Some("mapping-source"));
+        assert_eq!(dependencies[0].source_hash.as_deref(), Some(evidence.source_hash()));
+        let stale = std::collections::HashMap::from([(evidence.source_id(), "stale-revision")]);
+        let stale_roles = RoleDecisions::new(&classes).with_source_revisions(Some(&stale));
+        assert!(operands.dependencies(&stale_roles, &view).is_none());
         let [(source_relation, source_span, source), (destination_relation, destination_span, destination)] = operands.operands.as_slice() else { panic!("two written mapping operands") };
         assert_eq!(*source_relation, SemanticRelation::MapsFrom);
         assert_eq!(*destination_relation, SemanticRelation::MapsTo);
@@ -118,4 +121,25 @@ fn issue_192_written_mapping_operands_use_one_native_invocation_view() {
         written_invocations::visit_written_mapping_operands(&roles, &view, |_| count += 1);
         assert_eq!(count, 1);
     }
+}
+
+#[test]
+fn issue_192_ordinary_automapper_shares_written_mapping_selection() {
+    let source = "using AutoMapper;
+class Mapping : Profile { public Mapping() { CreateMap<Source, Destination>(); } }";
+    crate::work_observations_af_perf_002::reset();
+    let compiler = compile(source);
+    let mappings: Vec<_> = compiler.semantic_edges.iter()
+        .filter(|edge| matches!(edge.relation, SemanticRelation::MapsFrom | SemanticRelation::MapsTo))
+        .map(|edge| (edge.relation, edge.object.name.as_str()))
+        .collect();
+    assert_eq!(mappings, [
+        (SemanticRelation::MapsFrom, "Source"),
+        (SemanticRelation::MapsTo, "Destination"),
+    ]);
+    assert!(compiler.instructions.iter().any(|instruction| {
+        matches!(instruction, crate::ir::opcodes::CoreOp::TypeAlias(kind, marker)
+            if kind == "@mapfrom" && marker.starts_with("Source") && marker.ends_with("Destination"))
+    }));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_mapping_scans, 1);
 }

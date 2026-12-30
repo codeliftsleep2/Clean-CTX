@@ -2,7 +2,7 @@
 
 use super::{is_identifier, profile::Profile};
 use crate::{
-    meta_util::{borrow_call_expression, exact_delimited_body, split_top_level_borrowed, split_top_level_slots, written_object_member},
+    meta_util::{borrow_call_expression, exact_delimited_body, split_top_level_borrowed, split_top_level_slots},
     semantic_intelligence::WrittenProperty,
 };
 
@@ -50,17 +50,13 @@ fn collect_native_expression(source: &str, expression: tree_sitter::Node<'_>, va
     match expression.kind() {
         "object" => {
             let mut selected = WrittenProperty::default();
-            for property in expression.named_children(&mut expression.walk()) {
-                if property.kind() == "spread_element" {
-                    return;
-                }
-                let Some((key, value)) = written_object_member(property) else { continue };
-                if key.kind() == "computed_property_name" {
-                    return;
-                }
+            let stable = crate::meta_util::visit_static_object_members(expression, |_, key, value| {
                 if source.get(key.byte_range()).is_some_and(|key| validator_key(key) == profile.validator_property) {
                     selected.record(value);
                 }
+            });
+            if stable.is_none() {
+                return;
             }
             if let Some(value) = selected.unique() {
                 collect_native_expression(source, value, validators, profile);
@@ -124,21 +120,14 @@ fn collect_validator_expression(expression: &str, validators: &mut Vec<String>, 
         crate::work_observations_af_perf_002::update(|counts| counts.reactive_written_validator_structures += 1);
     }
     if trimmed.starts_with('{') {
-        let Some(body) = exact_delimited_body(trimmed, '{') else {
-            return;
-        };
         let mut selected = WrittenProperty::default();
-        for property in split_top_level_borrowed(body, ',') {
-            let property = property.trim();
-            if property.starts_with("...") || property.starts_with('[') {
-                return;
-            }
-            let (key, value) = property
-                .split_once(':')
-                .map_or((property, None), |(key, value)| (key, Some(value)));
+        let stable = crate::meta_util::visit_written_object_members(trimmed, |_, key, value| {
             if validator_key(key) == profile.validator_property {
                 selected.record(value);
             }
+        });
+        if stable.is_none() {
+            return;
         }
         if let Some(value) = selected.unique() {
             collect_validator_expression(value, validators, profile);

@@ -74,7 +74,7 @@ pub(super) fn provider_array_at<'a>(
     name: &str,
     position: super::provider_position::Position,
 ) -> Option<(&'a DeclarationId, &'a ExpressionFacet)> {
-    use super::{class_role_authority as roles, decorators::ClassKind};
+    use super::class_role_authority as roles;
     let mut owners = authority.declaration_facets.iter().filter(|facet| {
         facet.declaration.source == authority.source && facet.declaration.name == name
     });
@@ -88,10 +88,7 @@ pub(super) fn provider_array_at<'a>(
         let ExpressionValue::Reference(callee) = &decorator.callee.value else {
             return false;
         };
-        matches!(
-            roles::decorator_role(authority, callee),
-            Some(ClassKind::Component | ClassKind::Module | ClassKind::Directive)
-        )
+        roles::decorator_role(authority, callee).is_some_and(|kind| position.admits(kind))
     });
     provider_array(decorators, position).map(|array| (&facet.declaration, array))
 }
@@ -109,26 +106,23 @@ fn provider_array<'a>(
     >,
     position: super::provider_position::Position,
 ) -> Option<&'a ExpressionFacet> {
-    let mut arrays = Vec::new();
+    let mut selection = crate::semantic_intelligence::WrittenProperty::default();
     for decorator in decorators {
-        for argument in &decorator.arguments {
-            if let ExpressionValue::Object(fields) = &argument.value {
-                if fields.iter().any(|(key, _)| key.is_empty()) {
-                    return None;
-                }
-                arrays.extend(
-                    fields
-                        .iter()
-                        .filter(|(key, _)| key == position.field())
-                        .map(|(_, value)| value),
-                );
+        let arguments = decorator.arguments.iter();
+        let Some(argument) = crate::ir::invocation_evidence::exact_positional_iter(
+            arguments, position.argument(), |argument| matches!(argument.value, ExpressionValue::Spread(_)),
+        ) else { continue };
+        let ExpressionValue::Object(fields) = &argument.value else { continue };
+        for (key, value) in fields {
+            if key.is_empty() {
+                return None;
+            }
+            if key == position.field() {
+                selection.record(Some(value));
             }
         }
     }
-    let [array] = arrays.as_slice() else {
-        return None;
-    };
-    Some(array)
+    selection.unique()
 }
 
 type FieldOccurrences<'a> = std::collections::HashMap<(usize, usize), Option<&'a ExpressionFacet>>;

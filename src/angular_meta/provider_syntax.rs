@@ -2,7 +2,7 @@
 use super::super::string_token_authority::ProviderFields;
 use super::super::provider_pair_authority::Strategy;
 use super::ProviderBinding;
-use crate::ir::invocation_evidence::SourceSpan;
+use crate::ir::invocation_evidence::{SourceSpan, exact_positional_iter};
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 pub(super) fn find_named_class<'tree>(
     node: tree_sitter::Node<'tree>,
@@ -35,7 +35,7 @@ pub(super) fn provider_array<'tree>(
     imports: &ValueImportIndex<'_, '_>,
 ) -> Option<tree_sitter::Node<'tree>> {
     use super::super::class_role_reference::{CORE, written_role};
-    use super::super::decorators::ClassKind;
+    let position = super::super::provider_position::Position::Ordinary;
     let decorator_owner = decorator_owner(class);
     let mut cursor = decorator_owner.walk();
     for decorator in decorator_owner
@@ -48,7 +48,7 @@ pub(super) fn provider_array<'tree>(
         }
         let function = call.child_by_field_name("function")?;
         let decorator_name = function.utf8_text(source.as_bytes()).ok()?;
-        if !matches!(written_role(decorator_name), Some(ClassKind::Component | ClassKind::Module)) {
+        if !written_role(decorator_name).is_some_and(|role| position.written_admits(role)) {
             continue;
         }
         let span = SourceSpan::new(function.start_byte(), function.end_byte()).ok()?;
@@ -59,10 +59,21 @@ pub(super) fn provider_array<'tree>(
             continue;
         }
         let arguments = call.child_by_field_name("arguments")?;
-        let object = first_descendant_kind(arguments, "object")?;
-        let field = super::super::provider_position::Position::Ordinary.field();
-        if let Some(value) = pair_value(object, field, source.as_bytes())
-            && value.kind() == "array"
+        let mut cursor = arguments.walk();
+        let Some(object) = exact_positional_iter(
+            arguments.named_children(&mut cursor).filter(|node| node.kind() != "comment"),
+            position.argument(),
+            |argument| argument.kind() == "spread_element",
+        ).filter(|node| node.kind() == "object") else {
+            continue;
+        };
+        let mut providers = crate::semantic_intelligence::WrittenProperty::default();
+        if crate::meta_util::visit_static_object_members(object, |_, key, value| {
+            if key.utf8_text(source.as_bytes()).ok() == Some(position.field()) {
+                providers.record(value);
+            }
+        }).is_some()
+            && let Some(value) = providers.unique().filter(|value| value.kind() == "array")
         {
             return Some(value);
         }
@@ -76,13 +87,6 @@ pub(super) struct WrittenOperands<'tree> {
 }
 
 impl<'tree> WrittenOperands<'tree> {
-    const STRATEGIES: [Strategy; 4] = [
-        Strategy::Class,
-        Strategy::Factory,
-        Strategy::Existing,
-        Strategy::Value,
-    ];
-
     pub(super) fn select(entry: tree_sitter::Node<'tree>, source: &[u8]) -> Self {
         let mut fields = Self {
             token: None,
@@ -92,7 +96,6 @@ impl<'tree> WrittenOperands<'tree> {
             return fields;
         }
         let token = super::super::provider_pair_authority::token_field();
-        let strategy_fields = Self::STRATEGIES.map(Strategy::field);
         for pair in entry.named_children(&mut entry.walk()).filter(|node| node.kind() == "pair") {
             let Some(key) = pair.child_by_field_name("key").and_then(|key| key.utf8_text(source).ok()) else {
                 continue;
@@ -104,19 +107,15 @@ impl<'tree> WrittenOperands<'tree> {
             // Native proof selects independently and refuses competing fields.
             if key == token {
                 fields.token.get_or_insert(value);
-            } else if let Some(index) = strategy_fields.iter().position(|field| *field == key) {
-                fields.strategies[index].get_or_insert(value);
+            } else if let Some(strategy) = Strategy::from_field(key) {
+                fields.strategies[strategy.index()].get_or_insert(value);
             }
         }
         fields
     }
 
     pub(super) fn strategy(&self, strategy: Strategy) -> Option<tree_sitter::Node<'tree>> {
-        Self::STRATEGIES
-            .iter()
-            .zip(self.strategies)
-            .find_map(|(candidate, value)| (*candidate == strategy).then_some(value))
-            .flatten()
+        self.strategies[strategy.index()]
     }
 }
 
@@ -149,8 +148,8 @@ pub(super) fn parse_provider(
     let token_node = written.token?;
     let token =
         proved_token_label.or_else(|| token_identity(imports, source, root, token_node))?;
-    let mut selected = [Strategy::Class, Strategy::Factory, Strategy::Value]
-        .into_iter()
+    let mut selected = Strategy::ALL.into_iter()
+        .filter(|strategy| strategy.supports_written_direct())
         .filter_map(|strategy| {
             written.strategy(strategy).map(|node| (strategy, node))
         });
@@ -307,37 +306,4 @@ fn collect_local_value_declarations(
     for child in node.named_children(&mut cursor) {
         collect_local_value_declarations(child, name, source, output);
     }
-}
-
-pub(super) fn pair_value<'tree>(
-    object: tree_sitter::Node<'tree>,
-    expected_key: &str,
-    source: &[u8],
-) -> Option<tree_sitter::Node<'tree>> {
-    let mut cursor = object.walk();
-    object
-        .named_children(&mut cursor)
-        .filter(|node| node.kind() == "pair")
-        .find_map(|pair| {
-            let key = pair.child_by_field_name("key")?;
-            (key.utf8_text(source).ok()? == expected_key)
-                .then(|| pair.child_by_field_name("value"))
-                .flatten()
-        })
-}
-
-fn first_descendant_kind<'tree>(
-    node: tree_sitter::Node<'tree>,
-    kind: &str,
-) -> Option<tree_sitter::Node<'tree>> {
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.kind() == kind {
-            return Some(child);
-        }
-        if let Some(found) = first_descendant_kind(child, kind) {
-            return Some(found);
-        }
-    }
-    None
 }

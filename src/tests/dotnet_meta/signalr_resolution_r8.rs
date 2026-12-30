@@ -58,6 +58,17 @@ fn realtime_methods(instructions: &[CoreOp]) -> BTreeSet<String> {
 }
 
 #[test]
+fn issue_192_signalr_marker_and_graph_share_written_signatures() {
+    let source = "using Microsoft.AspNetCore.SignalR;
+public class ChatHub : Hub { public void Broadcast() { Clients.All.SendAsync(\"notice\"); } }";
+    crate::work_observations_af_perf_002::reset();
+    let (instructions, edges) = compile(source);
+    assert!(targets(&edges).contains(&("ChatHub".into(), "Broadcast".into())));
+    assert!(realtime_methods(&instructions).contains("Broadcast"));
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_hub_signature_scans, 1);
+}
+
+#[test]
 fn r8_signalr_hubs_use_shared_resolution_for_arity_spelling_ancestry_and_partials() {
     let (instructions, edges) = compile(
         r#"

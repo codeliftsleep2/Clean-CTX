@@ -71,7 +71,9 @@ fn issue_192_formly_native_and_written_fields_share_independent_selection() {
           hideExpression: false, fieldGroup: [{ key: 'child', type: 'select' }] },
         { key: 'ambiguous-group', fieldGroup: [{key: 'removed'}], fieldGroup },
         { key: 'ambiguous-expression', hideExpression: false, hideExpression,
-          expressionProperties: {'props.disabled': true} }
+          expressionProperties: {'props.disabled': true} },
+        { key: 'dynamic-targets', hideExpression: false,
+          expressionProperties: {'props.disabled': true, ...externalExpressions} }
     ]"#;
     let native = format!(
         "import {{ FormlyFieldConfig }} from '@ngx-formly/core'; const fields: FormlyFieldConfig[] = {fields};"
@@ -84,6 +86,8 @@ fn issue_192_formly_native_and_written_fields_share_independent_selection() {
     let presence = expected.find("Φfexpr:stable → hideExpression").unwrap();
     assert!(expression < presence, "{expected}");
     assert!(expected.contains("Φfexpr:ambiguous-expression → props.disabled"));
+    assert!(expected.contains("Φfexpr:dynamic-targets → hideExpression"));
+    assert!(!expected.contains("Φfexpr:dynamic-targets → props.disabled"));
     for withheld in [
         "discarded",
         "type=input",

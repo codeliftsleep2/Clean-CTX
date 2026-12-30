@@ -146,11 +146,12 @@ pub fn run_meta_layer_with_config(
         &Default::default(),
         &[],
         &mut Vec::new(),
+        (&mut automapper::WrittenMappings::default(), &mut signalr::WrittenSignatures::default()),
     )
 }
 
-fn evaluate_applicable_source(
-    class_captures: &[String],
+fn evaluate_applicable_source<'a>(
+    class_captures: &'a [String],
     fidelity: Fidelity,
     config: Option<&crate::config::MetaLayerConfig>,
     #[cfg(feature = "dotnet")] dbcontexts: &semantic::DbContextSites<'_>,
@@ -158,6 +159,7 @@ fn evaluate_applicable_source(
     #[cfg(feature = "dotnet")] class_sites: &[Option<crate::ir::csharp_resolution::CSharpSourceSpan>],
     #[cfg(not(feature = "dotnet"))] _class_sites: &[()],
     ef_edges: &mut Vec<crate::layers::meta::semantic::SemanticEdge>,
+    (mappings, signatures): (&mut automapper::WrittenMappings<'a>, &mut signalr::WrittenSignatures<'a>),
 ) -> Option<MetaBlock> {
     let mut block = MetaBlock::default();
     let testing_enabled = config.map(|value| value.testing.enabled).unwrap_or(true);
@@ -178,10 +180,10 @@ fn evaluate_applicable_source(
             block.lines.extend(analysis.block.lines);
             ef_edges.extend(analysis.semantic_edges);
         }
-        if let Some(result) = signalr::extract_signalr(raw_class, fidelity) {
+        if let Some(result) = signalr::extract_signalr_with_signatures(raw_class, fidelity, signatures) {
             block.lines.extend(result.lines);
         }
-        if let Some(result) = automapper::extract_automapper(raw_class, fidelity) {
+        if let Some(result) = automapper::extract_automapper_with_mappings(raw_class, fidelity, mappings) {
             block.lines.extend(result.lines);
         }
         if let Some(result) = serialization::extract_serialization(raw_class, fidelity) {
@@ -278,9 +280,11 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
             .and_then(|roles| context.path.to_str().map(|file| semantic::resolved_dbcontext_roles(roles, file)))
             .unwrap_or_default();
         let mut ef_edges = Vec::new();
+        let mut written_mappings = automapper::WrittenMappings::default();
+        let mut hub_signatures = signalr::WrittenSignatures::default();
         let block = evaluate_applicable_source(
             context.class_captures, context.fidelity, meta_config, &roles,
-            context.csharp_class_sites.unwrap_or_default(), &mut ef_edges,
+            context.csharp_class_sites.unwrap_or_default(), &mut ef_edges, (&mut written_mappings, &mut hub_signatures),
         );
         if let Some(classes) = context.csharp_roles {
             serialization::trace_property_observations(classes, context.source, context.path, context.fidelity);
@@ -290,11 +294,17 @@ impl crate::layers::meta::MetaLayer for DotNetMetaLayer {
                 .next()
                 .map(String::as_str);
             if let Some(file) = file {
-                semantic_edges.extend(semantic::project_resolved_automapper_edges(classes, file));
-                semantic_edges.extend(semantic::project_resolved_signalr_edges(
+                semantic::property_relationships::trace_compilation(classes, file, &ef_edges);
+                let mappings = semantic::project_resolved_automapper_edges_with_mappings(classes, file, &mut written_mappings);
+                if let Some(evidence) = context.invocation_evidence {
+                    semantic::trace_written_mapping_operands(classes, evidence, &mappings);
+                }
+                semantic_edges.extend(mappings);
+                semantic_edges.extend(semantic::project_resolved_signalr_edges_with_signatures(
                     classes,
                     file,
                     context.fidelity,
+                    &mut hub_signatures,
                 ));
                 semantic_edges.extend(semantic::project_resolved_aspnet_edges(
                     classes,

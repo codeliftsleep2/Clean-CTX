@@ -68,6 +68,8 @@ mod angular_host_exposure;
 #[cfg(feature = "angular")]
 mod angular_member_queries;
 #[cfg(feature = "angular")]
+mod angular_query_reference;
+#[cfg(feature = "angular")]
 mod angular_query_inheritance;
 #[cfg(feature = "angular")]
 mod angular_query_template_refs;

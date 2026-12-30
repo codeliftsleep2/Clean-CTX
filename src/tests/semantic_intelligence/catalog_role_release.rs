@@ -116,10 +116,12 @@ fn semantic_catalog_member_release_reuses_native_export_proof() {
         (Some(second.plan.clone()), vec![HasInput]),
         (None, Vec::new()),
     ] {
-        let before = crate::work_observations_af_perf_002::snapshot().angular_member_recipe_evaluations;
+        let before = crate::work_observations_af_perf_002::snapshot();
         let evaluations = usize::from(plan.is_some());
         let artifact = project(plan);
-        assert_eq!(crate::work_observations_af_perf_002::snapshot().angular_member_recipe_evaluations - before, evaluations);
+        let after = crate::work_observations_af_perf_002::snapshot();
+        assert_eq!(after.angular_member_recipe_evaluations - before.angular_member_recipe_evaluations, evaluations);
+        assert_eq!(after.typescript_member_lookup_visits - before.typescript_member_lookup_visits, 2 * evaluations);
         assert!(artifact.semantic_dependencies().contains(&dependency));
         for field in ["selected", "selectedAgain"] {
             let mut relations = Vec::new();

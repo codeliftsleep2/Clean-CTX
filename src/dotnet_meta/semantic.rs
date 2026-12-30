@@ -30,7 +30,7 @@ use known_types::BaseRole;
 #[cfg(feature = "csharp")]
 mod role_decisions;
 #[cfg(feature = "csharp")]
-mod property_relationships;
+pub(super) mod property_relationships;
 #[cfg(feature = "csharp")]
 mod written_invocations;
 #[cfg(feature = "csharp")]
@@ -250,6 +250,15 @@ pub(crate) fn project_resolved_automapper_edges(
     classes: &RoleDecisions<'_>,
     file: &str,
 ) -> Vec<SemanticEdge> {
+    project_resolved_automapper_edges_with_mappings(classes, file, &mut super::automapper::WrittenMappings::default())
+}
+
+#[cfg(feature = "csharp")]
+pub(super) fn project_resolved_automapper_edges_with_mappings<'a>(
+    classes: &RoleDecisions<'a>,
+    file: &str,
+    mappings: &mut super::automapper::WrittenMappings<'a>,
+) -> Vec<SemanticEdge> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|s| s.csharp_role_entries[1] += 1);
     let mut edges = Vec::new();
@@ -272,7 +281,7 @@ pub(crate) fn project_resolved_automapper_edges(
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[1] += 1);
             part.file == file
         }) {
-            for (source, destination) in super::automapper::written_mappings(&part.source) {
+            for &(source, destination) in super::automapper::select_written_mappings(&part.source, mappings) {
                 edges.push(written_invocations::mapping_edge(
                     profile.clone(), SemanticRelation::MapsFrom, source, file,
                 ));
@@ -290,6 +299,16 @@ pub(crate) fn project_resolved_signalr_edges(
     classes: &RoleDecisions<'_>,
     file: &str,
     fidelity: Fidelity,
+) -> Vec<SemanticEdge> {
+    project_resolved_signalr_edges_with_signatures(classes, file, fidelity, &mut super::signalr::WrittenSignatures::default())
+}
+
+#[cfg(feature = "csharp")]
+pub(super) fn project_resolved_signalr_edges_with_signatures<'a>(
+    classes: &RoleDecisions<'a>,
+    file: &str,
+    fidelity: Fidelity,
+    signatures: &mut super::signalr::WrittenSignatures<'a>,
 ) -> Vec<SemanticEdge> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|s| s.csharp_role_entries[2] += 1);
@@ -317,7 +336,7 @@ pub(crate) fn project_resolved_signalr_edges(
             crate::work_observations_af_perf_002::update(|s| s.csharp_raw_part_visits[2] += 1);
             part.file == file
         }) {
-            for method_name in super::signalr::written_edge_methods(&part.source) {
+            for method_name in signatures.edge_methods(&part.source) {
                 if !projected_methods.insert(method_name) {
                     continue;
                 }
@@ -471,3 +490,11 @@ mod tests_compilation_identity;
 #[cfg(all(test, feature = "csharp"))]
 #[path = "../tests/dotnet_meta/csharp_compilation_identity_preservation.rs"]
 mod tests_compilation_identity_preservation;
+
+#[cfg(feature = "dotnet")]
+pub(crate) fn trace_direct_base(base: crate::ir::csharp_resolution::DirectBaseObservation<'_>) {
+    tracing::trace!(target: "clean_ctx::semantic_clr_bases",
+        owner = ?base.owner.key, file = %base.owner.file, owner_span = ?base.owner.span,
+        span = ?base.occurrence, resolution = ?base.resolution,
+        "Observed direct C# base operand");
+}

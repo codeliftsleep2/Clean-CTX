@@ -10,7 +10,7 @@ type AttributeMembers = HashMap<ByteRange, BTreeMap<ByteRange, String>>;
 #[derive(Debug, Default)]
 pub(crate) struct CSharpDeclarationInputs {
     pub methods: HashMap<(usize, usize), (String, String)>,
-    pub class_arities: HashMap<(usize, usize), usize>,
+    pub type_arities: HashMap<(usize, usize), usize>,
     pub attribute_strings: HashMap<(usize, usize), (usize, usize)>,
     pub attribute_type_operands: HashMap<ByteRange, ByteRange>,
     pub attribute_members: AttributeMembers,
@@ -35,7 +35,7 @@ impl CSharpDeclarationInputs {
             self.compilation_unit = None;
         }
         apply_csharp_declaration_names(captures);
-        self.collect_class_arities(captures);
+        self.collect_type_arities(captures);
         self.collect_attribute_evidence(captures);
         self.property_captures = captures
             .extract_if(.., |capture| {
@@ -165,23 +165,23 @@ impl CSharpDeclarationInputs {
         }
     }
 
-    pub(super) fn collect_class_arities(&mut self, captures: &[CapturedNode]) {
-        self.class_arities.clear();
+    fn collect_type_arities(&mut self, captures: &[CapturedNode]) {
+        self.type_arities.clear();
         let owners: HashMap<_, _> = captures
             .iter()
-            .filter(|cap| cap.name == "csharp.generic_class")
+            .filter(|cap| matches!(cap.name.as_str(), "csharp.generic_class" | "csharp.property_scope_owner"))
             .map(|cap| (cap.match_index, (cap.start_byte, cap.end_byte)))
             .collect();
         let mut parameters = std::collections::HashSet::new();
         for parameter in captures
             .iter()
-            .filter(|cap| cap.name == "csharp.class_type_parameter")
+            .filter(|cap| matches!(cap.name.as_str(), "csharp.class_type_parameter" | "csharp.property_scope_parameter"))
         {
             let Some(&span) = owners.get(&parameter.match_index) else {
                 continue;
             };
             if parameters.insert((span, parameter.start_byte, parameter.end_byte)) {
-                *self.class_arities.entry(span).or_default() += 1;
+                *self.type_arities.entry(span).or_default() += 1;
             }
         }
     }
