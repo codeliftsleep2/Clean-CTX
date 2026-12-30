@@ -148,7 +148,7 @@ pub(crate) fn reprove_current_context(
     #[cfg(feature = "angular")]
     let loaded = {
         let mut loaded = loaded;
-        crate::semantic_intelligence::catalog::shadow::reprove_route_snapshot(
+        crate::semantic_intelligence::catalog::shadow::reprove_angular_projection_snapshot(
             &mut loaded, path, state.pcg.documents.as_ref(),
         )?;
         loaded
@@ -224,6 +224,7 @@ fn bind_registration_scope(
                 loaded.fidelity,
                 config,
                 authority,
+                loaded.authority.angular_written_projection.as_ref(),
             )
         });
     #[cfg(not(all(feature = "angular", feature = "typescript")))]
@@ -345,6 +346,12 @@ fn validate_semantic_with_registration_config(
     if persisted_config.angular.is_some() && authority.typescript_authority.as_ref().is_some_and(|native| {
         native.source.to_str().is_some_and(crate::semantic_intelligence::catalog::shadow::is_route_enrolled)
     }) && authority.angular_route_projection.is_none() {
+        return Err(CompatibilityFailure::SemanticDependencyStale);
+    }
+    #[cfg(feature = "angular")]
+    if persisted_config.angular.is_some() && authority.typescript_authority.as_ref().is_some_and(|native| {
+        native.source.to_str().is_some_and(crate::semantic_intelligence::catalog::shadow::is_written_shape_enrolled)
+    }) && authority.angular_written_projection.is_none() {
         return Err(CompatibilityFailure::SemanticDependencyStale);
     }
     #[cfg(all(feature = "angular", feature = "csharp"))]

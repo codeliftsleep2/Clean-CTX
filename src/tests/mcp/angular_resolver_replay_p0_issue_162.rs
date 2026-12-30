@@ -188,9 +188,10 @@ fn issue_192_native_mapping_demands_qualify_selected_fields_independently() {
     let initial_owner_plan = |plan: Option<std::sync::Arc<Plan<String>>>| InstalledRolePlan {
         plan: None, class_enrolled: false, member_plan: None, scope: scope.clone(),
         dependencies: Vec::new(), member_dependencies: Vec::new(),
+        written_shapes: None,
         routes: Some(InstalledRouteProjection {
             owner: owner.to_owned(), plan, guards_enrolled: false, resolvers_enrolled: true,
-            components_enrolled: false, children_enrolled: false,
+            components_enrolled: false, children_enrolled: false, providers_enrolled: false,
             dependencies: vec![dependency.clone()],
         }),
     };

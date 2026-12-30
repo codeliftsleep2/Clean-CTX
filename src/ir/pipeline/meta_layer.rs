@@ -29,6 +29,11 @@ impl IRPass for MetaLayerPass {
     }
 
     fn run(&self, state: &mut PassContext) -> Result<(), PassError> {
+        #[cfg(feature = "spring_boot")]
+        let mut spring_class_offsets = Vec::new();
+        #[cfg(feature = "spring_boot")]
+        let class_entries = class_entries(state, &mut spring_class_offsets);
+        #[cfg(not(feature = "spring_boot"))]
         let class_entries = class_entries(state);
         let class_captures: Vec<String> =
             class_entries.iter().map(|(_, text)| text.clone()).collect();
@@ -110,6 +115,14 @@ impl IRPass for MetaLayerPass {
             state.config.as_ref(),
             &lexical_regions,
         );
+        #[cfg(feature = "spring_boot")]
+        let spring_field_parity = state.spring_capture.as_ref().and_then(|(applicable, syntax)| {
+            (*applicable && state.fidelity != crate::compression::Fidelity::Low
+                && tracing::enabled!(target: "clean_ctx::semantic_spring_fields", tracing::Level::TRACE))
+                .then(|| crate::spring_meta::annotations::FieldParity::new(
+                    &file_provenance, &state.source, &syntax.fields, declaration_captures(state),
+                ))
+        });
         let invocation_set = crate::ir::invocation_evidence::InvocationEvidenceSet::new(
             file_provenance.clone(),
             &state.source,
@@ -122,12 +135,15 @@ impl IRPass for MetaLayerPass {
         context.invocation_evidence = Some(&invocation_view);
         #[cfg(feature = "spring_boot")]
         {
+            context.spring_field_parity = spring_field_parity.as_ref();
+            context.spring_class_offsets = Some(&spring_class_offsets);
             context.spring_applicable = state.spring_capture.as_ref().map(|(applicable, _)| *applicable);
         }
         #[cfg(feature = "angular")]
         {
             context.typescript_tree = state.typescript_tree.as_ref();
             context.installed_angular_roles = state.installed_framework_roles.angular.as_ref();
+            context.written_shape_witnesses_current = state.installed_framework_roles.written_shape_witnesses_current;
         }
         #[cfg(feature = "typescript")]
         {
@@ -211,7 +227,8 @@ impl IRPass for MetaLayerPass {
             state
                 .semantic_dependencies
                 .extend(roles.dependencies.iter().chain(&roles.member_dependencies)
-                    .chain(roles.routes.iter().flat_map(|guards| &guards.dependencies)).cloned());
+                    .chain(roles.routes.iter().flat_map(|guards| &guards.dependencies))
+                    .chain(roles.written_shapes.iter().flat_map(|forms| &forms.dependencies)).cloned());
         }
         Ok(())
     }
@@ -262,13 +279,19 @@ fn structured_csharp_class_bases(
         .collect()
 }
 
-fn class_entries(state: &PassContext) -> Vec<(String, String)> {
+fn class_entries(
+    state: &PassContext,
+    #[cfg(feature = "spring_boot")] spring_class_offsets: &mut Vec<usize>,
+) -> Vec<(String, String)> {
     declaration_captures(state)
         .map(|capture| {
-            (
-                capture.name.clone(),
-                crate::meta_util::class_source_from_capture(&state.source, capture).to_string(),
-            )
+            let text = crate::meta_util::class_source_from_capture(&state.source, capture);
+            #[cfg(feature = "spring_boot")]
+            if state.query_string == crate::queries::JAVA_QUERY {
+                // class_source_from_capture returns an exact slice of state.source.
+                spring_class_offsets.push(text.as_ptr() as usize - state.source.as_ptr() as usize);
+            }
+            (capture.name.clone(), text.to_owned())
         })
         .collect()
 }

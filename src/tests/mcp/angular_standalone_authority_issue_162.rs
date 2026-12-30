@@ -139,6 +139,8 @@ fn issue_162_standalone_authority_version_mutation_retracts_only_default_eligibi
         "package version is a consumed default input"
     );
     assert_eq!(std::fs::read(p.join("app.ts")).unwrap(), source);
+    version(p, "19.0.0-next.1");
+    assert!(imports(&state, p).is_empty(), "a prerelease does not establish the stable default");
     version(p, "19.0.0");
     assert_eq!(imports(&state, p).len(), 1);
     owner(p, "standalone:true,");
@@ -149,6 +151,18 @@ fn issue_162_standalone_authority_version_mutation_retracts_only_default_eligibi
         1,
         "explicit flags do not depend on the default"
     );
+    let leaf_file = p.join("leaf.ts");
+    let leaf_source = std::fs::read_to_string(&leaf_file).unwrap().replace("standalone:true", "standalone:FLAG");
+    std::fs::write(&leaf_file, format!("const FLAG = true; {leaf_source}")).unwrap();
+    assert_eq!(imports(&state, p).len(), 1, "a target-owned immutable flag remains eligible");
+    std::fs::write(&leaf_file, format!("let FLAG = true; {leaf_source}")).unwrap();
+    assert!(imports(&state, p).is_empty(), "a mutable flag cannot establish eligibility");
+    let metadata = " META = {standalone:true,selector:'[leaf]'}; @Dir(META) export class Leaf {}";
+    let import = "import { Directive as Dir } from '@angular/core';";
+    std::fs::write(&leaf_file, format!("{import} const{metadata}")).unwrap();
+    assert_eq!(imports(&state, p).len(), 1, "an immutable metadata object qualifies");
+    std::fs::write(&leaf_file, format!("{import} let{metadata}")).unwrap();
+    assert!(imports(&state, p).is_empty(), "a mutable metadata object cannot qualify");
 }
 
 #[test]

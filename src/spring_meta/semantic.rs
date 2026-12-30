@@ -45,7 +45,7 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     }
 
     // Controller -> Autowired -> Service
-    if fidelity == Fidelity::High {
+    if includes_autowired(fidelity) {
         for declared_type in capture.projected_autowired_types() {
             edges.push(autowired(class_name, declared_type));
         }
@@ -61,6 +61,10 @@ pub(crate) fn project_edges(capture: &Capture<'_>, fidelity: Fidelity) -> Vec<Se
     }
 
     edges
+}
+
+pub(crate) fn includes_autowired(fidelity: Fidelity) -> bool {
+    fidelity == Fidelity::High
 }
 
 pub(crate) fn autowired(class: &str, declared_type: &str) -> SemanticEdge {

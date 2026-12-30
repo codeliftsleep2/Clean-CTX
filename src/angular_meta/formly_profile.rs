@@ -1,7 +1,9 @@
 //! Written Formly shape selectors. Native type binding is established by the
 //! existing TypeScript adapter before this knowledge is used.
 use crate::semantic_intelligence::compile_reference;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::collections::BTreeMap;
+#[cfg(any(test, not(feature = "typescript")))]
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,17 +26,22 @@ struct Row<'a> {
     role: Role,
 }
 
-pub(super) struct Profile<'a> {
-    pub(super) package: &'a str,
-    pub(super) field_type: &'a str,
-    pub(super) assignment: &'a str,
-    pub(super) presence: &'a str,
-    roles: BTreeMap<&'a str, Role>,
+pub(crate) struct Profile {
+    pub(super) package: String,
+    pub(super) field_type: String,
+    pub(super) assignment: String,
+    pub(super) presence: String,
+    roles: BTreeMap<String, Role>,
 }
 
-impl<'a> Profile<'a> {
-    pub(super) fn compile(source: &'a str) -> Option<Self> {
-        let roles: BTreeMap<_, _> = compile_reference(source, |row: Row<'a>| Some((row.name, row.role)))?.into_iter().collect();
+impl Profile {
+    #[cfg(feature = "typescript")]
+    pub(crate) fn package(&self) -> &str {
+        &self.package
+    }
+
+    pub(crate) fn compile(source: &str) -> Option<Self> {
+        let roles: BTreeMap<_, _> = compile_reference(source, |row: Row<'_>| Some((row.name, row.role)))?.into_iter().collect();
         let one = |role| {
             let mut names = roles.iter().filter_map(|(&name, &candidate)| (candidate == role).then_some(name));
             let name = names.next()?;
@@ -44,11 +51,11 @@ impl<'a> Profile<'a> {
             one(role)?;
         }
         Some(Self {
-            package: one(Role::Package)?,
-            field_type: one(Role::FieldType)?,
-            assignment: one(Role::Assignment)?,
-            presence: one(Role::Presence)?,
-            roles,
+            package: one(Role::Package)?.to_owned(),
+            field_type: one(Role::FieldType)?.to_owned(),
+            assignment: one(Role::Assignment)?.to_owned(),
+            presence: one(Role::Presence)?.to_owned(),
+            roles: roles.into_iter().map(|(name, role)| (name.to_owned(), role)).collect(),
         })
     }
 
@@ -66,7 +73,17 @@ impl<'a> Profile<'a> {
     }
 }
 
-pub(super) fn profile() -> &'static Profile<'static> {
-    static PROFILE: OnceLock<Profile<'static>> = OnceLock::new();
+#[cfg(any(test, not(feature = "typescript")))]
+pub(in crate::angular_meta) fn profile() -> &'static Profile {
+    #[cfg(feature = "typescript")]
+    {
+        static PROFILE: OnceLock<&'static Profile> = OnceLock::new();
+        PROFILE.get_or_init(|| crate::semantic_intelligence::catalog::written_shapes::embedded_plan()
+            .formly_profile().expect("compiled embedded Formly profile"))
+    }
+    #[cfg(not(feature = "typescript"))]
+    {
+    static PROFILE: OnceLock<Profile> = OnceLock::new();
     PROFILE.get_or_init(|| Profile::compile(include_str!("formly-reference.json")).expect("valid Formly reference profile"))
+    }
 }

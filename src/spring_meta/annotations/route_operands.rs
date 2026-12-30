@@ -1,9 +1,9 @@
 //! Written Java annotation operands. Native annotation authority is independent.
 use super::{written_route_operands, RequestMappingMapping};
 use crate::{
-    layers::meta::http::{EndpointRecipe, Method},
+    layers::meta::http::{EndpointRecipe, Method, is_path_member, select_path_alias},
     meta_util::{exact_delimited_body, split_top_level_borrowed},
-    semantic_intelligence::{WrittenProperty, reconcile_equivalent_by, select_unique},
+    semantic_intelligence::WrittenProperty,
 };
 use std::collections::BTreeMap;
 
@@ -11,11 +11,16 @@ use std::collections::BTreeMap;
 #[path = "../../tests/spring_meta/route_operands.rs"]
 mod tests;
 
-pub(super) fn accepts_shorthand(aliases: &[String]) -> bool {
+pub(super) fn path_members(endpoint: Option<&EndpointRecipe>) -> &[String] {
+    endpoint.map_or_else(
+        || written_route_operands().path.as_slice(),
+        |recipe| recipe.path_members.as_slice(),
+    )
+}
+
+pub(super) fn accepts_shorthand(members: &[String]) -> bool {
     // Java's shorthand annotation operand binds to the member named `value`.
-    aliases
-        .binary_search_by(|name| name.as_str().cmp("value"))
-        .is_ok()
+    is_path_member(members, "value")
 }
 
 /// A named or array-valued Java annotation has a different syntax from the
@@ -23,7 +28,7 @@ pub(super) fn accepts_shorthand(aliases: &[String]) -> bool {
 pub(super) fn java_mappings(arguments: &str, fixed: Option<Method>, endpoint: Option<&EndpointRecipe>) -> Option<Vec<RequestMappingMapping>> {
     let arguments = arguments.trim();
     let recipe = written_route_operands();
-    let aliases = endpoint.map_or(recipe.path.as_slice(), |recipe| recipe.path_members.as_slice());
+    let aliases = path_members(endpoint);
     let allow_equal_aliases = endpoint.map_or(recipe.allow_equal_path_aliases, |recipe| recipe.allow_equal_path_aliases);
     let mut paths = BTreeMap::new();
     let mut methods = WrittenProperty::default();
@@ -36,7 +41,7 @@ pub(super) fn java_mappings(arguments: &str, fixed: Option<Method>, endpoint: Op
             malformed = true;
             continue;
         };
-        if aliases.binary_search_by(|name| name.as_str().cmp(key.trim())).is_ok() {
+        if is_path_member(aliases, key.trim()) {
             paths.entry(key.trim()).or_insert_with(WrittenProperty::default)
                 .record(values(value, literal));
         } else if fixed.is_none() && key.trim() == recipe.method {
@@ -64,11 +69,9 @@ pub(super) fn java_mappings(arguments: &str, fixed: Option<Method>, endpoint: Op
     // Keep unavailable or repeated occurrences in the stream so that a
     // different valid alias cannot hide them.
     let candidates = paths.into_values().map(WrittenProperty::unique);
-    let selected = if allow_equal_aliases {
-        reconcile_equivalent_by(candidates, |left, right| left.is_some() && left == right)
-    } else {
-        select_unique(candidates)
-    };
+    let selected = select_path_alias(candidates, allow_equal_aliases, |left, right| {
+        left.is_some() && left == right
+    });
     let Ok(Some(paths)) = selected else { return Some(Vec::new()) };
     let methods = if let Some(method) = fixed {
         vec![method]

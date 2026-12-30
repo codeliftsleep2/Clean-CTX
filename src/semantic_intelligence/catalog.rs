@@ -2,6 +2,8 @@
 //! evidence and never opens the durable store.
 mod compile;
 mod model;
+#[cfg(feature = "typescript")]
+pub(crate) mod written_shapes;
 #[cfg(all(test, any(feature = "angular", feature = "csharp")))]
 pub(crate) use model::Condition;
 #[cfg(all(feature = "angular", feature = "java"))]
@@ -26,9 +28,9 @@ pub(crate) use model::{RouteGuardRole, RouteTargetRole, ROUTE_RESOLVER_SLOT, ROU
 pub(crate) use model::{AttributeRole, BaseRole, CLR_TYPE_AUTHORITY, CLR_WRITTEN_AUTHORITY, PropertyRecipe};
 #[cfg(feature = "csharp")]
 pub(crate) use model::WrittenGenericRecipe;
-#[cfg(any(test, feature = "angular"))]
+#[cfg(any(test, feature = "typescript", feature = "spring_boot"))]
 pub(crate) use model::{Cardinality, Definition, Descriptor, Endpoint};
-#[cfg(all(feature = "angular", feature = "spring_boot"))]
+#[cfg(feature = "spring_boot")]
 pub(crate) use model::HttpRoutePolicy;
 use compile::{compile_package, index_definition_revisions};
 use std::{
@@ -63,6 +65,8 @@ type EndpointSlots = BTreeMap<
 
 #[derive(Default)]
 struct ProjectionDefinitions {
+    #[cfg(feature = "typescript")]
+    form_shapes: written_shapes::WrittenShapeDefinitions,
     #[cfg(feature = "csharp")]
     written_generic_recipes: BTreeMap<String, WrittenGenericRecipe>,
     #[cfg(feature = "csharp")]
@@ -77,6 +81,8 @@ struct ProjectionDefinitions {
 }
 
 pub(crate) struct Plan<Claim> {
+    #[cfg(feature = "typescript")]
+    form_shapes: written_shapes::WrittenShapeDefinitions,
     #[cfg(feature = "csharp")]
     written_generic_recipes: BTreeMap<String, WrittenGenericRecipe>,
     packages: BTreeMap<String, Index<Claim>>,
@@ -88,7 +94,7 @@ pub(crate) struct Plan<Claim> {
     property_demands: crate::ir::csharp_resolution::PropertyArgumentDemands,
     #[cfg(any(feature = "typescript", test))]
     member_recipes: BTreeMap<String, MemberRecipe>,
-    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    #[cfg(feature = "spring_boot")]
     jvm_roles: BTreeMap<String, crate::spring_meta::annotations::JvmRoleRecipe>,
     #[cfg(feature = "angular")]
     pub(crate) role_fields: BTreeSet<String>,
@@ -102,7 +108,7 @@ pub(crate) struct Plan<Claim> {
     http_endpoints: EndpointSlots,
     #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
     http_endpoint_demands: EndpointDemands,
-    #[cfg(all(feature = "angular", any(feature = "csharp", feature = "spring_boot")))]
+    #[cfg(any(all(feature = "angular", feature = "csharp"), feature = "spring_boot"))]
     http_methods: BTreeMap<String, crate::layers::meta::http::EndpointRecipe>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     http_domains: BTreeMap<u64, model::HttpRoutePolicy>,
@@ -138,7 +144,7 @@ impl<Claim: Eq> Plan<Claim> {
         use crate::semantic_intelligence::JvmAnnotationTarget::{Type, Method, Field};
         [Type, Method, Field].into_iter().any(|target| self.jvm_role_revision(target).is_some())
     }
-    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    #[cfg(feature = "spring_boot")]
     pub(crate) fn jvm_role_recipe(&self, claim: &str) -> Option<&crate::spring_meta::annotations::JvmRoleRecipe> {
         self.jvm_roles.get(claim)
     }
@@ -206,7 +212,7 @@ impl<Claim: Eq> Plan<Claim> {
             )?;
         }
         if outputs.values().any(|output| match output {
-            Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_) | Output::JvmAnnotationClassification(_) => false,
+            Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_) | Output::JvmAnnotationClassification(_) | Output::ReactiveFormsShape | Output::FormlyShape | Output::NgRxFactoryShape => false,
             Output::HttpConsumerToEndpoint(http) => {
                 !http_domains.contains_key(&http.domain_revision)
             }
@@ -258,6 +264,8 @@ impl<Claim: Eq> Plan<Claim> {
         let mvc_action_digests =
             endpoints.mvc_action_digests(&http_domains, &outputs, &definition_revisions)?;
         Ok(Self {
+            #[cfg(feature = "typescript")]
+            form_shapes: endpoints.form_shapes,
             #[cfg(feature = "csharp")]
             written_generic_recipes: endpoints.written_generic_recipes,
             packages,
@@ -269,7 +277,7 @@ impl<Claim: Eq> Plan<Claim> {
             property_demands: endpoints.property_demands,
             #[cfg(any(feature = "typescript", test))]
             member_recipes: endpoints.members,
-            #[cfg(all(feature = "angular", feature = "spring_boot"))]
+            #[cfg(feature = "spring_boot")]
             jvm_roles: endpoints.jvm_roles,
             #[cfg(feature = "angular")]
             role_fields,
@@ -283,7 +291,7 @@ impl<Claim: Eq> Plan<Claim> {
             http_endpoints,
             #[cfg(all(feature = "angular", feature = "csharp", feature = "java"))]
             http_endpoint_demands,
-            #[cfg(all(feature = "angular", any(feature = "csharp", feature = "spring_boot")))]
+            #[cfg(any(all(feature = "angular", feature = "csharp"), feature = "spring_boot"))]
             http_methods: endpoints.recipes,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_domains,
@@ -482,7 +490,8 @@ impl<Claim: Eq> Plan<Claim> {
         output: Output,
         mut native: impl FnMut(&Atom) -> Evidence,
     ) -> Result<Resolved<'_, Claim>, Refusal> {
-        if self.outputs.get(slot) != Some(&output) {
+        if self.outputs.get(slot) != Some(&output)
+            || matches!(output, Output::ReactiveFormsShape | Output::FormlyShape | Output::NgRxFactoryShape) {
             return Err(Refusal::MissingProof);
         }
         let index = self.packages.get(package).ok_or(Refusal::MissingProof)?;
@@ -537,7 +546,7 @@ fn index_endpoint_demands(
     demands
 }
 
-#[cfg(feature = "typescript")]
+#[cfg(any(feature = "typescript", feature = "spring_boot"))]
 #[path = "catalog/written_recipes.rs"]
 mod written_recipes;
 

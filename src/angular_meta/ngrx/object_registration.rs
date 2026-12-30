@@ -3,6 +3,7 @@
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+use super::factory_profile::{Profile, Role};
 
 pub(crate) const MAP_LAYER: &str = "ngrx-reducer-map-registration-evidence";
 pub(crate) const MAP_ENTITY_TYPE: &str = "ObjectMap";
@@ -20,7 +21,7 @@ pub(crate) fn evidence(source_id: &str, source: &str) -> Vec<SemanticEdge> {
 fn registrations(source_id: &str, source: &str, root: tree_sitter::Node<'_>, imports: &ValueImportIndex<'_, '_>) -> Vec<SemanticEdge> {
     let mut output = Vec::new();
     walk_calls(root, &mut |call| {
-        output.extend(registration(call, source_id, source, root, imports));
+        output.extend(registration(call, source_id, source, root, imports, super::factory_profile::profile()));
     });
     output
 }
@@ -30,19 +31,29 @@ pub(crate) fn collect_registrations(
     source: &str,
     root: tree_sitter::Node<'_>,
     imports: &ValueImportIndex<'_, '_>,
+    profile: &Profile,
 ) -> Vec<ResolvedValue> {
+    // A named import (including an alias) must contain the exported receiver
+    // spelling. This only nominates work; each call still proves its binding.
+    if !source.contains(profile.store_registration()) {
+        return Vec::new();
+    }
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|counts| {
+        counts.ngrx_registration_candidate_walks += 1;
+    });
     let mut registrations = Vec::new();
     walk_calls(root, &mut |call| {
         registrations.extend(
-            resolve_registration(call, source_id, source, root, imports)
+            resolve_registration(call, source_id, source, root, imports, profile)
                 .map(|(_, _, value)| value),
         );
     });
     registrations
 }
 
-pub(super) fn hydration_terms(source_id: &str, registrations: &[ResolvedValue]) -> Vec<String> {
-    let mut terms = vec![super::factory_profile::store_registration().to_owned()];
+pub(super) fn hydration_terms(source_id: &str, registrations: &[ResolvedValue], profile: &Profile) -> Vec<String> {
+    let mut terms = vec![profile.store_registration().to_owned()];
     let mut paths = std::collections::HashSet::new();
     for resolved in registrations {
         terms.push(resolved.name.clone());
@@ -66,8 +77,9 @@ pub(super) fn registration(
     source: &str,
     root: tree_sitter::Node<'_>,
     imports: &ValueImportIndex<'_, '_>,
+    profile: &Profile,
 ) -> Vec<SemanticEdge> {
-    let Some((api, recipe, resolved)) = resolve_registration(call, source_id, source, root, imports)
+    let Some((api, recipe, resolved)) = resolve_registration(call, source_id, source, root, imports, profile)
     else {
         return Vec::new();
     };
@@ -86,7 +98,7 @@ pub(super) fn registration(
             subject: EntityRef::new(
                 "ngrx",
                 "StoreRegistration",
-                format!("{}.{api}", super::factory_profile::store_registration()),
+                format!("{}.{api}", profile.store_registration()),
             ),
             object: EntityRef::new(domain, entity_type, resolved.name.clone())
                 .with_file(resolved.module.clone()),
@@ -102,8 +114,9 @@ fn resolve_registration<'source>(
     source: &'source str,
     root: tree_sitter::Node<'_>,
     imports: &ValueImportIndex<'_, '_>,
+    profile: &Profile,
 ) -> Option<(&'source str, super::factory_profile::Registration, ResolvedValue)> {
-    let (api, recipe, argument) = registration_call(call, source, imports)?;
+    let (api, recipe, argument) = registration_call(call, source, imports, profile)?;
     Some((api, recipe, resolve_value(source_id, source, root, argument, imports)?))
 }
 
@@ -111,6 +124,7 @@ fn registration_call<'tree, 'source>(
     call: tree_sitter::Node<'tree>,
     source: &'source str,
     imports: &ValueImportIndex<'_, '_>,
+    profile: &Profile,
 ) -> Option<(
     &'source str,
     super::factory_profile::Registration,
@@ -124,27 +138,30 @@ fn registration_call<'tree, 'source>(
         .child_by_field_name("property")?
         .utf8_text(source.as_bytes())
         .ok()?;
-    let recipe = super::factory_profile::registration(api)?;
+    let recipe = profile.registration(api)?;
     let receiver = function.child_by_field_name("object")?;
     let (module, name) = imports.bind_callee(
         SourceSpan::new(receiver.start_byte(), receiver.end_byte()).ok()?,
         false,
     )?;
-    if !super::factory_profile::matches(
-        module,
-        name,
-        super::factory_profile::Role::StoreRegistration,
-    ) || !super::factory_profile::matches(
-        module,
-        api,
-        super::factory_profile::Role::RegistrationMethod,
-    ) {
+    if !profile.matches(module, name, Role::StoreRegistration)
+        || !profile.matches(module, api, Role::RegistrationMethod) {
         return None;
     }
     let arguments = call.child_by_field_name("arguments")?;
-    let argument = arguments.named_child(recipe.argument)?;
+    let mut cursor = arguments.walk();
+    let written = arguments.named_children(&mut cursor).filter(|node| node.kind() != "comment");
+    let argument = crate::ir::invocation_evidence::exact_positional_iter(
+        written,
+        usize::try_from(recipe.argument).ok()?,
+        |node| node.kind() == "spread_element",
+    )?;
     (argument.kind() == "identifier").then_some((api, recipe, argument))
 }
+
+#[cfg(all(test, feature = "angular"))]
+#[path = "../../tests/angular_meta/ngrx_registration_profile.rs"]
+mod profile_tests;
 
 pub(crate) struct ResolvedValue {
     name: String,

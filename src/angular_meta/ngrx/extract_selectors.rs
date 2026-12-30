@@ -16,17 +16,19 @@
 // and the `Fidelity` re-export.
 
 use super::*;
+use super::factory_profile::{Profile, Role};
 
 /// Extract selectors from `createSelector(...)` calls.
 pub(super) fn extract_selectors(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
     // Multi-line aware: find each ` = createSelector(` and collect the
     // full call body (which may span multiple lines).
     let mut search_from = 0;
-    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Selector);
+    let pattern = profile.written_pattern(Role::Selector);
     while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
@@ -74,14 +76,13 @@ pub(super) fn extract_entity_adapter(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
-    use super::factory_profile::{Role, entity_options, written_pattern};
-
     // Multi-line aware: find each ` = createEntityAdapter<` and collect
     // the full call body (which may span multiple lines).
     let mut search_from = 0;
-    let adapter = written_pattern(Role::EntityAdapter);
-    let options = entity_options();
+    let adapter = profile.written_pattern(Role::EntityAdapter);
+    let options = profile.entity_options();
     while let Some(idx) = source[search_from..].find(adapter) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
@@ -103,7 +104,7 @@ pub(super) fn extract_entity_adapter(
         // Extract selectId and sortComparer from the config object body.
         // The body starts with `({...})` — strip the outer parens.
         let rest = body.trim_start_matches('(').trim_end_matches(')');
-        let select_id = if let Some(sid_idx) = rest.find(options.select_id) {
+        let select_id = if let Some(sid_idx) = rest.find(options.select_id.as_str()) {
             let after_sid = &rest[sid_idx + options.select_id.len()..];
             let sid = after_sid
                 .split(',')
@@ -115,7 +116,7 @@ pub(super) fn extract_entity_adapter(
             None
         };
 
-        let sort_comparer = if let Some(sc_idx) = rest.find(options.sort_comparer) {
+        let sort_comparer = if let Some(sc_idx) = rest.find(options.sort_comparer.as_str()) {
             let after_sc = &rest[sc_idx + options.sort_comparer.len()..];
             let sc = after_sc
                 .split('}')
@@ -132,7 +133,7 @@ pub(super) fn extract_entity_adapter(
                 entity_type,
                 select_id,
                 sort_comparer,
-                selectors: options.selectors.iter().map(|name| (*name).to_owned()).collect(),
+                selectors: options.selectors.clone(),
                 data_layer: false,
             });
         }
@@ -144,7 +145,7 @@ pub(super) fn extract_entity_adapter(
     // createAction/createReducer; emit `Φentity:T (data-layer)` noting
     // auto-generated CRUD. The import gate already accepts `@ngrx/data`.
     let mut data_search = 0;
-    let collection = written_pattern(Role::EntityCollection);
+    let collection = profile.written_pattern(Role::EntityCollection);
     while let Some(idx) = source[data_search..].find(collection) {
         let abs_idx = data_search + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
@@ -226,11 +227,12 @@ pub(super) fn extract_store_injections(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
     // Track absolute byte offsets so matches inside trailing comments or
     // string literals are rejected (Round-11 audit).
     let mut line_start = 0usize;
-    let annotation = super::factory_profile::store_annotation();
+    let annotation = profile.store_annotation();
     for line in source.split('\n') {
         let trimmed = line.trim();
         if trimmed.starts_with("//") || trimmed.starts_with('*') {
@@ -280,9 +282,10 @@ pub(super) fn extract_call_sites(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) -> Vec<usize> {
     let mut dispatch_starts = Vec::new();
-    let patterns = super::factory_profile::store_sites().each_ref().map(String::as_str);
+    let patterns = profile.store_sites().each_ref().map(String::as_str);
     for (pattern, kind) in patterns.into_iter().zip([
         SiteKind::Dispatch,
         SiteKind::Dispatch,
@@ -332,7 +335,7 @@ pub(super) fn extract_call_sites(
             //     (`selectAllUsers` / `'panelState'`) -> semantic value
             let object_literal = kind == SiteKind::Dispatch && body.trim_start().starts_with('{');
             let site_name = match kind {
-                SiteKind::Dispatch => dispatch_action_name(&body),
+                SiteKind::Dispatch => dispatch_action_name(&body, profile),
                 SiteKind::Select | SiteKind::PipeSelect => select_selector_name(&body),
             };
 
@@ -415,10 +418,10 @@ fn select_selector_name(body: &str) -> Option<String> {
 /// The object-literal form requires a bare-identifier-valued `type`
 /// property; anything else yields `None` so unsupported object literals are
 /// skipped rather than emitting punctuation or fabricated names.
-fn dispatch_action_name(body: &str) -> Option<String> {
+fn dispatch_action_name(body: &str, profile: &Profile) -> Option<String> {
     let trimmed = body.trim_start();
     if trimmed.starts_with('{') {
-        return object_literal_action_name(trimmed);
+        return object_literal_action_name(trimmed, profile);
     }
     first_body_token(body)
 }
@@ -429,13 +432,13 @@ fn dispatch_action_name(body: &str) -> Option<String> {
 /// Only the `type` property with a bare identifier value is accepted. No
 /// general object/expression parsing is performed — anything outside this
 /// shape returns `None`.
-fn object_literal_action_name(trimmed_body: &str) -> Option<String> {
+fn object_literal_action_name(trimmed_body: &str, profile: &Profile) -> Option<String> {
     let close = crate::meta_util::find_matching_brace(trimmed_body, '{')?;
     if close <= 1 {
         return None;
     }
     let inner = &trimmed_body[1..close];
-    let discriminant = super::factory_profile::legacy_action().discriminant;
+    let discriminant = profile.legacy_action().discriminant;
     for part in crate::meta_util::split_top_level(inner, ',') {
         let (key, value) = match part.split_once(':') {
             Some((k, v)) => (k.trim(), v.trim()),

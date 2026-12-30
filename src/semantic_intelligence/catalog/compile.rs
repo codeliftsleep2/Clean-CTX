@@ -21,7 +21,7 @@ fn valid_jvm_endpoint_operands(
 ) -> bool {
     valid_jvm_scalar_operands(recognition, |member, is_boolean| {
         !recipe.path_members.is_empty()
-            && (!is_boolean || recipe.path_members.binary_search_by(|path| path.as_str().cmp(member)).is_err())
+            && (!is_boolean || !crate::layers::meta::http::is_path_member(&recipe.path_members, member))
     })
 }
 
@@ -53,7 +53,7 @@ pub(super) fn index_definition_revisions(
         .filter(|descriptor| {
             matches!(
                 descriptor.output,
-                Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. }
+                Output::Classification | Output::NativeTypeClassification | Output::NativePropertyGenericArgument | Output::WrittenGenericInvocation | Output::MemberRelationships | Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_) | Output::JvmAnnotationClassification(_) | Output::HttpEndpoint { .. } | Output::ReactiveFormsShape | Output::FormlyShape | Output::NgRxFactoryShape
             )
         })
         .map(|descriptor| (descriptor.name.as_str(), (descriptor, Vec::new())))
@@ -131,8 +131,11 @@ pub(super) fn compile_package<Claim>(
                 if cfg!(feature = "angular") && descriptor.name == super::model::ROUTE_PROVIDER_SLOT => {}
             (Output::RouteTargetMembership(role), Endpoint::Declaration, Cardinality::UniquePerSlot)
                 if cfg!(feature = "angular") && descriptor.name == role.slot() => {}
+            #[cfg(feature = "typescript")]
+            (Output::ReactiveFormsShape | Output::FormlyShape | Output::NgRxFactoryShape, Endpoint::Declaration, Cardinality::UniquePerSlot)
+                if super::written_shapes::descriptor_matches(descriptor.output, &descriptor.name) => {}
             (Output::JvmAnnotationClassification(target), Endpoint::Declaration, Cardinality::UniquePerSlot)
-                if cfg!(all(feature = "angular", feature = "spring_boot"))
+                if cfg!(feature = "spring_boot")
                     && descriptor.name == crate::spring_meta::annotations::native_role_slot(target) => {}
             (
                 Output::HttpConsumerToEndpoint(http),
@@ -206,6 +209,10 @@ pub(super) fn compile_package<Claim>(
             rule.claim = serde_json::to_string(&recipe).map_err(|_| Error::InvalidRule)?;
             #[cfg(feature = "csharp")]
             endpoints.written_generic_recipes.insert(rule.claim.clone(), recipe);
+        }
+        #[cfg(feature = "typescript")]
+        if matches!(descriptor.output, Output::ReactiveFormsShape | Output::FormlyShape | Output::NgRxFactoryShape) {
+            endpoints.form_shapes.compile_rule(descriptor.output, &mut rule)?;
         }
         if matches!(descriptor.output, Output::RouteGuardMembership(_) | Output::RouteResolverMembership | Output::RouteProviderMembership | Output::RouteTargetMembership(_)) {
             if rule.native_package != "@angular/router"

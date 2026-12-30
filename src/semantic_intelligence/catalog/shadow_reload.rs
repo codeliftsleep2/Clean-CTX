@@ -18,6 +18,9 @@ pub(super) struct Reader {
     resolvers_enrolled: bool,
     components_enrolled: bool,
     children_enrolled: bool,
+    providers_enrolled: bool,
+    forms_enrolled: [bool; 2],
+    ngrx_enrolled: bool,
     #[cfg(feature = "spring_boot")]
     jvm_roles_enrolled: bool,
     #[cfg(feature = "csharp")]
@@ -79,7 +82,10 @@ impl Reader {
         let guards_enrolled = initial.active.plan.route_guard_digest().is_some();
         let resolvers_enrolled = initial.active.plan.route_resolver_revision().is_some();
         let components_enrolled = initial.active.plan.route_component_digest().is_some();
+        let providers_enrolled = initial.active.plan.route_provider_revision().is_some();
         let children_enrolled = initial.active.plan.route_target_revision(super::super::RouteTargetRole::LazyChildren).is_some();
+        let forms_enrolled = initial.active.plan.form_shape_enrollment();
+        let ngrx_enrolled = initial.active.plan.ngrx_factory_revision().is_some();
         #[cfg(feature = "spring_boot")]
         let jvm_roles_enrolled = initial.active.plan.has_jvm_annotation_roles();
         #[cfg(feature = "csharp")]
@@ -120,6 +126,9 @@ impl Reader {
             resolvers_enrolled,
             components_enrolled,
             children_enrolled,
+            providers_enrolled,
+            forms_enrolled,
+            ngrx_enrolled,
             #[cfg(feature = "spring_boot")]
             jvm_roles_enrolled,
             #[cfg(feature = "csharp")]
@@ -204,7 +213,7 @@ impl Reader {
         &self,
         owner: &str,
     ) -> Option<&crate::workspace::scope::WorkspaceScope> {
-        ((self.class_roles_enrolled || self.members_enrolled || self.routes_enrolled()) && self.admits(owner))
+        ((self.class_roles_enrolled || self.members_enrolled || self.routes_enrolled() || self.written_shapes_enrolled()) && self.admits(owner))
             .then_some(&self.scope)
     }
 
@@ -224,8 +233,17 @@ impl Reader {
 
     pub(super) fn children_enrolled(&self) -> bool { self.children_enrolled }
 
+    pub(super) fn providers_enrolled(&self) -> bool { self.providers_enrolled }
+
     pub(super) fn routes_enrolled(&self) -> bool {
-        self.guards_enrolled || self.resolvers_enrolled || self.components_enrolled || self.children_enrolled
+        self.guards_enrolled || self.resolvers_enrolled || self.components_enrolled || self.children_enrolled || self.providers_enrolled
+    }
+
+    pub(super) fn written_shapes_enrolled(&self) -> bool { self.ngrx_enrolled || self.forms_enrolled.contains(&true) }
+    pub(super) fn ngrx_enrolled(&self) -> bool { self.ngrx_enrolled }
+
+    pub(super) fn forms_enrolled(&self) -> [bool; 2] {
+        self.forms_enrolled
     }
 
     #[cfg(feature = "csharp")]

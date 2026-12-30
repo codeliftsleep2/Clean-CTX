@@ -88,6 +88,91 @@ fn issue_192_reactive_validators_require_complete_operands() {
     assert_eq!(render(source, Fidelity::High), written);
 }
 
+#[cfg(feature = "typescript")]
+#[test]
+fn issue_192_reactive_native_validator_structures_reuse_captured_nodes() {
+    let source = "import { FormGroup, FormControl, Validators } from '@angular/forms';\n\
+        const form = new FormGroup({ exact: new FormControl('', {'validators': [Validators.required, [Validators.email], Validators.compose([Validators.minLength(3)])]}),\n\
+            duplicate: new FormControl('', {validators: Validators.required, validators: Validators.email}),\n\
+            opaque: new FormControl('', {validators: Validators.required, ...options}) });";
+    crate::work_observations_af_perf_002::reset();
+    let native = render(source, Fidelity::High);
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert!(native.contains("Φvalidator:exact → [required,email,minLength]"), "{native}");
+    assert!(!native.contains("Φvalidator:duplicate"), "{native}");
+    assert!(!native.contains("Φvalidator:opaque"), "{native}");
+    assert_eq!(counts.reactive_native_validator_structures, 6);
+    assert_eq!(counts.reactive_written_validator_structures, 0);
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    crate::work_observations_af_perf_002::reset();
+    let written = super::extract_with_root(source, &regions, None, None)
+        .unwrap()
+        .render(Fidelity::High);
+    assert_eq!(native, written);
+    assert_eq!(crate::work_observations_af_perf_002::snapshot().reactive_written_validator_structures, 6);
+}
+
+#[cfg(feature = "typescript")]
+#[test]
+fn issue_192_reactive_recipe_revision_reuses_native_capture() {
+    let source = "import { FormGroup, FormControl, Validators } from '@angular/forms';\n\
+        import '@ngx-formly/core';\n\
+        const fields = [{key: 'independent', type: 'input'}];\n\
+        const form = new FormGroup({ old: new FormControl('', {validators: [Validators.required]}) },\n\
+          { next: new FormControl('', {checks: [Validators.email]}) });";
+    let definition = include_str!("../../angular_meta/reactive-forms-reference.json");
+    let successor_definition = definition.replace("\"group_fields_argument\": 0", "\"group_fields_argument\": 1")
+        .replace("\"name\":\"validators\"", "\"name\":\"checks\"");
+    let base = super::profile::Profile::compile(definition).unwrap();
+    let successor = super::profile::Profile::compile(&successor_definition).unwrap();
+    drop(successor_definition);
+    let conflicting = definition.replace("\"name\":\"compose\"", "\"name\":\"validators\"");
+    assert!(super::profile::Profile::compile(&conflicting).is_none());
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&crate::compression::language::safe_typescript_language().unwrap()).unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    let root = tree.root_node();
+    let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(
+        super::bound::SOURCE_ID, source, root,
+    );
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let formly = crate::angular_meta::formly::profile::profile();
+    crate::work_observations_af_perf_002::reset();
+    for (profile, selected, excluded, validator) in [
+        (&base, "old", "next", "required"),
+        (&successor, "next", "old", "email"),
+    ] {
+        let mut operation = crate::angular_meta::form_shapes::FormShapeEvidence::new_with_profiles(
+            source, &regions, Some(&tree), Some(profile), Some(formly),
+        ).with_imports(Some(&imports));
+        let native = operation.reactive().unwrap().render(Fidelity::High);
+        assert_eq!(operation.take_reactive().unwrap().render(Fidelity::High), native);
+        assert!(operation.take_formly().unwrap().render(Fidelity::High).contains("independent"));
+        let written = super::extract_with_profile(source, &regions, None, None, profile)
+            .unwrap().render(Fidelity::High);
+        assert_eq!(native, written);
+        assert!(native.contains(&format!("ctrls=[{selected}]")), "{native}");
+        assert!(native.contains(&format!("Φvalidator:{selected} → [{validator}]")), "{native}");
+        assert!(!native.contains(excluded), "{native}");
+    }
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(counts.typescript_value_import_index_builds, 1);
+    assert_eq!(counts.reactive_form_evaluations, 2);
+    assert_eq!(counts.formly_evaluations, 2);
+    assert_eq!(counts.form_shape_parses, 0);
+    crate::work_observations_af_perf_002::reset();
+    let mut refused = crate::angular_meta::form_shapes::FormShapeEvidence::new_with_profiles(
+        source, &regions, Some(&tree), None, Some(formly),
+    ).with_imports(Some(&imports));
+    assert!(refused.reactive().is_none());
+    assert!(refused.take_reactive().is_none());
+    assert!(refused.take_formly().unwrap().render(Fidelity::High).contains("independent"));
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!(counts.reactive_form_evaluations, 0);
+    assert_eq!(counts.formly_evaluations, 1);
+    assert_eq!(counts.form_shape_parses, 0);
+}
+
 #[test]
 fn issue_192_written_form_array_uses_only_its_elements_argument() {
     let source = "import { FormArray, FormGroup } from '@angular/forms';\n\

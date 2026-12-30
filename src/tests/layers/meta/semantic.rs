@@ -8,7 +8,7 @@ use crate::compression::Fidelity;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::layers::meta::{MetaLayer, MetaLayerOutput};
 
-#[cfg(all(feature = "angular", feature = "csharp"))]
+#[cfg(feature = "angular")]
 #[test]
 fn issue_192_recorded_witnesses_require_exact_current_revisions() {
     use crate::layers::meta::semantic::SemanticDependency;
@@ -38,6 +38,14 @@ fn issue_192_recorded_witnesses_require_exact_current_revisions() {
     assert!(SemanticDependency::recorded_current(
         std::slice::from_ref(&after),
         std::slice::from_ref(&after)
+    ));
+    assert!(SemanticDependency::recorded_current(
+        std::slice::from_ref(&after),
+        [&after].into_iter().chain([&after]),
+    ));
+    assert!(!SemanticDependency::recorded_current(
+        &[before.clone(), after.clone()],
+        [&after].into_iter().chain([&before]),
     ));
 }
 

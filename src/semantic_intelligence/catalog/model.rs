@@ -108,6 +108,9 @@ pub(crate) enum Output {
     RouteResolverMembership,
     RouteProviderMembership,
     RouteTargetMembership(RouteTargetRole),
+    ReactiveFormsShape,
+    FormlyShape,
+    NgRxFactoryShape,
     JvmAnnotationClassification(crate::semantic_intelligence::JvmAnnotationTarget),
     HttpConsumerToEndpoint(HttpRelationship),
     HttpEndpoint { domain_revision: u64 },
@@ -226,17 +229,32 @@ impl PropertyRecipe {
 #[serde(deny_unknown_fields)]
 pub(crate) struct WrittenGenericRecipe {
     pub(crate) owner: BaseRole,
-    pub(crate) outputs: Vec<WrittenGenericOutput>,
+    outputs: Vec<WrittenGenericOutput>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct WrittenGenericOutput {
-    pub(crate) argument: usize,
-    pub(crate) relation: crate::layers::meta::semantic::SemanticRelation,
+struct WrittenGenericOutput {
+    argument: usize,
+    relation: crate::layers::meta::semantic::SemanticRelation,
 }
 
 impl WrittenGenericRecipe {
+    #[cfg(feature = "csharp")]
+    pub(crate) fn project<'a>(
+        &self,
+        arguments: &crate::ir::invocation_evidence::WrittenTypeArguments<'a>,
+    ) -> Vec<(
+        crate::layers::meta::semantic::SemanticRelation,
+        crate::ir::invocation_evidence::SourceSpan,
+        &'a str,
+    )> {
+        self.outputs.iter().filter_map(|output| {
+            let (span, written) = arguments.get(output.argument)?;
+            Some((output.relation, span, written))
+        }).collect()
+    }
+
     pub(super) fn decode(claim: &str) -> Option<Self> {
         use crate::layers::meta::semantic::SemanticRelation::{MapsFrom, MapsTo};
         let recipe: Self = serde_json::from_str(claim).ok()?;
@@ -390,6 +408,12 @@ impl Atom {
     }
 
     pub(super) fn supported_by(&self, output: Output, rule: &Definition) -> bool {
+        if output == Output::NgRxFactoryShape {
+            return false;
+        }
+        if matches!(output, Output::ReactiveFormsShape | Output::FormlyShape) {
+            return cfg!(feature = "angular") && matches!(self, Self::ExactVersion(_));
+        }
         if output.requires_native_type_identity() {
             return matches!(self, Self::NativeTypeIdentity | Self::NativeArity(_));
         }

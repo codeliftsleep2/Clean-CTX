@@ -47,6 +47,8 @@ fn issue_162_unchanged_bootstrap_durable_registration_boundary() {
         loaded.fidelity,
         &config,
         authority,
+        #[cfg(feature = "angular")]
+        None,
     );
     loaded.authority.resolver_registration_scope = Some(applies);
     assert!(

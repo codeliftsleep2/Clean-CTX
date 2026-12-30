@@ -8,6 +8,7 @@ mod native;
 mod reference;
 pub(crate) use reference::compile_reference;
 pub(crate) use reference::compile_reference_rows;
+pub(crate) use reference::StableMajorDefault;
 
 /// The compiler-attributed declaration receiving a JVM annotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

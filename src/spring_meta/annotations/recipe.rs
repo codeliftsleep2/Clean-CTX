@@ -98,7 +98,7 @@ impl JvmRoleRecipe {
     pub(crate) fn decode(claim: &str, target: JvmAnnotationTarget) -> Option<Self> {
         // Classification-only profile claims remain compatible. Projection is
         // never implied by a successful classification.
-        let recipe = serde_json::from_str::<Self>(claim)
+        let mut recipe = serde_json::from_str::<Self>(claim)
             .or_else(|_| {
                 serde_json::from_str::<AnnotationKind>(claim).map(|role| Self {
                     role,
@@ -106,6 +106,23 @@ impl JvmRoleRecipe {
                 })
             })
             .ok()?;
-        recipe.valid_for(target).then_some(recipe)
+        if !recipe.valid_for(target) {
+            return None;
+        }
+        // Both owner roles qualify independently. Canonicalize the unordered
+        // pair before catalog claim reconciliation and owner selection reuse.
+        if let Some(JvmProjection::DeclaredFieldType {
+            relation,
+            owner_role: AnnotationKind::RestController,
+            alternate_owner_role: Some(AnnotationKind::Controller),
+        }) = recipe.projection
+        {
+            recipe.projection = Some(JvmProjection::DeclaredFieldType {
+                relation,
+                owner_role: AnnotationKind::Controller,
+                alternate_owner_role: Some(AnnotationKind::RestController),
+            });
+        }
+        Some(recipe)
     }
 }

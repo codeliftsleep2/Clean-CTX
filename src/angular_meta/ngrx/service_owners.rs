@@ -69,6 +69,7 @@ pub(crate) fn admit_modern_initializer_dispatches(
     source_id: &str,
     source: &str,
     tree: Option<&tree_sitter::Tree>,
+    profile: &super::factory_profile::Profile,
 ) {
     let fallback = if tree.is_none() {
         super::selector_references::parse(source)
@@ -93,7 +94,7 @@ pub(crate) fn admit_modern_initializer_dispatches(
         let WrittenCallee::Member { receiver, terminal } = call.callee() else {
             continue;
         };
-        if evidence.slice(*terminal).ok() != Some(super::factory_profile::dispatch_method()) {
+        if evidence.slice(*terminal).ok() != Some(profile.dispatch_method()) {
             continue;
         }
         let [argument] = call.arguments() else {
@@ -122,7 +123,7 @@ pub(crate) fn admit_modern_initializer_dispatches(
         };
         if store_import.source_id() == source_id
             && store_import.source_hash() == source_hash
-            && super::factory_profile::matches(
+            && profile.matches(
                 store_import.module_specifier(),
                 store_import.imported_symbol_name(),
                 super::factory_profile::Role::StoreReceiver,

@@ -1,5 +1,4 @@
 //! Exact written argument occurrences for already established configuration pairs.
-use crate::ir::typescript_resolution::{Resolution, declaration_facets::ExpressionValue};
 use crate::layers::meta::canonical_endpoint::CanonicalEndpoint;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
 use crate::workspace::index::WorkspaceIndex;
@@ -57,19 +56,8 @@ fn collect(
         return None;
     }
     let mut by_input = HashMap::<CanonicalEndpoint, Vec<Value>>::new();
-    for (index, argument) in super::result_args(authority, facet)?.iter().enumerate() {
-        let ExpressionValue::Reference(Resolution::Resolved(input)) = &argument.value else {
-            continue;
-        };
-        if authority.demanded_reference_at(
-            &id.source,
-            &id.source_hash,
-            argument.start,
-            argument.end,
-        ) != Some(input)
-        {
-            continue;
-        }
+    let args = super::result_args(authority, facet)?;
+    for (index, argument, input) in super::reference_arguments(authority, facet, args) {
         let Some(input) =
             super::super::string_token_authority::owner(input, "ApplicationConfig").canonical
         else {

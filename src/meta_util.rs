@@ -34,6 +34,22 @@ pub use scanner::{
 };
 pub(crate) use scanner::{borrow_call_expression, split_top_level_borrowed, split_top_level_slots};
 
+/// Return a written object member's key and optional explicit value from an
+/// existing syntax tree. Shorthand and methods still occupy a written key.
+pub(crate) fn written_object_member(
+    property: tree_sitter::Node<'_>,
+) -> Option<(tree_sitter::Node<'_>, Option<tree_sitter::Node<'_>>)> {
+    match property.kind() {
+        "pair" => Some((
+            property.child_by_field_name("key")?,
+            property.child_by_field_name("value"),
+        )),
+        "shorthand_property_identifier" => Some((property, None)),
+        "method_definition" => Some((property.child_by_field_name("name")?, None)),
+        _ => None,
+    }
+}
+
 /// Borrow the contents of a written operand enclosed by one complete delimiter pair.
 pub(crate) fn exact_delimited_body(operand: &str, open: char) -> Option<&str> {
     let operand = operand.trim();

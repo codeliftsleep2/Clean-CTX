@@ -38,6 +38,8 @@ impl SemanticFidelity {
 
 #[derive(Debug, Clone)]
 pub(super) struct SemanticCoverage {
+    #[cfg(feature = "angular")]
+    pub(super) angular_route_projection: Option<crate::angular_meta::class_role_authority::InstalledRouteProjection>,
     pub(super) resolver_registration_admitted: bool,
     pub(super) resolver_registrations:
         Option<crate::layers::meta::resolver_registrations::ResolverRegistrations>,
@@ -61,6 +63,10 @@ pub(crate) struct ResolvedHttpEndpoints {
 }
 
 impl WorkspaceIndex {
+    #[cfg(feature = "angular")]
+    pub(crate) fn retained_angular_route_projection(&self, owner: &str) -> Option<&crate::angular_meta::class_role_authority::InstalledRouteProjection> {
+        self.semantic_coverage.get(owner)?.angular_route_projection.as_ref()
+    }
     #[cfg(all(feature = "angular", feature = "csharp"))]
     pub(crate) fn record_resolved_http_endpoints(
         &mut self,
@@ -340,6 +346,8 @@ impl WorkspaceIndex {
         self.semantic_coverage.insert(
             file_path.to_string(),
             SemanticCoverage {
+                #[cfg(feature = "angular")]
+                angular_route_projection: None,
                 resolver_registration_admitted: false,
                 resolver_registrations: None,
                 #[cfg(feature = "typescript")]

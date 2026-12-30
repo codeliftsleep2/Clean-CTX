@@ -18,6 +18,7 @@ use super::extract_selectors::{
     extract_store_injections,
 };
 use super::*;
+use super::factory_profile::{Profile, Role};
 
 // ---------------------------------------------------------------------------
 // Extraction
@@ -26,8 +27,10 @@ use super::*;
 mod orchestration;
 pub use orchestration::extract_ngrx_shape;
 pub(crate) use orchestration::extract_ngrx_shape_with_regions;
-#[cfg(feature = "angular")]
+#[cfg(all(test, feature = "angular"))]
 pub(crate) use orchestration::extract_ngrx_shape_with_sites;
+#[cfg(feature = "angular")]
+pub(crate) use orchestration::extract_ngrx_shape_with_profile;
 
 /// Extract the feature name from `createFeature({name: '...'})` or
 /// `StoreModule.forFeature('...', ...)`.
@@ -35,10 +38,9 @@ fn extract_feature_name(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
-    use super::factory_profile::{Role, feature_name_property, written_pattern};
-
-    let feature = written_pattern(Role::Feature);
+    let feature = profile.written_pattern(Role::Feature);
     if let Some(idx) = source.find(feature) {
         // Round-11 audit: reject when the match is inside a comment/string
         // (e.g. a `// createFeature({ name: 'x' })` trailing comment).
@@ -46,7 +48,7 @@ fn extract_feature_name(
             return;
         }
         let rest = &source[idx + feature.len()..];
-        let property = feature_name_property();
+        let property = profile.feature_name_property();
         if let Some(name_idx) = rest.find(property)
             && let Some(name) = written_feature_name(&rest[name_idx + property.len()..])
         {
@@ -55,7 +57,7 @@ fn extract_feature_name(
         }
     }
 
-    let registration = written_pattern(Role::RegistrationMethod);
+    let registration = profile.written_pattern(Role::RegistrationMethod);
     if let Some(idx) = source.find(registration) {
         // Round-11 audit: reject when the match is inside a comment/string.
         if lexical_regions.contains(idx) {
@@ -88,11 +90,12 @@ fn extract_actions(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
     // Multi-line aware: find each ` = createAction(` or
     // ` = createAction<` (generic form) and collect the full call body.
     let mut search_from = 0;
-    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Action);
+    let pattern = profile.written_pattern(Role::Action);
     while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
@@ -175,12 +178,13 @@ fn extract_reducer(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
     // Multi-line aware: find each ` = createReducer(` or the inline
     // `: createReducer(` (inside createFeature) and collect the full
     // call body (which may span multiple lines).
     let mut search_from = 0;
-    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Reducer);
+    let pattern = profile.written_pattern(Role::Reducer);
     while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string
@@ -262,7 +266,7 @@ fn extract_reducer(
         let mut on_search = 0;
         let body_regions = crate::meta_util::LexicalRegions::new(&body);
         let handler =
-            super::factory_profile::written_pattern(super::factory_profile::Role::ReducerHandler);
+            profile.written_pattern(Role::ReducerHandler);
         while let Some(on_idx) = body[on_search..].find(handler) {
             let abs_on = on_search + on_idx;
             // Round-11 audit: reject `on(` matches inside comments or
@@ -318,7 +322,7 @@ fn exact_action_reference(argument: &str) -> Option<String> {
     }
 }
 
-fn typescript_identifier(written: &str) -> bool {
+pub(super) fn typescript_identifier(written: &str) -> bool {
     let mut chars = written.chars();
     chars
         .next()
@@ -375,11 +379,12 @@ fn extract_effects(
     source: &str,
     shape: &mut NgRxShape,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) {
     // Multi-line aware: find each ` = createEffect(` and collect the
     // full call body (which may span multiple lines).
     let mut search_from = 0;
-    let pattern = super::factory_profile::written_pattern(super::factory_profile::Role::Effect);
+    let pattern = profile.written_pattern(Role::Effect);
     while let Some(idx) = source[search_from..].find(pattern) {
         let abs_idx = search_from + idx;
         // Round-11 audit: reject when the match is inside a comment/string.
@@ -399,7 +404,7 @@ fn extract_effects(
             crate::angular_meta::util::collect_call_body(&source[after_start..]);
 
         // Check for `{ dispatch: false }` option
-        let no_dispatch = after.contains(super::factory_profile::written_dispatch_disabled());
+        let no_dispatch = after.contains(profile.written_dispatch_disabled());
 
         // Extract source action from `ofType(...)`.
         // Multiple actions are supported: `ofType(loadUsers, loadUsersFailed)`.
@@ -407,7 +412,7 @@ fn extract_effects(
         // per action via `to_graph_edges` below (`source_action` is the
         // primary; additional actions are stored in `source_actions`).
         let filter =
-            super::factory_profile::written_pattern(super::factory_profile::Role::EffectActionFilter);
+            profile.written_pattern(Role::EffectActionFilter);
         let source_actions: Vec<String> = if let Some(ot_idx) = after.find(filter) {
             let after_ot = &after[ot_idx + filter.len()..];
             // Collect the ofType(...) body with the shared string-aware
@@ -426,8 +431,7 @@ fn extract_effects(
         // Extract service call from `switchMap`/`mergeMap`/`concatMap`/
         // `exhaustMap` (`() => service.method()` or
         // `() => { return service.method(); }` — braced arrow body).
-        let service_call = ["switchMap(", "mergeMap(", "concatMap(", "exhaustMap("]
-            .iter()
+        let service_call = profile.effect_service_operators()
             .find_map(|op| {
                 let sm_idx = after.find(op)?;
                 let after_sm = &after[sm_idx + op.len()..];
@@ -463,18 +467,19 @@ fn extract_effects(
         // nested `map(` calls inside the switchMap callback body (e.g.
         // `users.map(u => u.name)`), which are array transformations,
         // not RxJS operators.
-        let success_action = find_effect_map_action(&after);
+        let success_action = find_effect_map_action(&after, profile);
 
         // Extract failure action from `catchError(...)`
         // The pattern is usually `catchError(error => of(loadUsersFailure({ error })))`.
         // The actual action is the first identifier that looks like an
         // action (ends in uppercase launch or contains "Failure"/"Error"),
         // nested inside the `of(...)` call.
-        let failure_action = if let Some(ce_idx) = after.find("catchError(") {
-            let after_ce = &after[ce_idx + "catchError(".len()..];
+        let (error_operator, error_wrapper) = profile.effect_error_patterns();
+        let failure_action = if let Some(ce_idx) = after.find(error_operator) {
+            let after_ce = &after[ce_idx + error_operator.len()..];
             // Look for `of(` which wraps the failure action.
-            if let Some(of_idx) = after_ce.find("of(") {
-                let after_of = &after_ce[of_idx + "of(".len()..];
+            if let Some(of_idx) = after_ce.find(error_wrapper) {
+                let after_of = &after_ce[of_idx + error_wrapper.len()..];
                 // The action is the identifier before the first `(`.
                 let action = after_of
                     .split('(')
@@ -538,11 +543,9 @@ fn extract_effects(
 /// letter or contain `Success`/`Failure`/`Error`/`$`, and must be followed
 /// by `(` (an action creator call). This filters out lowercase projection
 /// variables like `u`, `users`, `result`.
-fn find_effect_map_action(effect_body: &str) -> Option<String> {
+fn find_effect_map_action(effect_body: &str, profile: &Profile) -> Option<String> {
     let mut search_from = 0;
-    let transform = super::factory_profile::written_pattern(
-        super::factory_profile::Role::EffectOutputTransform,
-    );
+    let transform = profile.written_pattern(Role::EffectOutputTransform);
     while let Some(idx) = effect_body[search_from..].find(transform) {
         let abs_idx = search_from + idx;
         let after_map = &effect_body[abs_idx + transform.len()..];

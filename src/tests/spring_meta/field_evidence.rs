@@ -35,7 +35,7 @@ fn issue_192_spring_written_fields_preserve_parser_ownership_and_independent_rol
         (AnnotationKind::Autowired, "Mode", "enumService", "Service"),
     ];
     assert!(fields.iter().map(|field| {
-        (field.role, field.owner, field.name, field.type_name)
+        (field.recipe.role, field.owner, field.name, field.type_name)
     }).eq(expected));
     assert_eq!(fields[0].annotation_span, fields[1].annotation_span);
     assert_ne!(fields[0].declarator_span, fields[1].declarator_span);
@@ -43,6 +43,8 @@ fn issue_192_spring_written_fields_preserve_parser_ownership_and_independent_rol
     assert!(source[fields[4].owner_span.clone()].starts_with("class Nested"));
     let nested = &source[fields[4].owner_span.clone()];
     assert_eq!(compare_field_operands(&written_field_baseline(nested), &fields[4..5]), (true, true));
+    fields[4].recipe.projection = None;
+    assert_eq!(compare_field_operands(&written_field_baseline(nested), &fields[4..5]), (false, true));
     let outer = &source[fields[0].owner_span.clone()];
     assert!(!compare_field_operands(&written_field_baseline(outer), &fields[..4]).0);
 }

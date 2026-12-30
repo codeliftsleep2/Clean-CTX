@@ -3,7 +3,8 @@ use super::{
     ConstructionKind, FieldDecl, FieldKind, FormArtifact, FormDecl, GroupFields, ReactiveFormShape,
     bound::{self, ReceiverProofs},
     normalize_artifacts, ordered_group_fields, static_property_name,
-    validators::collect_validator_list,
+    profile::Profile,
+    validators::collect_native_validators,
 };
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use tree_sitter::Node;
@@ -12,6 +13,7 @@ pub(super) fn extract<'source, 'tree>(
     source: &'source str,
     root: Node<'tree>,
     imports: Option<&ValueImportIndex<'source, 'tree>>,
+    profile: &Profile,
 ) -> Option<ReactiveFormShape> {
     let fallback;
     let imports = if let Some(imports) = imports.filter(|imports| imports.matches(source, root)) {
@@ -25,8 +27,9 @@ pub(super) fn extract<'source, 'tree>(
         root,
         imports,
         proofs: ReceiverProofs::new(),
+        profile,
     };
-    let candidates = bound::candidates(source, root, evaluator.imports, &mut evaluator.proofs);
+    let candidates = bound::candidates(source, root, evaluator.imports, &mut evaluator.proofs, profile);
     let mut artifacts = Vec::new();
     let mut consumed_until = 0;
     for candidate in candidates {
@@ -78,6 +81,7 @@ struct NativeShapes<'source, 'tree, 'operation> {
     root: Node<'tree>,
     imports: &'operation ValueImportIndex<'source, 'tree>,
     proofs: ReceiverProofs<'source>,
+    profile: &'operation Profile,
 }
 
 impl<'tree> NativeShapes<'_, 'tree, '_> {
@@ -94,35 +98,28 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
                 let selected = arguments.named_children(&mut cursor)
                     .filter(|node| node.kind() != "comment")
                     .take_while(|node| node.kind() != "spread_element")
-                    .skip(super::profile::profile().validator_argument_start)
-                    .filter_map(|node| self.source.get(node.byte_range()));
-                (FieldKind::Control, collect_validator_list(selected))
+                    .skip(self.profile.validator_argument_start);
+                (FieldKind::Control, collect_native_validators(self.source, selected, self.profile))
             }
         }
     }
 
     fn group(&mut self, arguments: Node<'tree>) -> Vec<FieldDecl> {
-        let Some(object) = argument_at(arguments, super::profile::profile().group_fields_argument)
+        let Some(object) = argument_at(arguments, self.profile.group_fields_argument)
             .filter(|node| node.kind() == "object") else {
             return Vec::new();
         };
         let mut selected = GroupFields::new();
         for (position, property) in object.named_children(&mut object.walk()).enumerate() {
-            let key = match property.kind() {
-                "pair" => property.child_by_field_name("key"),
-                "shorthand_property_identifier" => Some(property),
-                "method_definition" => property.child_by_field_name("name"),
-                _ => None,
+            let Some((key, value)) = crate::meta_util::written_object_member(property) else {
+                continue;
             };
-            let Some(name) = key
-                .and_then(|node| self.source.get(node.byte_range()))
+            let Some(name) = self.source.get(key.byte_range())
                 .and_then(static_property_name)
             else {
                 continue;
             };
-            let value = property
-                .child_by_field_name("value")
-                .map(|value| (position, value));
+            let value = value.map(|value| (position, value));
             selected.entry(name).or_default().record(value);
         }
         ordered_group_fields(selected)
@@ -142,6 +139,7 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
             value,
             self.imports,
             &mut self.proofs,
+            self.profile,
         ) {
             self.constructed(candidate.kind, candidate.arguments)
         } else {
@@ -161,7 +159,7 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
         else { return Vec::new() };
         let mut cursor = array.walk();
         let mut slot = 0;
-        let start = super::profile::profile().validator_argument_start;
+        let start = self.profile.validator_argument_start;
         let operands = array.children(&mut cursor)
             .take_while(|node| node.kind() != "spread_element")
             .filter_map(|node| {
@@ -169,13 +167,13 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
                     slot += 1;
                 }
                 (slot >= start && node.is_named() && node.kind() != "comment")
-                    .then(|| self.source.get(node.byte_range())).flatten()
+                    .then_some(node)
             });
-        collect_validator_list(operands)
+        collect_native_validators(self.source, operands, self.profile)
     }
 
     fn array(&mut self, arguments: Node<'tree>) -> Vec<FieldDecl> {
-        let Some(array) = argument_at(arguments, super::profile::profile().array_elements_argument)
+        let Some(array) = argument_at(arguments, self.profile.array_elements_argument)
             .filter(|node| node.kind() == "array") else {
             return Vec::new();
         };
@@ -187,6 +185,7 @@ impl<'tree> NativeShapes<'_, 'tree, '_> {
                 element,
                 self.imports,
                 &mut self.proofs,
+                self.profile,
             ) else {
                 continue;
             };

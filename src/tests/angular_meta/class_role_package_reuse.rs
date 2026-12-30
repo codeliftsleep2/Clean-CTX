@@ -62,6 +62,7 @@ export class Duplicate {}
         member_plan: None,
         member_dependencies: Vec::new(),
         routes: None,
+        written_shapes: None,
         scope: WorkspaceScope::new(enrolled.to_str(), &[]).unwrap(),
         dependencies: Vec::new(),
     };

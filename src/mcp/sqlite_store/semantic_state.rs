@@ -498,6 +498,15 @@ fn semantic_config_json(
             return serde_json::to_string(&identities.semantic_config);
         }
         let mut semantic = identities.semantic_config.clone();
+        if let (Some(projection), Some(Some(digest))) =
+            (&snapshot.authority.angular_written_projection, angular_digest)
+            && (projection.ngrx_enrolled || projection.enrolled.contains(&true))
+            && semantic.angular.as_ref().and_then(|angular| angular.class_role_digest) != Some(digest)
+        {
+            return Err(<serde_json::Error as serde::ser::Error>::custom(
+                "Angular written projection publication disagrees with the current catalog plan",
+            ));
+        }
         if let (Some(angular), Some(digest)) = (&mut semantic.angular, angular_digest) {
             angular.class_role_digest = digest;
         }

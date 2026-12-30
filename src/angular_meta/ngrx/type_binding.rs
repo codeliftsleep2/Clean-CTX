@@ -31,7 +31,9 @@ pub(crate) fn collect(
     canonical_path: Option<&str>,
     captures: &[CapturedNode],
     actions: &[ClassActionEvidence],
+    profile: &super::factory_profile::Profile,
 ) -> Vec<ActionTypeBinding> {
+    let discriminant = profile.legacy_action().discriminant;
     if actions.is_empty() {
         return Vec::new();
     }
@@ -85,7 +87,7 @@ pub(crate) fn collect(
         if let (Some(owner), Some(member)) = (
             matched.get("ngrx.type.any_owner"),
             matched.get("ngrx.type.any_member"),
-        ) && member.raw_text == super::factory_profile::legacy_action().discriminant
+        ) && member.raw_text == discriminant
         {
             members.entry(span(owner)).or_default().insert(span(member));
         }
@@ -114,7 +116,7 @@ pub(crate) fn collect(
         let Some(action) = owners.get(&span(owner)) else {
             continue;
         };
-        if member.raw_text != super::factory_profile::legacy_action().discriminant
+        if member.raw_text != discriminant
             || static_fields.contains(&span(field))
             || unsupported_owners.contains(&span(owner))
             || members

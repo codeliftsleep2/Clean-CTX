@@ -112,13 +112,7 @@ pub(crate) fn project_resolved_dbcontext_edges(
             part.file == file
         }) {
             edges.extend(
-                crate::dotnet_meta::efcore::authorized_entity_edges(&class.native.owner, &part.source)
-                    .into_iter()
-                    .map(|mut edge| {
-                        edge.subject.file = Some(file.to_string());
-                        edge.object.file = Some(file.to_string());
-                        edge
-                    }),
+                crate::dotnet_meta::efcore::authorized_entity_edges(&class.native.owner, file, &part.source),
             );
         }
         if tracing::enabled!(target: "clean_ctx::semantic_ef", tracing::Level::TRACE)
@@ -210,7 +204,9 @@ pub(crate) fn project_resolved_aspnet_edges_with_actions(
         let mut controller = EntityRef::new("dotnet", "Controller", &class.native.owner);
         controller.file = Some(symbol_owner.clone());
         for attribute in class.route_attributes(Some(file)) {
-            let Some((route, _)) = aspnet_http::positional_literal(attribute, file, source) else {
+            let Some((route, _)) =
+                crate::semantic_intelligence::csharp::attribute_positional_string(attribute, file, source)
+            else {
                 continue;
             };
             let mut target = EntityRef::new("dotnet", "Route", route);

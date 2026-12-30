@@ -90,6 +90,8 @@ const ADDITIONAL_ACTIONS: &str = r#"
         }
         [method: HttpGet("/explicit")]
         public string ExplicitMethod() => "";
+        [System.Obsolete]
+        public string UnrelatedAttribute() => "";
         [HttpGet]
         public string Omitted() => "";
         [HttpGet( )]
@@ -121,7 +123,8 @@ const ALTERNATIVE_CONTROLLER: &str = r#"
 namespace Additional {
     [Route(Name = "/named-only")]
     public class NamedRouteController : ControllerBase {
-        public string Read(int id) => "";
+        [HttpGet("/independent")]
+        public string AbsoluteOnly() => "";
     }
 
     [Route("")]
@@ -159,12 +162,18 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
     );
     crate::work_observations_af_perf_002::reset();
     let facts = artifact.csharp_http_endpoint_facts(&classes);
+    let work = crate::work_observations_af_perf_002::snapshot();
     assert_eq!(
-        crate::work_observations_af_perf_002::snapshot().csharp_aspnet_route_fallback_scans,
+        work.csharp_aspnet_route_fallback_scans,
         8,
-        "scan sibling routes only for actions with argumentless attributes and once per method"
+        "scan sibling routes once per method and only for selected argumentless HTTP attributes"
     );
-    assert_eq!(facts.len(), 25);
+    assert_eq!(
+        work.csharp_aspnet_class_prefix_checks,
+        3,
+        "qualify one prefix per class only when a selected relative endpoint needs it"
+    );
+    assert_eq!(facts.len(), 26);
     for (action, verb) in [
         ("Read", "Get"),
         ("Write", "Post"),
@@ -424,6 +433,14 @@ fn semantic_http_aspnet_artifact_retains_exact_action_and_positional_template() 
         ("Escaped", "GET", None, None, None, None),
         ("Root", "GET", Some("/"), Some(""), Some(""), Some(0)),
         ("MultiplePrefixes", "GET", None, None, None, None),
+        (
+            "AbsoluteOnly",
+            "GET",
+            Some("/independent"),
+            Some("/independent"),
+            None,
+            Some(1),
+        ),
         (
             "AbsoluteWithMultiplePrefixes",
             "GET",

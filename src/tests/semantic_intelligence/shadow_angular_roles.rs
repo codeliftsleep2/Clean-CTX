@@ -181,6 +181,7 @@ import {Component as Foreign} from './foreign';
         member_plan: None,
         member_dependencies: Vec::new(),
         routes: None,
+        written_shapes: None,
         scope: shadow.scope.clone(),
         dependencies: vec![dependency.clone()],
     };

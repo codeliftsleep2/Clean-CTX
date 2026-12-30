@@ -3,6 +3,10 @@ use super::{Atom, Evidence, Plan};
 
 impl Plan<String> {
     #[cfg(feature = "angular")]
+    pub(crate) fn route_provider_revision(&self) -> Option<super::ClassificationRevision> {
+        self.definition_revision(super::ROUTE_PROVIDER_SLOT, super::Output::RouteProviderMembership)
+    }
+    #[cfg(feature = "angular")]
     pub(crate) fn route_fields(&self, slot: &str) -> impl Iterator<Item = &str> {
         self.route_fields.get(slot).into_iter().flatten().map(String::as_str)
     }
@@ -43,7 +47,7 @@ impl Plan<String> {
             .resolve_unique(export, slot, || Ok(|_: &Atom| Evidence::Unknown)).ok()?;
         Some(resolved.primary.claim.as_str())
     }
-    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    #[cfg(feature = "spring_boot")]
     pub(crate) fn written_http_endpoint_recipe(
         &self,
         package: &str,
@@ -75,7 +79,7 @@ impl Plan<String> {
         self.member_recipe(&resolved.primary.claim)
     }
 
-    #[cfg(all(feature = "angular", feature = "spring_boot"))]
+    #[cfg(feature = "spring_boot")]
     pub(crate) fn written_jvm_recipe(
         &self,
         package: &str,

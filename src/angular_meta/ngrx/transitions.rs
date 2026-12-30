@@ -41,6 +41,7 @@ pub(crate) fn collect(
     file: Option<&str>,
     captures: &[CapturedNode],
     action_bindings: &[ActionTypeBinding],
+    profile: &super::factory_profile::Profile,
 ) -> Vec<LegacyTransition> {
     // Declared for-in/of bindings are outside the supported lexical contract.
     // In particular `var` can hoist a case-token shadow into its function.
@@ -95,7 +96,7 @@ pub(crate) fn collect(
             .push(binding);
     }
     let mut result = BTreeMap::new();
-    let action = super::factory_profile::legacy_action();
+    let action = profile.legacy_action();
     for matched in matches.values() {
         let (
             Some(owner),

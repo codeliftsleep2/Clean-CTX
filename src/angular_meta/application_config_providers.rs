@@ -84,7 +84,11 @@ pub(super) fn provider_field(object: &ExpressionFacet) -> Option<&ExpressionFace
 fn source_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
     let id = &facet.declaration;
     let operands = super::bootstrap_references::application_operands();
-    id.source == authority.source
+    facet
+        .initializer
+        .as_ref()
+        .is_some_and(|value| matches!(value.value, ExpressionValue::Object(_)))
+        && id.source == authority.source
         && id.source_hash == authority.source_hash
         && authority.declarations.contains(id)
         && (super::typed_provider_root::admits(
@@ -98,10 +102,6 @@ fn source_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> b
             operands.config_package,
             operands.config_type,
         ))
-        && facet
-            .initializer
-            .as_ref()
-            .is_some_and(|value| matches!(value.value, ExpressionValue::Object(_)))
 }
 
 pub(super) fn qualified_object(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {

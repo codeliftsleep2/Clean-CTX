@@ -20,6 +20,7 @@ pub(crate) struct InstalledRolePlan {
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     pub(crate) member_dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
     pub(crate) routes: Option<InstalledRouteProjection>,
+    pub(crate) written_shapes: Option<super::super::form_shapes::InstalledWrittenProjection>,
 }
 
 /// Operation-pinned projection knowledge and its current admission witnesses.
@@ -32,6 +33,7 @@ pub(crate) struct InstalledRouteProjection {
     pub(crate) resolvers_enrolled: bool,
     pub(crate) components_enrolled: bool,
     pub(crate) children_enrolled: bool,
+    pub(crate) providers_enrolled: bool,
     pub(crate) plan: Option<std::sync::Arc<super::Plan<String>>>,
     pub(crate) dependencies: Vec<crate::layers::meta::semantic::SemanticDependency>,
 }
@@ -83,6 +85,9 @@ impl InstalledRolePlan {
         if let Some(routes) = &mut bound.routes {
             routes.owner = owner.to_owned();
         }
+        if let Some(forms) = &mut bound.written_shapes {
+            forms.owner = owner.to_owned();
+        }
         Some(bound)
     }
 
@@ -127,7 +132,15 @@ impl InstalledRolePlan {
             Some(routes) => Some(routes.plan.as_ref()?.route_target_revision(crate::semantic_intelligence::catalog::RouteTargetRole::LazyChildren)?.digest),
             None => None,
         };
-        Some(super::projection_digest(class, member, guards, resolver, [components, children]))
+        let providers = match self.routes.as_ref().filter(|routes| routes.providers_enrolled) {
+            Some(routes) => Some(routes.plan.as_ref()?.route_provider_revision()?.digest),
+            None => None,
+        };
+        let base = super::projection_digest(class, member, guards, resolver, [components, children, providers]);
+        let (enrolled, ngrx_enrolled, plan) = self.written_shapes.as_ref().map_or(([false; 2], false, None), |forms| {
+            (forms.enrolled, forms.ngrx_enrolled, forms.plan.as_deref())
+        });
+        crate::semantic_intelligence::catalog::written_shapes::compatibility_digest(base, enrolled, ngrx_enrolled, plan)
     }
 
     fn admits(&self, id: &DeclarationId) -> bool {
@@ -376,6 +389,7 @@ impl<'a> RoleEvidence<'a> {
             let (decorator, kind) = cache.select(facet).ok().flatten()?;
             super::super::module_metadata::standalone::eligible_decorator(
                 authority,
+                id,
                 decorator,
                 kind,
                 |api| cache.package_version(api),

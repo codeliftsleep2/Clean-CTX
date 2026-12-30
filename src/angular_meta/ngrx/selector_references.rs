@@ -21,6 +21,7 @@ pub(crate) fn admit(
     source: &str,
     tree: Option<&tree_sitter::Tree>,
     shared: Option<&ValueImportIndex<'_, '_>>,
+    profile: &super::factory_profile::Profile,
 ) -> NgRxShape {
     shape.select_sites.clear();
     let fallback = if tree.is_none() { parse(source) } else { None };
@@ -40,7 +41,7 @@ pub(crate) fn admit(
     };
     let source_hash = evidence.source_hash();
     for call in evidence.occurrences() {
-        let Some(receiver) = store_receiver(call, evidence, imports) else {
+        let Some(receiver) = store_receiver(call, evidence, imports, profile) else {
             continue;
         };
         let [argument] = call.arguments() else {
@@ -95,7 +96,7 @@ pub(crate) fn admit(
         };
         if import.source_id() != source_id
             || import.source_hash() != source_hash
-            || !super::factory_profile::matches(
+            || !profile.matches(
                 import.module_specifier(),
                 import.imported_symbol_name(),
                 super::factory_profile::Role::StoreReceiver,
@@ -254,10 +255,11 @@ fn store_receiver(
     call: &crate::ir::invocation_evidence::InvocationOccurrence,
     evidence: &InvocationEvidenceView<'_>,
     imports: &ValueImportIndex<'_, '_>,
+    profile: &super::factory_profile::Profile,
 ) -> Option<SourceSpan> {
     let is_operator = match call.callee() {
         WrittenCallee::Member { receiver, terminal }
-            if evidence.slice(*terminal).ok() == Some(super::factory_profile::selector_operator()) =>
+            if evidence.slice(*terminal).ok() == Some(profile.selector_operator()) =>
         {
             if !call
                 .parent()
@@ -269,7 +271,7 @@ fn store_receiver(
             if !imports
                 .bind_callee(span, true)
                 .is_some_and(|(module, name)| {
-                    super::factory_profile::matches(
+                    profile.matches(
                         module,
                         name,
                         super::factory_profile::Role::SelectorOperator,
@@ -284,7 +286,7 @@ fn store_receiver(
             imports
                 .bind_callee(*terminal, false)
                 .is_some_and(|(module, name)| {
-                    super::factory_profile::matches(
+                    profile.matches(
                         module,
                         name,
                         super::factory_profile::Role::SelectorOperator,

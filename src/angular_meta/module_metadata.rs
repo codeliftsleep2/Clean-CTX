@@ -12,7 +12,11 @@ pub(crate) struct MetadataFields {
     pub(super) imports: &'static str,
     pub(super) exports: &'static str,
     pub(super) standalone: &'static str,
-    pub(super) standalone_default_major: u32,
+    #[cfg(feature = "angular")]
+    pub(super) standalone_default_major: crate::semantic_intelligence::StableMajorDefault,
+    #[cfg(not(feature = "angular"))]
+    #[serde(rename = "standalone_default_major")]
+    _standalone_default_major: crate::semantic_intelligence::StableMajorDefault,
     pub(crate) selector: &'static str,
     pub(crate) pipe_name: &'static str,
     pub(crate) template: &'static str,
@@ -43,7 +47,6 @@ pub(crate) fn metadata_fields() -> &'static MetadataFields {
         distinct.clear();
         assert!([host.directive, host.inputs, host.outputs].into_iter()
             .all(|name| !name.is_empty() && distinct.insert(name)));
-        assert!(fields.standalone_default_major > 0);
         fields
     })
 }

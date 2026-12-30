@@ -316,7 +316,8 @@ pub(super) fn evaluate(
     precomputed_angular: Option<bool>,
 ) -> super::MetaLayerEvaluation {
     let imports = super::angular_applicability::operation_imports(context);
-    evaluate_owned(layer_name, context, precomputed_angular, None, imports.as_ref()).evaluation
+    let ngrx = super::angular_applicability::ngrx_profile(context);
+    evaluate_owned(layer_name, context, precomputed_angular, None, imports.as_ref(), ngrx).evaluation
 }
 
 pub(super) fn evaluate_owned<'a, 'operation>(
@@ -325,6 +326,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
     precomputed_angular: Option<bool>,
     forms: Option<crate::angular_meta::form_shapes::FormShapeEvidence<'a, 'operation>>,
     imports: Option<&'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'a>>,
+    ngrx_profile: Option<&crate::angular_meta::ngrx::factory_profile::Profile>,
 ) -> super::MetaLayerOwnedEvaluation {
     let meta_config = context
         .config
@@ -333,12 +335,13 @@ pub(super) fn evaluate_owned<'a, 'operation>(
         .map(|config| config.ngrx.enabled)
         .unwrap_or(true);
     let mut ngrx_edges = None;
-    let ngrx_shape = ngrx_enabled
-        .then(|| {
-            let (shape, starts) = crate::angular_meta::ngrx::extract_ngrx_shape_with_sites(
+    let ngrx_profile = ngrx_profile.filter(|_| ngrx_enabled);
+    let ngrx_shape = ngrx_profile
+        .and_then(|ngrx_profile| {
+            let (shape, starts) = crate::angular_meta::ngrx::extract_ngrx_shape_with_profile(
                 context.source,
-                context.fidelity,
                 context.lexical_regions,
+                ngrx_profile,
             )
             .map_or((None, Vec::new()), |(shape, starts)| (Some(shape), starts));
             let shape = crate::angular_meta::ngrx::legacy::include(
@@ -363,6 +366,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                                 context.source,
                                 context.typescript_tree,
                                 imports,
+                                ngrx_profile,
                             )
                         },
                     );
@@ -374,6 +378,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                             &context.path.to_string_lossy(),
                             context.source,
                             context.typescript_tree,
+                            ngrx_profile,
                         );
                     }
                     semantic_shape
@@ -396,8 +401,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                     )
                 })
                 .filter(|shape| !shape.is_empty())
-        })
-        .flatten();
+        });
     let routing_enabled = meta_config
         .map(|config| config.routing.enabled)
         .unwrap_or(true);
@@ -417,6 +421,8 @@ pub(super) fn evaluate_owned<'a, 'operation>(
     let (testing_shape, testing_edges) = if meta_config.map(|config| config.testing.enabled).unwrap_or(true) {
         crate::angular_meta::testing::evaluate_with_context(context.source, context.path, context.lexical_regions, context.typescript_tree, imports)
     } else { (None, Vec::new()) };
+    let mut forms = forms.unwrap_or_else(|| crate::angular_meta::form_shapes::FormShapeEvidence::for_context(context, imports));
+    let form_dependencies = forms.take_dependencies();
     let block =
         crate::angular_meta::run_meta_layer_with_config_path_regions_and_evidence(
             context.source,
@@ -471,7 +477,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                 invocations: context.invocation_evidence,
                 imports,
                 testing: Some(testing_shape),
-                forms: Some(forms.unwrap_or_else(|| crate::angular_meta::form_shapes::FormShapeEvidence::new(context.source, context.lexical_regions, context.typescript_tree).with_imports(imports))),
+                forms: Some(forms),
             },
         );
     let output = block
@@ -512,7 +518,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
             invocations: context.invocation_evidence,
         },
     );
-    if ngrx_enabled {
+    if let Some(ngrx_profile) = ngrx_profile {
         semantic_edges = crate::angular_meta::ngrx::action_imports::refine_candidates(
             context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
             context.source,
@@ -520,6 +526,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
             context.ngrx_class_actions.unwrap_or(&[]),
             context.typescript_tree,
             imports,
+            ngrx_profile,
         );
         if let Some(shape) = ngrx_shape.as_ref() {
             semantic_edges.extend(crate::angular_meta::ngrx::direct_imports::candidates(
@@ -528,6 +535,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                 shape,
                 context.typescript_tree,
                 imports,
+                ngrx_profile,
             ));
         }
         semantic_edges.extend(
@@ -550,11 +558,12 @@ pub(super) fn evaluate_owned<'a, 'operation>(
                 semantic_edges.push(discriminant.transition_edge());
             }
         }
-        semantic_edges.extend(crate::angular_meta::ngrx::object_actions::evidence(
+        semantic_edges.extend(crate::angular_meta::ngrx::object_actions::evidence_with_profile(
             context.invocation_evidence.map(|view| view.source_id()).or_else(|| context.path.to_str()).unwrap_or("<memory>"),
             context.source,
             context.typescript_tree,
             imports,
+            ngrx_profile,
         ));
     }
     semantic_edges.extend(testing_edges);
@@ -562,6 +571,7 @@ pub(super) fn evaluate_owned<'a, 'operation>(
         .map(|shape| shape.semantic_dependencies)
         .unwrap_or_default();
     semantic_dependencies.extend(module_dependencies);
+    semantic_dependencies.extend(form_dependencies);
     if ngrx_enabled
         && semantic_edges
             .iter()

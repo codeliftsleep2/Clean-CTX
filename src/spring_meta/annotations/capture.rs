@@ -41,7 +41,9 @@ pub(crate) struct Capture<'a> {
     source: &'a str,
     name: Option<&'a str>,
     pub(crate) class: ClassAnnotations<'a>,
-    body: OnceCell<Option<&'a str>>,
+    body: OnceCell<Option<(usize, &'a str)>>,
+    source_regions: Option<(&'a crate::meta_util::LexicalRegions, usize)>,
+    local_regions: Option<crate::meta_util::LexicalRegions>,
     methods: OnceCell<MethodAnnotations<'a>>,
     fields: OnceCell<FieldAnnotations<'a>>,
 }
@@ -61,13 +63,13 @@ impl<'a> ClassAnnotations<'a> {
         self.mapping_kind.filter(|role| matches!(role, AnnotationKind::Controller | AnnotationKind::RestController))
     }
 
-    fn collect(head: &'a str) -> Self {
+    fn collect(head: &'a str, is_non_code: impl Fn(usize) -> bool) -> Self {
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|counts| {
             counts.spring_class_annotation_scans += 1;
         });
         let mut class = Self::default();
-        for annotation in collect_annotations(head) {
+        for annotation in collect_annotations(head, is_non_code) {
             match annotation.recipe.role {
                 AnnotationKind::RestController | AnnotationKind::Controller => {
                     class.mapping_kind = Some(annotation.recipe.role);
@@ -116,12 +118,24 @@ impl<'a> ClassAnnotations<'a> {
 
 impl<'a> Capture<'a> {
     pub(crate) fn new(source: &'a str) -> Option<Self> {
-        let (head, name) = written_class_head(source)?;
+        Self::with_source_regions(source, None)
+    }
+
+    pub(crate) fn with_source_regions(
+        source: &'a str,
+        source_regions: Option<(&'a crate::meta_util::LexicalRegions, usize)>,
+    ) -> Option<Self> {
+        let local_regions = source_regions.is_none().then(|| crate::meta_util::LexicalRegions::new(source));
+        let is_non_code = |offset| contains_non_code(source_regions, local_regions.as_ref(), offset);
+        let (head, name) = written_class_head(source, &is_non_code)?;
+        let class = ClassAnnotations::collect(head, is_non_code);
         Some(Self {
             source,
             name,
-            class: ClassAnnotations::collect(head),
+            class,
             body: OnceCell::new(),
+            source_regions,
+            local_regions,
             methods: OnceCell::new(),
             fields: OnceCell::new(),
         })
@@ -131,15 +145,19 @@ impl<'a> Capture<'a> {
         self.name
     }
 
-    fn body(&self) -> Option<&'a str> {
-        *self.body.get_or_init(|| written_class_body(self.source))
+    fn body(&self) -> Option<(usize, &'a str)> {
+        *self.body.get_or_init(|| written_class_body(self.source, |offset| self.is_non_code(offset)))
+    }
+
+    fn is_non_code(&self, offset: usize) -> bool {
+        contains_non_code(self.source_regions, self.local_regions.as_ref(), offset)
     }
 
     fn methods(&self) -> &MethodAnnotations<'a> {
         self.methods.get_or_init(|| {
             let mut methods = MethodAnnotations::default();
-            if let Some(body) = self.body() {
-                visit_method_annotations(body, |name, recipe, endpoint, arguments| match recipe.role {
+            if let Some((start, body)) = self.body() {
+                visit_method_annotations(body, |offset| self.is_non_code(start + offset), |name, recipe, endpoint, arguments| match recipe.role {
                     _ if recipe.projects_bean() => methods.beans.push((name, recipe)),
                     AnnotationKind::Verb(method) => methods.mappings.push(MethodMapping {
                         method: Some(method),
@@ -192,7 +210,7 @@ impl<'a> Capture<'a> {
     pub(crate) fn fields(&self) -> &FieldAnnotations<'a> {
         self.fields.get_or_init(|| {
             self.body()
-                .map_or_else(FieldAnnotations::default, collect_field_annotations)
+                .map_or_else(FieldAnnotations::default, |(start, body)| collect_field_annotations(body, |offset| self.is_non_code(start + offset)))
         })
     }
 
@@ -210,8 +228,31 @@ impl<'a> Capture<'a> {
     }
 }
 
-pub(super) fn written_class_body(source: &str) -> Option<&str> {
-    let body = &source[find_class_body_open(source)?..];
-    let end = crate::meta_util::find_matching_brace(body, '{')?;
-    body.get(..=end)
+fn contains_non_code(
+    source_regions: Option<(&crate::meta_util::LexicalRegions, usize)>,
+    local_regions: Option<&crate::meta_util::LexicalRegions>,
+    offset: usize,
+) -> bool {
+    let (regions, start) = source_regions.or_else(|| local_regions.map(|regions| (regions, 0)))
+        .expect("Spring capture has source or local lexical regions");
+    regions.contains(start + offset)
+}
+
+pub(super) fn written_class_body(source: &str, is_non_code: impl Fn(usize) -> bool) -> Option<(usize, &str)> {
+    let start = find_class_body_open(source, &is_non_code)?;
+    let body = &source[start..];
+    let mut depth = 0;
+    for (offset, byte) in body.bytes().enumerate() {
+        if matches!(byte, b'{' | b'}') && !is_non_code(start + offset) {
+            if byte == b'{' {
+                depth += 1;
+            } else {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((start, &body[..=offset]));
+                }
+            }
+        }
+    }
+    None
 }

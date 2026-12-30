@@ -345,8 +345,8 @@ pub(super) fn evaluate(params: &Value, state: &McpState) -> ProvideResult {
                 Ok::<_, &'static str>(
                     state.read_source(&resolved_path).is_ok_and(|current| {
                         state.cache_read().compute_hash(current.as_bytes()) == expected_source_hash
-                    }) && expected_authority.is_current(&expected_source_hash)
-                        && crate::layers::meta::semantic::SemanticDependency::all_current(
+                    }) && expected_authority.is_current_with_dependencies(
+                            &expected_source_hash,
                             &expected_dependencies,
                         ),
                 )

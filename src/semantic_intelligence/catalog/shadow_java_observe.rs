@@ -14,6 +14,7 @@ pub(crate) fn observe(
     source: &str,
     #[cfg(feature = "spring_boot")] ordinary: &[crate::layers::meta::semantic::SemanticEdge],
     #[cfg(feature = "spring_boot")] syntax: &crate::ir::java_field_evidence::JavaMetadataSyntax,
+    #[cfg(feature = "spring_boot")] fidelity: crate::compression::Fidelity,
 ) {
     // This entry point only reports standalone compilation diagnostics.
     // Batch composition independently opens its pinned evidence snapshot.
@@ -100,6 +101,7 @@ pub(crate) fn observe(
             owner,
             revision,
             syntax,
+            fidelity,
             |edge, roles| {
                 let matched = remaining.get_mut(&metadata_edge_key(&edge)).is_some_and(|count| {
                     if *count == 0 {

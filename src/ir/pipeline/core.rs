@@ -23,6 +23,8 @@ mod csharp;
 pub(crate) use csharp::CSharpDeclarationInputs;
 #[cfg(feature = "spring_boot")]
 mod spring;
+#[cfg(feature = "typescript")]
+mod ngrx_capture;
 mod typescript;
 use csharp::emit_csharp_class_base_type;
 
@@ -125,57 +127,7 @@ impl IRPass for CoreIRPass {
                 &state.invocation_occurrences,
             );
             captures.retain(|capture| !capture.name.starts_with("angular.initializer."));
-            state.ngrx_class_actions =
-                crate::angular_meta::ngrx::legacy::collect(&source, &captures);
-            state.ngrx_selector_declarations =
-                crate::angular_meta::ngrx::selector_declarations::collect(
-                    &source,
-                    state.canonical_path.as_deref(),
-                    &captures,
-                    state.typescript_tree.as_ref(),
-                );
-            state.ngrx_action_type_bindings = crate::angular_meta::ngrx::type_binding::collect(
-                &source,
-                state.canonical_path.as_deref(),
-                &captures,
-                &state.ngrx_class_actions,
-            );
-            state.ngrx_legacy_discriminants = crate::angular_meta::ngrx::discriminants::collect(
-                &source,
-                state.canonical_path.as_deref(),
-                &captures,
-                state.typescript_tree.as_ref(),
-            );
-            state.ngrx_legacy_transitions = crate::angular_meta::ngrx::transitions::collect(
-                &source,
-                state.canonical_path.as_deref(),
-                &captures,
-                &state.ngrx_action_type_bindings,
-            );
-            state.ngrx_constructor_dispatches = crate::angular_meta::ngrx::constructors::collect(
-                &source,
-                state.canonical_path.as_deref(),
-                &captures,
-                &state.ngrx_class_actions,
-                &state.invocation_occurrences,
-            );
-            state.ngrx_service_dispatches = crate::angular_meta::ngrx::service_owners::collect(
-                &source,
-                state.canonical_path.as_deref(),
-                &captures,
-                &state.invocation_occurrences,
-                &state.angular_initializers,
-                &state.ngrx_constructor_dispatches,
-                state.typescript_tree.as_ref(),
-            );
-            captures.retain(|capture| {
-                !capture.name.starts_with("ngrx.service.")
-                    && !capture.name.starts_with("ngrx.ctor.")
-                    && !capture.name.starts_with("ngrx.transition.")
-                    && !capture.name.starts_with("ngrx.legacy.")
-                    && !capture.name.starts_with("ngrx.selector.")
-                    && !capture.name.starts_with("ngrx.type.")
-            });
+            ngrx_capture::collect(state, &source, &mut captures);
         }
 
         // TypeScript places `export` on an `export_statement` wrapper rather

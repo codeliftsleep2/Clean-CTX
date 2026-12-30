@@ -1,5 +1,6 @@
 //! Existing Angular applicability, retained separately from owned evaluation.
 use crate::angular_meta::form_shapes::FormShapeEvidence;
+use crate::angular_meta::ngrx::{discriminants, factory_profile::{self, Profile}};
 use crate::compression::Fidelity;
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 
@@ -19,6 +20,8 @@ pub(super) fn operation_imports<'a>(
 fn applies<'a, 'operation>(
     context: &super::MetaLayerContext<'a>,
     imports: Option<&'operation ValueImportIndex<'a, 'a>>,
+    forms: Option<FormShapeEvidence<'a, 'operation>>,
+    ngrx: Option<&Profile>,
 ) -> Option<(bool, FormShapeEvidence<'a, 'operation>)> {
     let meta_config = context
         .config
@@ -48,19 +51,13 @@ fn applies<'a, 'operation>(
     let formly_enabled = meta_config
         .map(|config| config.formly.enabled)
         .unwrap_or(true);
-    let mut forms = FormShapeEvidence::new(
-        context.source,
-        context.lexical_regions,
-        context.typescript_tree,
-    )
-    .with_imports(imports);
+    let mut forms = forms.unwrap_or_else(|| FormShapeEvidence::for_context(context, imports));
     let applicable = is_angular
         || crate::angular_meta::rx::has_rx_context_imports(context.source)
-        || crate::angular_meta::ngrx::has_ngrx_imports(context.source)
-        || crate::angular_meta::ngrx::discriminants::has_switch_action_type_handlers(
-            context.source,
-            context.typescript_tree,
-        )
+        || ngrx.is_some_and(|profile| {
+            profile.detects(context.source)
+                || discriminants::has_switch_action_type_handlers(context.source, context.typescript_tree, profile)
+        })
         || crate::angular_meta::signals::has_signal_imports(context.source)
         || reactive_forms_enabled && forms.reactive().is_some()
         || formly_enabled && forms.formly().is_some()
@@ -70,18 +67,30 @@ fn applies<'a, 'operation>(
     applicable.then_some((is_angular, forms))
 }
 
+pub(super) fn ngrx_profile<'a>(context: &super::MetaLayerContext<'a>) -> Option<&'a Profile> {
+    let owner = context.path.to_str().unwrap_or("");
+    match context.installed_angular_roles
+        .filter(|roles| roles.scope.admits(owner))
+        .and_then(|roles| roles.written_shapes.as_ref()) {
+        Some(plans) => plans.ngrx_profile(owner, context.written_shape_witnesses_current),
+        None => Some(factory_profile::profile()),
+    }
+}
+
 pub(super) fn evaluate_if_applicable(
     layer_name: &'static str,
     context: &super::MetaLayerContext<'_>,
 ) -> Option<super::MetaLayerOwnedEvaluation> {
     let imports = operation_imports(context);
-    applies(context, imports.as_ref()).map(|(is_angular, forms)| {
+    let ngrx = ngrx_profile(context);
+    applies(context, imports.as_ref(), None, ngrx).map(|(is_angular, forms)| {
         super::angular_semantic::evaluate_owned(
             layer_name,
             context,
             Some(is_angular),
             Some(forms),
             imports.as_ref(),
+            ngrx,
         )
     })
 }
@@ -94,6 +103,7 @@ pub(crate) fn registrations_apply(
     fidelity: Fidelity,
     config: &crate::config::CleanCtxConfig,
     authority: &crate::ir::typescript_resolution::TypeScriptAuthority,
+    #[cfg(feature = "angular")] installed_forms: Option<&crate::angular_meta::form_shapes::InstalledWrittenProjection>,
 ) -> bool {
     if !super::resolver_registrations::enabled(config) {
         return false;
@@ -102,5 +112,16 @@ pub(crate) fn registrations_apply(
     let mut context =
         super::MetaLayerContext::new(source, path, &[], &[], fidelity, Some(config), &regions);
     context.typescript_authority = Some(authority);
-    applies(&context, None).is_some()
+    context.written_shape_witnesses_current = installed_forms.map(|plans| plans.witnesses_current());
+    #[cfg(feature = "angular")]
+    let forms = installed_forms.map(|forms| {
+        FormShapeEvidence::from_installed(&context, path.to_str().unwrap_or(""), forms, None)
+    });
+    #[cfg(not(feature = "angular"))]
+    let forms = None;
+    let ngrx = match installed_forms {
+        Some(plans) => plans.ngrx_profile(path.to_str().unwrap_or(""), context.written_shape_witnesses_current),
+        None => Some(factory_profile::profile()),
+    };
+    applies(&context, None, forms, ngrx).is_some()
 }

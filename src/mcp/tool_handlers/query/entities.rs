@@ -226,19 +226,34 @@ fn try_prepare_entities_in_file(
     let source_hash = state.cache_read().compute_hash(source.as_bytes());
     let fidelity = semantic_fidelity(args, state)?;
     let workspace_fidelity = crate::workspace::index::SemanticFidelity::for_request(fidelity);
-    use crate::angular_meta::ngrx::{discriminants, object_registration};
+    use crate::angular_meta::ngrx::{discriminants, factory_profile, object_registration};
     let (has_object_actions, has_object_switch, has_ngrx_registration, terms) =
         object_registration::parse(&source).map_or_else(|| (false, false, false, Vec::new()), |tree| {
             let root = tree.root_node();
             let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(&canonical_path, &source, root);
             let actions = discriminants::has_object_string_actions(&source, root);
-            let switches = discriminants::has_switch_action_type_handlers(&source, Some(&tree));
+            #[cfg(feature = "angular")]
+            let enrolled = crate::semantic_intelligence::catalog::shadow::is_ngrx_enrolled(&canonical_path);
+            #[cfg(feature = "angular")]
+            let installed = enrolled.then(|| crate::semantic_intelligence::catalog::shadow::installed_role_plan(
+                &canonical_path, state.pcg.documents.as_ref(),
+            )).flatten();
+            #[cfg(feature = "angular")]
+            let profile = match installed.as_ref().and_then(|roles| roles.written_shapes.as_ref()) {
+                Some(plans) => plans.ngrx_profile(&canonical_path, None),
+                None if enrolled => None,
+                None => Some(factory_profile::profile()),
+            };
+            #[cfg(not(feature = "angular"))]
+            let profile = Some(factory_profile::profile());
+            let Some(profile) = profile else { return (false, false, false, Vec::new()); };
+            let switches = discriminants::has_switch_handlers(&source, root, profile);
             let registrations =
-                object_registration::collect_registrations(&canonical_path, &source, root, &imports);
+                object_registration::collect_registrations(&canonical_path, &source, root, &imports, profile);
             let has_registration = !registrations.is_empty();
             let terms = if actions || switches || has_registration {
                 crate::angular_meta::ngrx::object_actions::hydration_terms(
-                    &canonical_path, &source, root, &imports, &registrations,
+                    &canonical_path, &source, root, &imports, &registrations, profile,
                 )
             } else {
                 Vec::new()

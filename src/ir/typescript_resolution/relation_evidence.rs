@@ -17,7 +17,7 @@ impl TypeScriptAuthority {
         self.admits_projection_with_routes(
             edges, registrations, required,
             #[cfg(feature = "angular")]
-            None,
+            (None, false),
         )
     }
 
@@ -27,7 +27,7 @@ impl TypeScriptAuthority {
         registrations: Option<&crate::layers::meta::resolver_registrations::ResolverRegistrations>,
         required: bool,
         #[cfg(feature = "angular")]
-        installed: Option<&crate::angular_meta::class_role_authority::InstalledRouteProjection>,
+        route_admission: (Option<&crate::angular_meta::class_role_authority::InstalledRouteProjection>, bool),
     ) -> bool {
         if required && registrations.is_none() {
             return false;
@@ -38,6 +38,8 @@ impl TypeScriptAuthority {
         }
         #[cfg(all(test, feature = "angular"))]
         let _observation = crate::angular_meta::admission_work_metrics::begin();
+        #[cfg(feature = "angular")]
+        let (installed, complete) = route_admission;
         // One synchronous admission owns this lazy projection. Never retained
         // across calls, source changes, publication or snapshot lifecycles.
         #[cfg(feature = "angular")]
@@ -112,6 +114,19 @@ impl TypeScriptAuthority {
             edge.subject.entity_type == "Route"
                 && edge.relation == crate::layers::meta::semantic::SemanticRelation::RegistersProvider
         };
+        #[cfg(feature = "angular")]
+        if complete && installed.is_some_and(|routes| routes.providers_enrolled) {
+            use crate::layers::meta::semantic::exact_edge_key;
+            let projected = providers_projection.get_or_insert_with(|| route_replay.providers());
+            let expected: std::collections::HashSet<_> = projected.iter().filter(|edge| route_provider(edge)).map(exact_edge_key).collect();
+            let mut actual = std::collections::HashSet::new();
+            for edge in edges.iter().filter(|edge| route_provider(edge)) {
+                if edge.call_evidence.is_some() { return false; }
+                actual.insert(exact_edge_key(edge));
+            }
+            if actual != expected { return false; }
+            admitted_route_providers = Some(true);
+        }
         let guard_edge = |edge: &SemanticEdge| {
             matches!(
                 edge.relation,
@@ -277,7 +292,7 @@ impl TypeScriptAuthority {
                     let projected = providers_projection.get_or_insert_with(|| route_replay.providers());
                     let expected: std::collections::HashSet<_> = projected.iter().map(exact_edge_key).collect();
                     edges.iter().filter(|edge| route_provider(edge))
-                        .all(|edge| expected.contains(&exact_edge_key(edge)))
+                        .all(|edge| edge.call_evidence.is_none() && expected.contains(&exact_edge_key(edge)))
                 });
             }
             #[cfg(feature = "angular")]

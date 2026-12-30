@@ -28,6 +28,41 @@ fn encoded_identities(
     ]
 }
 
+#[cfg(feature = "angular")]
+#[test]
+fn issue_192_durable_written_projection_refuses_a_superseded_catalog_digest() {
+    use crate::angular_meta::form_shapes::InstalledWrittenProjection;
+    use crate::compression::Fidelity;
+    use crate::ir::{binary_wire, compiler::CompiledIR};
+    use crate::mcp::semantic_compilation::retained::RetainedAuthority;
+
+    let mut store = in_memory_store();
+    let file = "/fixture/store.ts";
+    let source = "import { StoreModule } from '@ngrx/store';";
+    let mut configuration = identities(file, source);
+    configuration.semantic_config.angular.as_mut().unwrap().class_role_digest = Some([3; 32]);
+    let matching = RetainedAuthority {
+        angular_role_digest: Some(Some([3; 32])),
+        angular_written_projection: Some(InstalledWrittenProjection {
+            owner: file.into(), enrolled: [false; 2], ngrx_enrolled: true,
+            plan: None, dependencies: Vec::new(),
+        }),
+        ..Default::default()
+    };
+    let mut save = |version, authority: &RetainedAuthority| {
+        let wire = binary_wire::encode(&CompiledIR { file_id: file.into(), version, instructions: Vec::new() });
+        store.save_context_with_retained_semantics(
+            file, Fidelity::High, "", &wire, &crate::cache::content_hash(source.as_bytes()),
+            version, &[], &[], authority, 0, 0, &configuration,
+        )
+    };
+    save(1, &matching).unwrap();
+    let predecessor = RetainedAuthority { angular_role_digest: Some(Some([2; 32])), ..matching };
+    let error = save(2, &predecessor).unwrap_err();
+    assert!(error.to_string().contains("Angular written projection publication disagrees"));
+    assert_eq!(store.load_durable_context(file, None).unwrap().unwrap().ir.version, 1);
+}
+
 #[test]
 fn issue_192_durable_baseline_rolls_back_a_stale_dependency_replacement() {
     use crate::compression::Fidelity;

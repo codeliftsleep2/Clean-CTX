@@ -13,12 +13,23 @@ pub(crate) const REGISTRATION_LAYER: &str = "ngrx-reducer-registration-evidence"
 pub(crate) const SWITCH_LAYER: &str = "ngrx-object-switch-evidence";
 pub(crate) const SWITCH_VALUE_LAYER: &str = "ngrx-object-switch-value-evidence";
 
-#[cfg(feature = "angular")]
+#[cfg(all(test, feature = "angular"))]
 pub(crate) fn evidence(
     source_id: &str,
     source: &str,
     tree: Option<&tree_sitter::Tree>,
     imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
+) -> Vec<SemanticEdge> {
+    evidence_with_profile(source_id, source, tree, imports, super::factory_profile::profile())
+}
+
+#[cfg(feature = "angular")]
+pub(crate) fn evidence_with_profile(
+    source_id: &str,
+    source: &str,
+    tree: Option<&tree_sitter::Tree>,
+    imports: Option<&crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>>,
+    profile: &super::factory_profile::Profile,
 ) -> Vec<SemanticEdge> {
     let fallback = if tree.is_none() {
         parse_evidence_tree(source)
@@ -45,6 +56,7 @@ pub(crate) fn evidence(
         source,
         root,
         imports,
+        profile,
     };
     let mut registrations = Vec::new();
     walk(root, &evidence, &mut output, &mut registrations);
@@ -150,11 +162,12 @@ pub(crate) fn hydration_terms(
     root: tree_sitter::Node<'_>,
     imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     registrations: &[super::object_registration::ResolvedValue],
+    profile: &super::factory_profile::Profile,
 ) -> Vec<String> {
     let mut terms = Vec::new();
     collect_hydration_terms(root, source, imports, &mut terms);
     terms.extend(super::object_registration::hydration_terms(
-        source_id, registrations,
+        source_id, registrations, profile,
     ));
     terms.sort();
     terms.dedup();
@@ -209,6 +222,7 @@ struct ObjectEvidence<'a, 'tree, 'operation> {
     source: &'a str,
     root: tree_sitter::Node<'tree>,
     imports: &'operation crate::ir::typescript_value_import_binding::ValueImportIndex<'a, 'tree>,
+    profile: &'operation super::factory_profile::Profile,
 }
 
 #[cfg(feature = "angular")]
@@ -225,7 +239,7 @@ fn walk(
             .into_iter()
             .for_each(|edge| out.push(edge));
         registrations.extend(super::object_registration::registration(
-            node, evidence.source_id, evidence.source, evidence.root, evidence.imports,
+            node, evidence.source_id, evidence.source, evidence.root, evidence.imports, evidence.profile,
         ));
     } else if node.kind() == "function_declaration" {
         switches(node, evidence, out);
@@ -255,7 +269,7 @@ fn dispatch(
         .child_by_field_name("property")?
         .utf8_text(source.as_bytes())
         .ok()?
-        != super::factory_profile::dispatch_method()
+        != evidence.profile.dispatch_method()
     {
         return None;
     }
@@ -271,7 +285,7 @@ fn dispatch(
         crate::ir::typescript_type_import_binding::bind_type_reference_to_named_import_in_tree(
             source_id, source, type_span, root,
         )?;
-    if !super::factory_profile::matches(
+    if !evidence.profile.matches(
         store.module_specifier(),
         store.imported_symbol_name(),
         super::factory_profile::Role::StoreReceiver,
@@ -279,13 +293,15 @@ fn dispatch(
         return None;
     }
     let arguments = node.child_by_field_name("arguments")?;
-    let argument = arguments.named_child(0)?.filter_kind("object")?;
-    if arguments.named_child_count() != 1 {
+    let mut cursor = arguments.walk();
+    let mut operands = arguments.named_children(&mut cursor).filter(|child| child.kind() != "comment");
+    let argument = operands.next()?.filter_kind("object")?;
+    if operands.next().is_some() {
         return None;
     }
-    let discriminant = super::factory_profile::legacy_action().discriminant;
+    let discriminant = evidence.profile.legacy_action().discriminant;
     let member =
-        pair_value(argument, discriminant, source.as_bytes())?.filter_kind("member_expression")?;
+        super::direct_imports::dispatch_property(argument, discriminant, source.as_bytes())?.filter_kind("member_expression")?;
     let resolved = resolve_member(evidence, member)?;
     Some(carrier(
         SemanticRelation::Dispatches,
@@ -406,7 +422,7 @@ fn discriminant_binds(
     if value
         .child_by_field_name("property")
         .and_then(|p| p.utf8_text(evidence.source.as_bytes()).ok())
-        != Some(super::factory_profile::legacy_action().discriminant)
+        != Some(evidence.profile.legacy_action().discriminant)
     {
         return false;
     }
@@ -442,6 +458,7 @@ fn resolve_member(
         source,
         root,
         imports,
+        ..
     } = *evidence;
     let owner = node
         .child_by_field_name("object")?
@@ -481,6 +498,7 @@ fn resolve_value(
         source,
         root,
         imports,
+        ..
     } = *evidence;
     let span = SourceSpan::new(node.start_byte(), node.end_byte()).ok()?;
     if let Some(binding) = imports.bind_named(span, true, true) {
@@ -528,26 +546,6 @@ fn carrier(
         layer,
         call_evidence: None,
     }
-}
-#[cfg(feature = "angular")]
-fn pair_value<'a>(
-    object: tree_sitter::Node<'a>,
-    key: &str,
-    source: &[u8],
-) -> Option<tree_sitter::Node<'a>> {
-    object
-        .named_children(&mut object.walk())
-        .filter(|n| n.kind() == "pair")
-        .find_map(|pair| {
-            (pair
-                .child_by_field_name("key")?
-                .utf8_text(source)
-                .ok()?
-                .trim_matches(['\'', '"'])
-                == key)
-                .then(|| pair.child_by_field_name("value"))
-                .flatten()
-        })
 }
 #[cfg(feature = "angular")]
 fn owner_name<'a>(mut node: tree_sitter::Node<'a>, source: &'a str) -> Option<&'a str> {

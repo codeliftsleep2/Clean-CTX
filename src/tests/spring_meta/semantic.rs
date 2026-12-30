@@ -58,39 +58,69 @@ fn issue_192_spring_semantic_members_are_scanned_once_for_combined_roles() {
 @RestController
 @Configuration
 @RequestMapping({value: "/old", path: "/api", method: "POST", unrelated: "/ignore"})
-class Orders {
+// @RequestMapping("/phantom") class Phantom {
+class Orders /* { */ {
     @Value("${orders.label}")
     String label;
 
     @Autowired
+    @Value("${orders.service}")
     OrderService orders;
 
+    @Autowired
+    @Autowired
+    @Value("${orders.duplicate}")
+    DuplicateService competing;
+
+    @Autowired
+    void configure() {}
+
+    @Unrelated(value = @Autowired) OrderService unrelated;
+
     @GetMapping({value: "/orders", method: "DELETE", path: "/orders,archive"})
+    @Bean
     String read() { return ""; }
 
     @Bean
+    /* commentSpelling() @GetMapping("/wrong") */
+    @Description (value = @Bean)
     Object service() { return null; }
 
     @Bean
     Object formatter() { return null; }
+
+    // @Bean Object commented() { return null; }
+    // @Autowired OrderService commentedField;
+    String example = "@Bean Object quoted() @Autowired OrderService quotedField;";
 }
 "#;
     let (language, query) = crate::compression::language::language_for_extension("java").unwrap();
     let mut compiler = crate::ir::compiler::IRCompiler::new();
     crate::compression::capture_pipeline::reset_parse_count();
     crate::work_observations_af_perf_002::reset();
-    compiler
-        .compile_focused(
-            source,
-            "orders",
-            Some("Orders.java"),
-            language,
-            query,
-            Fidelity::High,
-            None,
-            None,
-        )
-        .unwrap();
+    #[cfg(feature = "angular")]
+    let compilation_lexical_scans = crate::meta_util::construction_count();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("clean_ctx::semantic_spring_fields=trace")
+        .with_writer(std::io::sink)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        compiler
+            .compile_focused(
+                source,
+                "orders",
+                Some("Orders.java"),
+                language,
+                query,
+                Fidelity::High,
+                None,
+                None,
+            )
+            .unwrap();
+    });
+    assert!(!compiler.java_metadata.fields.is_empty());
+    #[cfg(feature = "angular")]
+    assert_eq!(crate::meta_util::construction_count() - compilation_lexical_scans, 1);
     assert_eq!(
         compiler
             .semantic_edges
@@ -103,6 +133,7 @@ class Orders {
             ("Orders", SemanticRelation::EndpointMapsTo, "GET /orders"),
             ("Orders", SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
             ("Orders", SemanticRelation::Autowired, "OrderService"),
+            ("Orders", SemanticRelation::BeanProduces, "read"),
             ("Orders", SemanticRelation::BeanProduces, "service"),
             ("Orders", SemanticRelation::BeanProduces, "formatter"),
         ]
@@ -123,12 +154,16 @@ class Orders {
         ("Ordinary".to_owned(), "class Ordinary {}".to_owned()),
     ];
     crate::work_observations_af_perf_002::reset();
-    let (block, edges) = crate::spring_meta::evaluate_captures(&markers, &paired, Fidelity::High);
+    let (block, edges) = crate::spring_meta::evaluate_captures(&markers, &paired, Fidelity::High, None, None);
     let observed = crate::work_observations_af_perf_002::snapshot();
     assert_eq!(observed.spring_method_scan_calls, 1);
     assert_eq!(observed.spring_method_route_decodes, 1);
     assert_eq!(observed.spring_class_route_decodes, 2);
     let rendered = block.render();
+    assert!(rendered.contains(&crate::spring_meta::markers::build_autowired_line("orders")));
+    assert!(rendered.contains(&crate::spring_meta::markers::build_value_line("orders")));
+    assert!(rendered.contains(&crate::spring_meta::markers::build_value_line("competing")));
+    assert!(!rendered.contains(&crate::spring_meta::markers::build_autowired_line("competing")));
     assert!(rendered.contains("Φrest:Orders map=[POST /api,GET /orders,GET /orders,archive]"));
     assert!(rendered.contains("Φmap:Orders map=[POST /api,GET /orders,GET /orders,archive]"));
     assert_eq!(
@@ -149,17 +184,23 @@ class Orders {
             (SemanticRelation::EndpointMapsTo, "GET /orders"),
             (SemanticRelation::EndpointMapsTo, "GET /orders,archive"),
             (SemanticRelation::Autowired, "OrderService"),
+            (SemanticRelation::BeanProduces, "read"),
             (SemanticRelation::BeanProduces, "service"),
             (SemanticRelation::BeanProduces, "formatter"),
         ]
     );
 
+    #[cfg(feature = "angular")]
+    let lexical_scans = crate::meta_util::construction_count();
     let capture = crate::spring_meta::annotations::Capture::new(source).unwrap();
     crate::work_observations_af_perf_002::reset();
     assert_eq!(capture.method_bean_names(false).count(), 0);
     assert_eq!(crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls, 0);
-    assert!(capture.method_bean_names(true).eq(["service", "formatter"]));
-    assert!(capture.method_bean_names(true).eq(["service", "formatter"]));
+    assert!(capture.method_bean_names(true).eq(["read", "service", "formatter"]));
+    assert!(capture.projected_autowired_types().eq(["OrderService"]));
+    #[cfg(feature = "angular")]
+    assert_eq!(crate::meta_util::construction_count() - lexical_scans, 1);
+    assert!(capture.method_bean_names(true).eq(["read", "service", "formatter"]));
     assert_eq!(crate::work_observations_af_perf_002::snapshot().spring_method_scan_calls, 1);
 }
 
@@ -288,7 +329,8 @@ public class ApiController {
 "#;
     let class_captures = vec![source.to_string()];
     let layer = SpringBootMetaLayer::new();
-    let annotation = crate::spring_meta::annotations::collect_annotations(source)
+    let regions = crate::meta_util::LexicalRegions::new(source);
+    let annotation = crate::spring_meta::annotations::collect_annotations(source, |offset| regions.contains(offset))
         .into_iter()
         .find(|annotation| annotation.arg == "\"/api\"")
         .expect("class mapping arguments should be captured");

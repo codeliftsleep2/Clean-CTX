@@ -18,25 +18,28 @@ impl PropertyProjection<'_> {
             self.ancestry,
             &self.property.type_resolution,
         ];
-        resolutions.into_iter().filter_map(|resolution| match resolution {
-            CSharpResolution::Resolved { evidence, .. } => Some(evidence.as_slice()),
-            _ => None,
-        }).chain(std::iter::once(self.argument_evidence)).flatten().map(|proof| proof.file.as_str())
+        let evidence = resolutions
+            .into_iter()
+            .filter_map(|resolution| match resolution {
+                CSharpResolution::Resolved { evidence, .. } => Some(evidence.as_slice()),
+                _ => None,
+            })
+            .chain(std::iter::once(self.argument_evidence));
+        std::iter::once(self.property.file.as_str())
+            .chain(evidence.flatten().map(|proof| proof.file.as_str()))
     }
 }
 
 pub(super) fn project<'a>(
     class: &ClassRoleDecision<'a>,
     property: &'a ResolvedProperty,
-    file: &str,
     plan: &'a Plan<String>,
 ) -> Option<PropertyProjection<'a>> {
-    let (recipe, established) = csharp::native_property_recipe(plan, &property.type_resolution, CLR_ENTITY_PROPERTY_SLOT)?;
-    let operand = csharp::property_generic_argument(property, recipe.argument)?;
+    let (operand, established) =
+        csharp::select_native_property_argument(plan, property, CLR_ENTITY_PROPERTY_SLOT)?;
     let dbcontext = EntityRef::new("dotnet", "DbContext", &class.native.owner)
-        .with_file(file.to_owned());
-    let mut edge = crate::dotnet_meta::efcore::entity_edge(dbcontext, operand.written.trim());
-    edge.object.file = Some(file.to_owned());
+        .with_file(property.file.clone());
+    let edge = crate::dotnet_meta::efcore::entity_edge(dbcontext, operand.written.trim());
     let (_, origins) = established.into_parts();
     Some(PropertyProjection { edge, property, entity: operand.identity, origins: origins.collect(), argument_evidence: operand.evidence, ancestry: &class.native.ancestry })
 }
@@ -47,19 +50,7 @@ pub(super) fn trace_parity(
     file: &str,
     ordinary: &[SemanticEdge],
 ) {
-    use crate::layers::meta::semantic::exact_edge_key;
-    // Per source and class, duplicate properties may contribute the same
-    // public entity edge. Compare edge identities and trace each proof separately.
-    let mut remaining: std::collections::HashSet<_> =
-        ordinary.iter().filter(|edge| edge.call_evidence.is_none()).map(exact_edge_key).collect();
-    let incompatible_ordinary = ordinary.iter().filter(|edge| edge.call_evidence.is_some()).count();
-    let mut unmatched_native = 0;
-    let mut seen = std::collections::HashSet::new();
-    for projection in class.property_relationships(file) {
-        let key = exact_edge_key(&projection.edge);
-        if seen.insert(key) && !remaining.remove(&key) {
-            unmatched_native += 1;
-        }
+    let projected = class.property_relationships(file).inspect(|projection| {
         tracing::trace!(
             target: "clean_ctx::semantic_ef",
             owner = %class.native.owner,
@@ -73,8 +64,33 @@ pub(super) fn trace_parity(
             dependencies = ?classes.property_dependencies(projection),
             "Qualified native EF entity property"
         );
-    }
+    });
+    let (unmatched_ordinary, unmatched_native) =
+        compare_entity_edges(ordinary.iter(), projected.map(|projection| &projection.edge));
     tracing::trace!(target: "clean_ctx::semantic_ef", file, owner = %class.native.owner,
-        unmatched_ordinary = remaining.len() + incompatible_ordinary, unmatched_native,
+        unmatched_ordinary, unmatched_native,
         "CLR entity property parity totals");
+}
+
+/// Compare public edge identity while allowing several property proofs for an edge.
+pub(super) fn compare_entity_edges<'a>(
+    ordinary: impl Iterator<Item = &'a SemanticEdge>,
+    native: impl Iterator<Item = &'a SemanticEdge>,
+) -> (usize, usize) {
+    use crate::layers::meta::semantic::exact_edge_key;
+    use std::collections::HashSet;
+    let mut remaining = HashSet::new();
+    let mut incompatible = 0;
+    for edge in ordinary {
+        if edge.call_evidence.is_some() {
+            incompatible += 1;
+        } else {
+            remaining.insert(exact_edge_key(edge));
+        }
+    }
+    let mut seen = HashSet::new();
+    let unmatched_native = native.map(exact_edge_key)
+        .filter(|key| seen.insert(*key) && !remaining.remove(key))
+        .count();
+    (remaining.len() + incompatible, unmatched_native)
 }

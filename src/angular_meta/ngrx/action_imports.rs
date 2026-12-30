@@ -1,5 +1,6 @@
 //! Candidate refinement for exact direct-relative imported Action references.
 
+use super::factory_profile::{Profile, Role};
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
@@ -28,8 +29,9 @@ pub(crate) fn refine_candidates(
     class_actions: &[super::legacy::ClassActionEvidence],
     tree: Option<&tree_sitter::Tree>,
     imports: Option<&ValueImportIndex<'_, '_>>,
+    profile: &Profile,
 ) -> Vec<SemanticEdge> {
-    let bindings = action_bindings(source_id, source, tree, imports);
+    let bindings = action_bindings(source_id, source, tree, imports, profile);
     edges.retain(|edge| {
         edge.relation != SemanticRelation::ProducesAction
             && (edge.relation != SemanticRelation::Defines
@@ -95,16 +97,17 @@ fn action_bindings(
     source: &str,
     tree: Option<&tree_sitter::Tree>,
     shared: Option<&ValueImportIndex<'_, '_>>,
+    profile: &Profile,
 ) -> ActionBindings {
     if let Some(tree) = tree {
         let root = tree.root_node();
         if let Some(imports) =
             shared.filter(|imports| imports.matches_owner(source_id, source, root))
         {
-            return bindings_in_tree(source_id, source, root, imports);
+            return bindings_in_tree(source_id, source, root, imports, profile);
         }
         let imports = ValueImportIndex::new(source_id, source, root);
-        return bindings_in_tree(source_id, source, root, &imports);
+        return bindings_in_tree(source_id, source, root, &imports, profile);
     }
     let Some(language) = crate::compression::language::safe_typescript_language() else {
         return ActionBindings::default();
@@ -118,7 +121,7 @@ fn action_bindings(
     };
     let root = tree.root_node();
     let imports = ValueImportIndex::new(source_id, source, root);
-    bindings_in_tree(source_id, source, root, &imports)
+    bindings_in_tree(source_id, source, root, &imports, profile)
 }
 
 fn bindings_in_tree(
@@ -126,16 +129,17 @@ fn bindings_in_tree(
     source: &str,
     root: tree_sitter::Node<'_>,
     imports: &ValueImportIndex<'_, '_>,
+    profile: &Profile,
 ) -> ActionBindings {
     if root.has_error() {
         return ActionBindings::default();
     }
     let mut occurrences = Vec::new();
-    collect_action_occurrences(root, source.as_bytes(), &mut occurrences);
+    collect_action_occurrences(root, source.as_bytes(), &mut occurrences, profile);
     let mut result = ActionBindings::default();
-    result.declarations = action_declarations(source, root, imports);
+    result.declarations = action_declarations(source, root, imports, profile);
     result.outputs =
-        effect_outputs::project(source_id, source, root, imports, &result.declarations);
+        effect_outputs::project(source_id, source, root, imports, &result.declarations, profile);
     collect_imported_names(
         root,
         source.as_bytes(),
@@ -153,7 +157,7 @@ fn bindings_in_tree(
         if !imported {
             continue;
         }
-        if !proved_action_operator(imports, node, relation) {
+        if !proved_action_operator(imports, node, relation, profile) {
             result
                 .unresolved
                 .entry(relation)
@@ -202,8 +206,8 @@ fn proved_action_operator(
     imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
     argument: tree_sitter::Node<'_>,
     relation: SemanticRelation,
+    profile: &Profile,
 ) -> bool {
-    use super::factory_profile::Role;
     let (operator_role, factory) = match relation {
         SemanticRelation::HandlesAction => (Role::EffectActionFilter, Role::Effect),
         SemanticRelation::TriggersReducer => (Role::ReducerHandler, Role::Reducer),
@@ -216,7 +220,7 @@ fn proved_action_operator(
     let Some((operator, _)) = effect_outputs::call(operator_call) else {
         return false;
     };
-    if !effect_outputs::has_import_role(imports, operator, operator_role) {
+    if !effect_outputs::has_import_role(imports, operator, operator_role, profile) {
         return false;
     }
     let owner = if relation == SemanticRelation::TriggersReducer {
@@ -227,7 +231,7 @@ fn proved_action_operator(
     owner
         .and_then(effect_outputs::call)
         .is_some_and(|(callee, _)| {
-            super::selector_declarations::factory_import_span(imports, callee, factory).is_some()
+            super::selector_declarations::factory_import_with_profile(imports, callee, factory, profile).is_some()
         })
 }
 
@@ -280,6 +284,7 @@ fn action_declarations(
     source: &str,
     root: tree_sitter::Node<'_>,
     imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
+    profile: &Profile,
 ) -> Vec<String> {
     let mut declarations = BTreeMap::new();
     for statement in root.named_children(&mut root.walk()) {
@@ -309,10 +314,11 @@ fn action_declarations(
                     .filter(|node| node.kind() == "call_expression")
                     .and_then(|call| call.child_by_field_name("function"))
                     .and_then(|callee| {
-                        super::selector_declarations::factory_import_span(
+                        super::selector_declarations::factory_import_with_profile(
                             imports,
                             callee,
-                            super::factory_profile::Role::Action,
+                            Role::Action,
+                            profile,
                         )
                     })
                     .is_some();
@@ -365,20 +371,21 @@ fn collect_action_occurrences<'tree>(
     node: tree_sitter::Node<'tree>,
     source: &[u8],
     output: &mut Vec<(SemanticRelation, tree_sitter::Node<'tree>)>,
+    profile: &Profile,
 ) {
     if matches!(node.kind(), "identifier" | "member_expression") {
-        if let Some(relation) = relation_for(node, source) {
+        if let Some(relation) = relation_for(node, source, profile) {
             output.push((relation, node));
         }
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_action_occurrences(child, source, output);
+        collect_action_occurrences(child, source, output, profile);
     }
 }
 
 #[cfg(feature = "angular")]
-fn relation_for(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<SemanticRelation> {
+fn relation_for(node: tree_sitter::Node<'_>, source: &[u8], profile: &Profile) -> Option<SemanticRelation> {
     let parent = node.parent()?;
     if parent.kind() == "arguments" {
         let call = parent
@@ -386,8 +393,7 @@ fn relation_for(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<SemanticRe
             .filter(|parent| parent.kind() == "call_expression")?;
         let function = call.child_by_field_name("function")?;
         let written = function.utf8_text(source).ok()?;
-        use super::factory_profile::{Role, written_role};
-        return match written_role(written) {
+        return match profile.written_role(written) {
             Some(Role::EffectActionFilter) => Some(SemanticRelation::HandlesAction),
             Some(Role::ReducerHandler)
                 if parent
@@ -417,7 +423,7 @@ fn relation_for(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<SemanticRe
             && function
                 .child_by_field_name("property")
                 .and_then(|property| property.utf8_text(source).ok())
-                == Some(super::factory_profile::dispatch_method())
+                == Some(profile.dispatch_method())
         {
             return Some(SemanticRelation::Dispatches);
         }

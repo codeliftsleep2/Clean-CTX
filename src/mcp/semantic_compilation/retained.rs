@@ -18,6 +18,9 @@ pub(crate) struct RetainedAuthority {
     #[cfg(feature = "angular")]
     #[serde(skip)]
     pub(crate) angular_route_projection: Option<crate::angular_meta::class_role_authority::InstalledRouteProjection>,
+    #[cfg(feature = "angular")]
+    #[serde(skip)]
+    pub(crate) angular_written_projection: Option<crate::angular_meta::form_shapes::InstalledWrittenProjection>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     #[serde(skip)]
     pub(crate) clr_role_digest: Option<[u8; 32]>,
@@ -71,7 +74,7 @@ impl RetainedAuthority {
         if let Some(authority) = &self.typescript_authority {
             return authority.admits_projection_with_routes(edges, None, false,
                 #[cfg(feature = "angular")]
-                self.angular_route_projection.as_ref(),
+                (self.angular_route_projection.as_ref(), false),
             );
         }
         #[cfg(feature = "angular")]
@@ -112,9 +115,9 @@ impl RetainedAuthority {
             if self.angular_route_projection.as_ref().is_some_and(|routes| edges.iter().any(|edge| routes.owns_relation(edge.relation))) {
                 return false;
             }
-            return self.resolver_registration_scope != Some(true)
-                && self.resolver_registrations.is_none()
-                && self.admits_relation_evidence(edges);
+            if self.resolver_registration_scope == Some(true) || self.resolver_registrations.is_some() {
+                return false;
+            }
         }
         if self.resolver_registration_scope == Some(true) && self.resolver_registrations.is_none() {
             return false;
@@ -126,7 +129,7 @@ impl RetainedAuthority {
                 self.resolver_registrations.as_ref(),
                 self.resolver_registration_scope == Some(true),
                 #[cfg(feature = "angular")]
-                self.angular_route_projection.as_ref(),
+                (self.angular_route_projection.as_ref(), true),
             );
         }
         self.resolver_registration_scope != Some(true)
@@ -135,10 +138,22 @@ impl RetainedAuthority {
     }
 
     pub(crate) fn is_current(&self, source_hash: &str) -> bool {
+        self.is_current_with_dependencies(source_hash, &[])
+    }
+
+    pub(crate) fn is_current_with_dependencies(
+        &self,
+        source_hash: &str,
+        dependencies: &[crate::layers::meta::semantic::SemanticDependency],
+    ) -> bool {
+        use crate::layers::meta::semantic::SemanticDependency;
+        let revisions = dependencies.iter().map(SemanticDependency::revision);
         #[cfg(feature = "angular")]
-        if self.angular_route_projection.as_ref().is_some_and(|guards| {
-            !crate::layers::meta::semantic::SemanticDependency::all_current(&guards.dependencies)
-        }) {
+        let revisions = self.angular_route_projection.iter().flat_map(|routes| &routes.dependencies)
+            .chain(self.angular_written_projection.iter().flat_map(|forms| &forms.dependencies))
+            .map(SemanticDependency::revision)
+            .chain(revisions);
+        if !SemanticDependency::revisions_current(revisions) {
             return false;
         }
         #[cfg(all(feature = "angular", feature = "csharp"))]

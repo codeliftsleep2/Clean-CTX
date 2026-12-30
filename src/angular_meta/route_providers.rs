@@ -1,9 +1,11 @@
 //! Exact native Routes-object provider membership through shared ownership.
-use crate::ir::typescript_resolution::TypeScriptAuthority;
+use crate::ir::typescript_resolution::{DeclarationId, TypeScriptAuthority, declaration_facets::ExpressionFacet};
 use crate::layers::meta::semantic::EntityRef;
 use crate::layers::meta::semantic::SemanticEdge;
 use crate::semantic_intelligence::catalog::{Output, Package, Plan, ROUTE_PROVIDER_SLOT};
 use std::{collections::BTreeMap, sync::OnceLock};
+
+type RegistrationRoot<'native, 'plan> = (EntityRef, &'native DeclarationId, &'native ExpressionFacet, &'plan str);
 
 fn package() -> Package {
     super::route_field_profile::package([("route-provider-field", ROUTE_PROVIDER_SLOT,
@@ -29,7 +31,8 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
     project_selected(authority, &super::route_objects::project(authority))
 }
 
-pub(super) fn project_selected(
+#[cfg(test)]
+fn project_selected(
     authority: &TypeScriptAuthority,
     routes: &[super::route_objects::RouteObject<'_>],
 ) -> Vec<SemanticEdge> {
@@ -45,7 +48,7 @@ pub(super) fn project_selected_with_plan(
     super::admission_work_metrics::projection(super::admission_work_metrics::Consumer::Providers);
     selected_registration_roots(authority, routes, plan)
         .into_iter()
-        .flat_map(|(subject, id, providers)| {
+        .flat_map(|(subject, id, providers, _)| {
             super::provider_imported::project_entries(
                 authority,
                 id,
@@ -60,25 +63,22 @@ pub(super) fn project_selected_with_plan(
 }
 
 #[cfg(feature = "angular")]
-pub(super) fn registration_roots(
-    authority: &TypeScriptAuthority,
-) -> Vec<(
-    EntityRef,
-    &crate::ir::typescript_resolution::DeclarationId,
-    &crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
-)> {
-    selected_registration_roots(authority, &super::route_objects::project(authority), plan())
+pub(super) fn registration_roots<'a>(
+    authority: &'a TypeScriptAuthority,
+    installed: Option<&'a super::class_role_authority::InstalledRouteProjection>,
+) -> Vec<RegistrationRoot<'a, 'a>> {
+    let plan = match installed.filter(|routes| routes.providers_enrolled) {
+        Some(routes) => routes.current_for(authority),
+        None => Some(plan()),
+    };
+    plan.map_or_else(Vec::new, |plan| selected_registration_roots(authority, &super::route_objects::project(authority), plan))
 }
 
-fn selected_registration_roots<'a>(
+fn selected_registration_roots<'a, 'plan>(
     authority: &TypeScriptAuthority,
     routes: &[super::route_objects::RouteObject<'a>],
-    plan: &Plan<String>,
-) -> Vec<(
-    EntityRef,
-    &'a crate::ir::typescript_resolution::DeclarationId,
-    &'a crate::ir::typescript_resolution::declaration_facets::ExpressionFacet,
-)> {
+    plan: &'plan Plan<String>,
+) -> Vec<RegistrationRoot<'a, 'plan>> {
     let mut fields = BTreeMap::new();
     routes.iter()
         .filter_map(|route| {
@@ -89,7 +89,7 @@ fn selected_registration_roots<'a>(
                 crate::semantic_intelligence::typescript::select_fields(route.fields, [field]).0[0].ok()
                     .filter(|providers| super::route_objects::contains(route.object, providers))
             }?;
-            Some((route.subject(authority), &route.root.declaration, providers))
+            Some((route.subject(authority), &route.root.declaration, providers, field))
         })
         .collect()
 }

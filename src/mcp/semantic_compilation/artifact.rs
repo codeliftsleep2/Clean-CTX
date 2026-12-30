@@ -37,6 +37,8 @@ pub(crate) struct SemanticCompilationArtifact {
     angular_role_digest: Option<Option<[u8; 32]>>,
     #[cfg(feature = "angular")]
     angular_route_projection: Option<crate::angular_meta::class_role_authority::InstalledRouteProjection>,
+    #[cfg(feature = "angular")]
+    angular_written_projection: Option<crate::angular_meta::form_shapes::InstalledWrittenProjection>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     clr_role_digest: Option<[u8; 32]>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -67,6 +69,8 @@ impl SemanticCompilationArtifact {
             angular_role_digest: self.angular_role_digest.take(),
             #[cfg(feature = "angular")]
             angular_route_projection: self.angular_route_projection.take(),
+            #[cfg(feature = "angular")]
+            angular_written_projection: self.angular_written_projection.take(),
             #[cfg(all(feature = "angular", feature = "csharp"))]
             clr_role_digest: self.clr_role_digest,
             resolver_registration_scope: self.resolver_registration_scope,
@@ -140,6 +144,8 @@ impl SemanticCompilationArtifact {
                 &semantic_edges,
                 #[cfg(feature = "spring_boot")]
                 &std::mem::take(&mut compiler.java_metadata),
+                #[cfg(feature = "spring_boot")]
+                fidelity,
             );
         }
 
@@ -151,6 +157,8 @@ impl SemanticCompilationArtifact {
             angular_role_digest: compiler.angular_role_digest.take(),
             #[cfg(feature = "angular")]
             angular_route_projection: compiler.angular_route_projection.take(),
+            #[cfg(feature = "angular")]
+            angular_written_projection: compiler.angular_written_projection.take(),
             #[cfg(all(feature = "angular", feature = "csharp"))]
             clr_role_digest: compiler.clr_role_digest.take(),
             #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -186,15 +194,6 @@ impl SemanticCompilationArtifact {
         let Self {
             #[cfg(all(feature = "angular", feature = "csharp"))]
             http_facts,
-            resolver_registration_scope: _,
-            #[cfg(feature = "angular")]
-                angular_role_digest: _,
-            #[cfg(feature = "angular")]
-            angular_route_projection: _,
-            #[cfg(all(feature = "angular", feature = "csharp"))]
-            clr_role_digest: _,
-            #[cfg(all(feature = "angular", feature = "csharp"))]
-            clr_role_dependency_count: _,
             #[cfg(feature = "typescript")]
             typescript_authority,
             identity,
@@ -207,6 +206,7 @@ impl SemanticCompilationArtifact {
             dotnet_testing_enabled,
             #[cfg(feature = "csharp")]
             csharp,
+            ..
         } = self;
         let ArtifactIdentity {
             canonical_owner,

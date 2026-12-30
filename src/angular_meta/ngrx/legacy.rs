@@ -21,11 +21,11 @@ fn span(capture: &CapturedNode) -> SourceSpan {
 /// Same-match import and implements evidence, joined to canonical #139 class
 /// identity by exact declaration span. Nested/aliased/qualified forms are not
 /// resolved. The existing framework applicability gate remains unchanged.
-pub(crate) fn collect(source: &str, captures: &[CapturedNode]) -> Vec<ClassActionEvidence> {
-    if !super::has_ngrx_imports(source) {
+pub(crate) fn collect(source: &str, captures: &[CapturedNode], profile: &super::factory_profile::Profile) -> Vec<ClassActionEvidence> {
+    if !profile.detects(source) {
         return Vec::new();
     }
-    let action = super::factory_profile::legacy_action();
+    let action = profile.legacy_action();
     let mut matches: BTreeMap<usize, BTreeMap<&str, &CapturedNode>> = BTreeMap::new();
     for capture in captures
         .iter()

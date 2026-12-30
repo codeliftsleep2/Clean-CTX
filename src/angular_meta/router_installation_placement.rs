@@ -77,6 +77,7 @@ fn record(
     if !authority.admits_demanded_structure(&authority.source, &authority.source_hash, providers) {
         return;
     }
+    let field = super::super::bootstrap_references::application_operands().providers_field;
     for entry in entries {
         if !matches!(entry.value, ExpressionValue::Call(..))
             || !super::super::route_objects::contains(providers, entry)
@@ -88,7 +89,7 @@ fn record(
             .and_modify(|entry| *entry = None)
             .or_insert_with(|| {
                 Some(json!({
-                    "field": "providers",
+                    "field": field,
                     "owner": owner,
                     "owner_identity": owner.canonical,
                     "source_hash": authority.source_hash,

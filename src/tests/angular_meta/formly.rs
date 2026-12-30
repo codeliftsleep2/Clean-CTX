@@ -387,15 +387,24 @@ fn issue_192_forms_applicability_and_rendering_share_native_capture() {
         ),
         (0, 0, 0)
     );
+    let formly_with_unused_forms_import = format!(
+        "{formly}\nimport {{FormGroup}} from '@angular/forms';"
+    );
+    let layer = registry.meta_layers().iter().find(|layer| layer.name() == "angular").unwrap();
+    crate::work_observations_af_perf_002::reset();
+    assert!(layer.is_applicable(&formly_with_unused_forms_import, Path::new("fields.ts"), None));
+    let counts = crate::work_observations_af_perf_002::snapshot();
+    assert_eq!((counts.form_shape_parses, counts.reactive_form_evaluations, counts.formly_evaluations), (1, 1, 1));
 }
 #[test]
 fn issue_192_formly_profile_selects_nested_fields_on_the_same_syntax() {
     use super::{extract_with_profile, profile};
     let source = "import '@ngx-formly/core';\nconst revisedFields = [{key: 'parent', fieldGroup: [{key: 'child', replacement: 'email'}]}];";
-    let revised = include_str!("../../angular_meta/formly-reference.json")
+    let revised_definition = include_str!("../../angular_meta/formly-reference.json")
         .replace("\"name\":\"type\"", "\"name\":\"replacement\"")
         .replace("\"name\":\"fields\"", "\"name\":\"revisedFields\"");
-    let revised = profile::Profile::compile(&revised).unwrap();
+    let revised = profile::Profile::compile(&revised_definition).unwrap();
+    drop(revised_definition);
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&crate::compression::language::safe_typescript_language().unwrap()).unwrap();
     let tree = parser.parse(source, None).unwrap();

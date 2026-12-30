@@ -286,9 +286,12 @@ impl MetaLayer for AngularMetaLayer {
             || crate::angular_meta::rx::has_rx_context_imports(source)
             || crate::angular_meta::ngrx::has_ngrx_imports(source)
             || crate::angular_meta::signals::has_signal_imports(source)
-            || reactive_forms_enabled
-                && crate::angular_meta::reactive_forms::has_reactive_forms(source)
-            || formly_enabled && crate::angular_meta::formly::has_formly(source)
+            || (reactive_forms_enabled || formly_enabled) && {
+                let regions = crate::meta_util::LexicalRegions::new(source);
+                let mut forms = crate::angular_meta::form_shapes::FormShapeEvidence::new(source, &regions, None);
+                reactive_forms_enabled && forms.reactive().is_some()
+                    || formly_enabled && forms.formly().is_some()
+            }
             || crate::angular_meta::routing::has_router_imports(source)
             || testing_enabled && crate::angular_meta::testing::is_testing_source(source, _path)
     }
@@ -526,6 +529,8 @@ impl MetaLayer for SpringBootMetaLayer {
             context.class_captures,
             context.paired_class_captures,
             context.fidelity,
+            context.spring_field_parity,
+            context.spring_class_offsets.map(|offsets| (context.lexical_regions, offsets)),
         );
         let output = (!block.is_empty()).then(|| MetaLayerOutput {
             layer_name: self.name(),

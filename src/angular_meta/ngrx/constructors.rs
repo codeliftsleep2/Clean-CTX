@@ -25,6 +25,7 @@ pub(crate) fn collect(
     captures: &[CapturedNode],
     actions: &[ClassActionEvidence],
     calls: &[InvocationOccurrence],
+    profile: &super::factory_profile::Profile,
 ) -> Vec<ConstructorDispatch> {
     let source_hash = crate::cache::content_hash(source.as_bytes());
     let mut matches: BTreeMap<usize, BTreeMap<&str, &CapturedNode>> = BTreeMap::new();
@@ -74,7 +75,7 @@ pub(crate) fn collect(
             ))
         })
         .collect();
-    let store = super::factory_profile::store_receiver();
+    let store = profile.store_receiver();
     let imports: Vec<_> = matches
         .values()
         .filter_map(|m| {
@@ -85,7 +86,7 @@ pub(crate) fn collect(
         })
         .collect();
     let store_import = imports.len() == 1
-        && super::factory_profile::matches(
+        && profile.matches(
             &imports[0].raw_text,
             store,
             super::factory_profile::Role::StoreReceiver,
@@ -130,7 +131,7 @@ pub(crate) fn collect(
             let owner = m.get("ngrx.ctor.owner")?;
             let receiver = m.get("ngrx.ctor.receiver")?;
             let terminal = m.get("ngrx.ctor.terminal")?;
-            (terminal.raw_text == super::factory_profile::dispatch_method())
+            (terminal.raw_text == profile.dispatch_method())
                 .then_some((span(call), (span(owner), receiver.raw_text.as_str())))
         })
         .collect();
@@ -143,7 +144,7 @@ pub(crate) fn collect(
         ) else {
             continue;
         };
-        if terminal.raw_text != super::factory_profile::dispatch_method() {
+        if terminal.raw_text != profile.dispatch_method() {
             continue;
         }
         // Every syntactically direct constructor is recorded, even if authority

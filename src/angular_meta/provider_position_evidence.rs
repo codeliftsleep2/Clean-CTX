@@ -42,7 +42,12 @@ impl Token {
 }
 
 type SourceRevision<'a> = (&'a Path, &'a str);
-type Roots<'a> = HashMap<CanonicalEndpoint, (SourceRevision<'a>, &'a ExpressionFacet)>;
+type Roots<'a> = HashMap<CanonicalEndpoint, (SourceRevision<'a>, &'a ExpressionFacet, &'a str)>;
+
+struct PositionEvidence<'a> {
+    field: &'a str,
+    tokens: HashMap<Token, StrategyEvidence>,
+}
 
 #[derive(Default)]
 struct StrategyEvidence {
@@ -76,17 +81,17 @@ pub(crate) fn attach(
         else {
             continue;
         };
-        let Some(entries) = proof.get(&token) else {
+        let Some(entries) = proof.tokens.get(&token) else {
             continue;
         };
         if !entries.canonical.is_empty() {
             value["evidence"]["provider_strategies"] = json!({
-                "position": position.field(), "exhaustive": false, "entries": entries.canonical,
+                "position": proof.field, "exhaustive": false, "entries": entries.canonical,
             });
         }
         if !entries.written.is_empty() {
             value["evidence"]["written_provider_strategies"] = json!({
-                "position": position.field(), "exhaustive": false, "entries": entries.written,
+                "position": proof.field, "exhaustive": false, "entries": entries.written,
             });
         }
     }
@@ -99,20 +104,20 @@ fn collect<'a>(
     subject: &EntityRef,
     position: Position,
     roots: &mut HashMap<(&'a str, &'static str), Roots<'a>>,
-) -> Option<HashMap<Token, StrategyEvidence>> {
+) -> Option<PositionEvidence<'a>> {
     let authority = index.retained_typescript_authority(file)?;
     let actual = subject.canonical.as_ref()?;
-    let (revision, array, strict) = match subject.entity_type {
+    let (revision, array, field, strict) = match subject.entity_type {
         family @ ("Route" | "ApplicationConfig" | "ApplicationBootstrap")
             if position == Position::Ordinary =>
         {
             let catalog = roots.entry((file, family)).or_insert_with(|| match family {
-                "Route" => route_providers::registration_roots(authority)
+                "Route" => route_providers::registration_roots(authority, index.retained_angular_route_projection(file))
                     .into_iter()
-                    .filter_map(|(subject, id, array)| {
+                    .filter_map(|(subject, id, array, field)| {
                         Some((
                             subject.canonical?,
-                            ((id.source.as_path(), id.source_hash.as_str()), array),
+                            ((id.source.as_path(), id.source_hash.as_str()), array, field),
                         ))
                     })
                     .collect(),
@@ -125,7 +130,11 @@ fn collect<'a>(
                             bootstrap_inline_providers::registration_root(authority, facet, args)?;
                         Some((
                             bootstrap_references::subject(facet).canonical?,
-                            ((facet.source.as_path(), facet.source_hash.as_str()), array),
+                            (
+                                (facet.source.as_path(), facet.source_hash.as_str()),
+                                array,
+                                bootstrap_references::application_operands().providers_field,
+                            ),
                         ))
                     })
                     .collect(),
@@ -134,13 +143,17 @@ fn collect<'a>(
                     .filter_map(|(id, array)| {
                         Some((
                             owner(id, "ApplicationConfig").canonical?,
-                            ((id.source.as_path(), id.source_hash.as_str()), array),
+                            (
+                                (id.source.as_path(), id.source_hash.as_str()),
+                                array,
+                                bootstrap_references::application_operands().providers_field,
+                            ),
                         ))
                     })
                     .collect(),
             });
-            let &(revision, array) = catalog.get(actual)?;
-            (revision, array, true)
+            let &(revision, array, field) = catalog.get(actual)?;
+            (revision, array, field, true)
         }
         _ => {
             let (id, array) = provider_array_at(authority, &subject.name, position)?;
@@ -151,7 +164,7 @@ fn collect<'a>(
             {
                 return None;
             }
-            ((id.source.as_path(), id.source_hash.as_str()), array, false)
+            ((id.source.as_path(), id.source_hash.as_str()), array, position.field(), false)
         }
     };
     let mut by_token = HashMap::<Token, StrategyEvidence>::new();
@@ -221,7 +234,7 @@ fn collect<'a>(
             }
         }
     }
-    Some(by_token)
+    Some(PositionEvidence { field, tokens: by_token })
 }
 
 fn written_strategy<'a>(

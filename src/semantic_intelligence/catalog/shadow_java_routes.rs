@@ -1,5 +1,5 @@
 use super::{MemberValue, Occurrence};
-use crate::semantic_intelligence::{Refusal, reconcile_equivalent_by, select_unique};
+use crate::{layers::meta::http::select_path_alias, semantic_intelligence::Refusal};
 use std::collections::HashSet;
 
 #[cfg(test)]
@@ -22,11 +22,9 @@ fn reconcile_explicit_members<'a>(
     if values.peek().is_none() {
         return Ok(None);
     }
-    let selected = if let Some(equivalent) = equivalent_aliases {
-        reconcile_equivalent_by(values, equivalent)?
-    } else {
-        select_unique(values)?
-    };
+    let selected = select_path_alias(values, equivalent_aliases.is_some(), |left, right| {
+        equivalent_aliases.is_some_and(|equivalent| equivalent(left, right))
+    })?;
     match selected {
         MemberValue::Unprojected => Err(Refusal::MissingProof),
         _ => Ok(Some(selected)),

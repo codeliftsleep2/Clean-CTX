@@ -63,18 +63,28 @@ pub(crate) fn has_object_string_actions(source: &str, root: tree_sitter::Node<'_
     false
 }
 
-pub(crate) fn has_switch_action_type_handlers(source: &str, tree: Option<&tree_sitter::Tree>) -> bool {
+#[cfg(feature = "angular")]
+pub(crate) fn has_switch_action_type_handlers(
+    source: &str,
+    tree: Option<&tree_sitter::Tree>,
+    profile: &super::factory_profile::Profile,
+) -> bool {
     let fallback = if tree.is_none() { super::object_registration::parse(source) } else { None };
     tree.or(fallback.as_ref()).map(tree_sitter::Tree::root_node)
-        .is_some_and(|root| !root.has_error() && contains_object_action_case(root, source.as_bytes()))
+        .is_some_and(|root| has_switch_handlers(source, root, profile))
 }
 
-fn contains_object_action_case(node: tree_sitter::Node<'_>, source: &[u8]) -> bool {
+pub(crate) fn has_switch_handlers(source: &str, root: tree_sitter::Node<'_>, profile: &super::factory_profile::Profile) -> bool {
+    !root.has_error() && contains_object_action_case(root, source.as_bytes(), profile.legacy_action().discriminant)
+}
+
+fn contains_object_action_case(node: tree_sitter::Node<'_>, source: &[u8], discriminant: &str) -> bool {
     if node.kind() == "switch_statement"
         && node
             .child_by_field_name("value")
             .and_then(|value| value.utf8_text(source).ok())
-            .is_some_and(|value| value.trim_matches(['(', ')', ' ']).ends_with(".type"))
+            .and_then(|value| value.trim_matches(['(', ')', ' ']).strip_suffix(discriminant))
+            .is_some_and(|receiver| receiver.ends_with('.'))
     {
         let mut cursor = node.walk();
         if node.named_children(&mut cursor).any(|child| {
@@ -96,7 +106,7 @@ fn contains_object_action_case(node: tree_sitter::Node<'_>, source: &[u8]) -> bo
     }
     let mut cursor = node.walk();
     node.named_children(&mut cursor)
-        .any(|child| contains_object_action_case(child, source))
+        .any(|child| contains_object_action_case(child, source, discriminant))
 }
 
 #[derive(Debug, Clone)]
@@ -173,6 +183,7 @@ pub(crate) fn collect(
     canonical_path: Option<&str>,
     captures: &[CapturedNode],
     tree: Option<&tree_sitter::Tree>,
+    profile: &super::factory_profile::Profile,
 ) -> Vec<LegacyDiscriminantEvidence> {
     if captures
         .iter()
@@ -211,6 +222,7 @@ pub(crate) fn collect(
         .collect();
     let source_hash = crate::cache::content_hash(source.as_bytes());
     let mut result = BTreeMap::new();
+    let action = profile.legacy_action();
     for matched in matches.values() {
         let (
             Some(owner),
@@ -232,7 +244,6 @@ pub(crate) fn collect(
         else {
             continue;
         };
-        let action = super::factory_profile::legacy_action();
         if property.raw_text != action.discriminant {
             continue;
         }

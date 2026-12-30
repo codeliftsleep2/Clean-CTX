@@ -72,11 +72,17 @@ pub struct MetaLayerContext<'a> {
         Option<&'a crate::ir::invocation_evidence::InvocationEvidenceView<'a>>,
     #[cfg(feature = "spring_boot")]
     pub(crate) spring_applicable: Option<bool>,
+    #[cfg(feature = "spring_boot")]
+    pub(crate) spring_class_offsets: Option<&'a [usize]>,
+    #[cfg(feature = "spring_boot")]
+    pub(crate) spring_field_parity: Option<&'a crate::spring_meta::annotations::FieldParity<'a>>,
     #[cfg(feature = "angular")]
     pub(crate) typescript_tree: Option<&'a tree_sitter::Tree>,
     #[cfg(feature = "angular")]
     pub(crate) installed_angular_roles:
         Option<&'a crate::angular_meta::class_role_authority::InstalledRolePlan>,
+    #[cfg(feature = "angular")]
+    pub(crate) written_shape_witnesses_current: Option<bool>,
     #[cfg(feature = "typescript")]
     pub(crate) angular_initializers:
         Option<&'a [crate::angular_meta::inject_evidence::ClassInitializerEvidence]>,
@@ -129,10 +135,16 @@ impl<'a> MetaLayerContext<'a> {
             invocation_evidence: None,
             #[cfg(feature = "spring_boot")]
             spring_applicable: None,
+            #[cfg(feature = "spring_boot")]
+            spring_class_offsets: None,
+            #[cfg(feature = "spring_boot")]
+            spring_field_parity: None,
             #[cfg(feature = "angular")]
             typescript_tree: None,
             #[cfg(feature = "angular")]
             installed_angular_roles: None,
+            #[cfg(feature = "angular")]
+            written_shape_witnesses_current: None,
             #[cfg(feature = "typescript")]
             angular_initializers: None,
             #[cfg(feature = "typescript")]

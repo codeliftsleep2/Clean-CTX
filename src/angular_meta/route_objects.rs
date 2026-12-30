@@ -7,6 +7,8 @@ use crate::ir::typescript_resolution::declaration_facets::{
 use crate::layers::meta::canonical_endpoint::{CanonicalEndpoint, RouteOccurrence};
 #[cfg(feature = "angular")]
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+#[cfg(feature = "angular")]
+use crate::semantic_intelligence::typescript::proves_structure;
 
 #[path = "route_guard_profile.rs"]
 pub(super) mod guard_profile;
@@ -16,21 +18,21 @@ pub(super) fn contains(parent: &ExpressionFacet, child: &ExpressionFacet) -> boo
 }
 
 #[cfg(feature = "angular")]
-fn structure(authority: &TypeScriptAuthority, value: &ExpressionFacet) -> bool {
-    authority.admits_demanded_structure(&authority.source, &authority.source_hash, value)
-}
-
-#[cfg(feature = "angular")]
 fn root<'a>(authority: &'a TypeScriptAuthority, facet: &'a DeclarationFacet) -> Option<&'a DeclarationId> {
     let id = &facet.declaration;
+    if !has_array_initializer(facet) {
+        return None;
+    }
     let (package, export) = super::bootstrap_references::route_type();
     if id.source == authority.source
         && id.source_hash == authority.source_hash
         && authority.declarations.contains(id)
-        && (facet.type_annotation.is_none()
-            || super::typed_provider_root::admits(authority, facet, package, export))
     {
-        qualified_root_type(authority, facet)
+        if facet.type_annotation.is_some() {
+            super::typed_provider_root::qualified_source_type(authority, facet, package, export)
+        } else {
+            super::typed_provider_root::satisfies_type(authority, facet, package, export)
+        }
     } else {
         None
     }
@@ -40,25 +42,29 @@ fn root<'a>(authority: &'a TypeScriptAuthority, facet: &'a DeclarationFacet) -> 
 /// in the source. Qualify the native root before requesting a plan.
 #[cfg(feature = "angular")]
 pub(crate) fn has_source_route_root(authority: &TypeScriptAuthority) -> bool {
-    authority.declaration_facets.iter().any(|facet| {
-        facet.initializer.as_ref().is_some_and(|value| matches!(value.value, ExpressionValue::Array(_)))
-            && root(authority, facet).is_some()
-    })
+    authority
+        .declaration_facets
+        .iter()
+        .any(|facet| root(authority, facet).is_some())
 }
 
 pub(super) fn qualified_root(authority: &TypeScriptAuthority, facet: &DeclarationFacet) -> bool {
-    qualified_root_type(authority, facet).is_some()
+    let (package, export) = super::bootstrap_references::route_type();
+    has_array_initializer(facet) && resolve_array_root_type(authority, facet, package, export).is_some()
 }
 
-fn qualified_root_type<'a>(authority: &'a TypeScriptAuthority, facet: &'a DeclarationFacet) -> Option<&'a DeclarationId> {
-    if !facet
-        .initializer
+fn has_array_initializer(facet: &DeclarationFacet) -> bool {
+    facet.initializer
         .as_ref()
         .is_some_and(|value| matches!(value.value, ExpressionValue::Array(_)))
-    {
-        return None;
-    }
-    let (package, export) = super::bootstrap_references::route_type();
+}
+
+fn resolve_array_root_type<'a>(
+    authority: &'a TypeScriptAuthority,
+    facet: &'a DeclarationFacet,
+    package: &str,
+    export: &str,
+) -> Option<&'a DeclarationId> {
     super::typed_provider_root::qualified_type(authority, facet, package, export)
         .or_else(|| super::typed_provider_root::satisfies_type(authority, facet, package, export))
 }
@@ -73,14 +79,15 @@ fn objects<'a>(
     output: &mut Vec<RouteObject<'a>>,
 ) {
     let recipe = super::routing::fields::fields();
-    if !structure(authority, array) {
+    let origin = &root.declaration;
+    if !proves_structure(authority, origin, array) {
         return;
     }
     let ExpressionValue::Array(values) = &array.value else {
         return;
     };
     for object in values {
-        if !contains(array, object) || !structure(authority, object) {
+        if !contains(array, object) || !proves_structure(authority, origin, object) {
             continue;
         }
         let ExpressionValue::Object(fields) = &object.value else {
@@ -112,7 +119,7 @@ fn objects<'a>(
                 continue;
             }
             let Some(units) =
-                authority.demanded_string_value(&authority.source, &authority.source_hash, path)
+                authority.demanded_string_value(&origin.source, &origin.source_hash, path)
             else {
                 continue;
             };
@@ -255,6 +262,9 @@ pub(super) fn uncovered_route_slots(
     if enrolled.resolvers_enrolled {
         nominate(ROUTE_RESOLVER_SLOT, Output::RouteResolverMembership, FieldDemandKind::Mapping);
     }
+    if enrolled.providers_enrolled {
+        nominate(crate::semantic_intelligence::catalog::ROUTE_PROVIDER_SLOT, Output::RouteProviderMembership, FieldDemandKind::Ordinary);
+    }
     for role in RouteTargetRole::ALL {
         let applicable = if role == RouteTargetRole::LazyChildren { enrolled.children_enrolled } else { enrolled.components_enrolled };
         if applicable {
@@ -324,6 +334,7 @@ pub(crate) fn compile_routes(
 ) -> CompilationRoutes {
     let routes = project(authority);
     let mut result = CompilationRoutes::default();
+    let plans = route_plans(authority, installed);
     if routing_enabled {
         if needs_ownership {
             result.eager_owned = super::route_components::owned_objects(&routes);
@@ -335,7 +346,6 @@ pub(crate) fn compile_routes(
             result.resolver_owned = super::route_resolvers::owned_objects(&routes);
         }
         use crate::semantic_intelligence::catalog::RouteTargetRole;
-        let plans = route_plans(authority, installed);
         let resolver = plans.resolvers.map_or_else(Default::default, |plan| {
             super::route_resolvers::project_selected_with_plan(authority, &routes, plan)
         });
@@ -348,7 +358,9 @@ pub(crate) fn compile_routes(
             .into_iter().filter_map(|(role, plan)| Some((role, plan?))).collect();
         result.routing_edges.extend(super::route_targets::project_targets(authority, &routes, &targets));
     }
-    result.provider_edges = super::route_providers::project_selected(authority, &routes);
+    result.provider_edges = plans.providers.map_or_else(Vec::new, |plan| {
+        super::route_providers::project_selected_with_plan(authority, &routes, plan)
+    });
     result
 }
 
@@ -357,6 +369,7 @@ type RoutePlan<'a> = Option<&'a crate::semantic_intelligence::catalog::Plan<Stri
 
 #[cfg(feature = "angular")]
 struct RoutePlans<'a> {
+    providers: RoutePlan<'a>,
     guards: RoutePlan<'a>,
     resolvers: RoutePlan<'a>,
     components: RoutePlan<'a>,
@@ -370,7 +383,8 @@ fn route_plans<'a>(authority: &TypeScriptAuthority, installed: Option<&'a super:
     let resolvers = if installed.is_some_and(|routes| routes.resolvers_enrolled) { current } else { Some(super::route_resolvers::profile::plan()) };
     let components = if installed.is_some_and(|routes| routes.components_enrolled) { current } else { Some(super::route_targets::plan()) };
     let children = if installed.is_some_and(|routes| routes.children_enrolled) { current } else { Some(super::route_targets::plan()) };
-    RoutePlans { guards, resolvers, components, children }
+    let providers = if installed.is_some_and(|routes| routes.providers_enrolled) { current } else { Some(super::route_providers::plan()) };
+    RoutePlans { guards, resolvers, components, children, providers }
 }
 
 /// Admission can request one relationship family or several. Lazily share
@@ -435,6 +449,6 @@ impl<'a> RouteReplay<'a> {
     }
 
     pub(crate) fn providers(&self) -> Vec<SemanticEdge> {
-        super::route_providers::project_selected(self.authority, self.routes())
+        self.plans.providers.map_or_else(Vec::new, |plan| super::route_providers::project_selected_with_plan(self.authority, self.routes(), plan))
     }
 }

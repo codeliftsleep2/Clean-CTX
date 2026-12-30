@@ -18,12 +18,7 @@ pub(super) fn capture(
     #[cfg(not(feature = "angular"))]
     let native_diagnostic = false;
     let fields = if spring_diagnostic || native_diagnostic {
-        let syntax = crate::ir::java_field_evidence::collect(tree, captures, native_diagnostic);
-        if spring_diagnostic {
-            let owner = state.canonical_path.as_deref().unwrap_or(&state.file_id);
-            crate::spring_meta::annotations::trace_captured_fields(owner, source, &syntax.fields, captures);
-        }
-        syntax
+        crate::ir::java_field_evidence::collect(tree, captures, native_diagnostic)
     } else {
         Default::default()
     };

@@ -1,4 +1,4 @@
-use crate::angular_meta::ngrx::{direct_imports, extract_ngrx_shape};
+use crate::angular_meta::ngrx::{direct_imports, extract_ngrx_shape, factory_profile};
 use crate::compression::Fidelity;
 
 const SOURCE: &str = r#"
@@ -14,7 +14,7 @@ export class DispatchProbe {
 
 fn candidates(source: &str) -> Vec<crate::layers::meta::semantic::SemanticEdge> {
     let shape = extract_ngrx_shape(source, Fidelity::High).expect("NgRx shape");
-    direct_imports::candidates("/fixture/dispatch.component.ts", source, &shape, None, None)
+    direct_imports::candidates("/fixture/dispatch.component.ts", source, &shape, None, None, factory_profile::profile())
 }
 
 #[test]
@@ -31,11 +31,11 @@ fn direct_unaliased_named_import_produces_only_an_unresolved_workspace_carrier()
     let shape = extract_ngrx_shape(SOURCE, Fidelity::High).unwrap();
     let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(owner, SOURCE, tree.root_node());
     crate::work_observations_af_perf_002::reset();
-    let reused = direct_imports::candidates(owner, SOURCE, &shape, Some(&tree), Some(&imports));
+    let reused = direct_imports::candidates(owner, SOURCE, &shape, Some(&tree), Some(&imports), factory_profile::profile());
     assert_eq!(reused.len(), edges.len());
     assert_eq!(reused[0].object.file, edges[0].object.file);
     assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds, 0);
-    let different_owner = direct_imports::candidates("/fixture/other.component.ts", SOURCE, &shape, Some(&tree), Some(&imports));
+    let different_owner = direct_imports::candidates("/fixture/other.component.ts", SOURCE, &shape, Some(&tree), Some(&imports), factory_profile::profile());
     assert_eq!(different_owner.len(), edges.len());
     assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds, 1);
 }
@@ -54,9 +54,22 @@ fn shadow_alias_namespace_and_nonrelative_imports_refuse_local_authority() {
         SOURCE.replace("import { SET_AUDIT }", "import type { SET_AUDIT }"),
         SOURCE.replace("  send() {", "  send(SET_AUDIT: string) {"),
         SOURCE.replace("import { SET_AUDIT }", "import { type SET_AUDIT }"),
+        SOURCE.replace("type: SET_AUDIT", "type: SET_AUDIT, type: other"),
+        SOURCE.replace("type: SET_AUDIT", "type: SET_AUDIT, type"),
+        SOURCE.replace("type: SET_AUDIT", "type: SET_AUDIT, ...unknown"),
+        SOURCE.replace("type: SET_AUDIT", "type: SET_AUDIT, [key]: other"),
     ] {
         assert!(candidates(&source).is_empty(), "{source}");
     }
+}
+
+#[test]
+fn object_dispatch_uses_the_exact_discriminant_property_span() {
+    let source = SOURCE.replace("type: SET_AUDIT", "prototype: other, 'type': SET_AUDIT");
+    let edges = candidates(&source);
+    let [edge] = edges.as_slice() else { panic!("one exact action import carrier") };
+    assert_eq!(edge.object.name, "SET_AUDIT");
+    assert_eq!(edge.object.file.as_deref(), Some("./legacy.actions"));
 }
 
 #[test]
@@ -83,10 +96,10 @@ fn issue_192_ngrx_object_evidence_projects_registration_in_the_shared_walk() {
     assert_eq!(work.ngrx_object_evidence_node_visits, expected_visits);
     assert_eq!(work.typescript_value_import_index_builds, 0);
     let registrations =
-        object_registration::collect_registrations(owner, source, tree.root_node(), &imports);
+        object_registration::collect_registrations(owner, source, tree.root_node(), &imports, factory_profile::profile());
     assert_eq!(registrations.len(), 1);
     let terms =
-        object_actions::hydration_terms(owner, source, tree.root_node(), &imports, &registrations);
+        object_actions::hydration_terms(owner, source, tree.root_node(), &imports, &registrations, factory_profile::profile());
     assert_eq!(terms, ["StoreModule".to_owned(), "reducers".to_owned()]);
     assert_eq!(crate::work_observations_af_perf_002::snapshot().typescript_value_import_index_builds, 0);
 }
@@ -114,10 +127,10 @@ fn issue_192_ngrx_hydration_scans_each_canonical_map_once() {
     let tree = object_registration::parse(source).unwrap();
     let root = tree.root_node();
     let imports = crate::ir::typescript_value_import_binding::ValueImportIndex::new(owner, source, root);
-    let registrations = object_registration::collect_registrations(owner, source, root, &imports);
+    let registrations = object_registration::collect_registrations(owner, source, root, &imports, factory_profile::profile());
     assert_eq!(registrations.len(), 2);
     work::reset();
-    let terms = object_actions::hydration_terms(owner, source, root, &imports, &registrations);
+    let terms = object_actions::hydration_terms(owner, source, root, &imports, &registrations, factory_profile::profile());
     assert_eq!(terms, ["StoreModule", "auditReducer", "logReducer", "reducers"]);
     let counts = work::snapshot();
     assert_eq!(counts.ngrx_hydration_map_scans, 1);

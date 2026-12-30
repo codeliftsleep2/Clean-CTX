@@ -7,14 +7,14 @@ use crate::ir::typescript_resolution::declaration_facets::{
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
 use crate::semantic_intelligence::{
     Refusal,
-    typescript::{initializer_terminal, select_fields},
+    typescript::{immutable_boolean, select_fields},
 };
 
 #[cfg(feature = "angular")]
 pub(super) fn eligible(authority: &TypeScriptAuthority, id: &DeclarationId) -> Option<bool> {
     let facet = authority.declaration_facet(id)?;
     let (decorator, kind) = roles::unique_decorator_role(authority, facet)?;
-    eligible_decorator(authority, decorator, kind, |api| {
+    eligible_decorator(authority, id, decorator, kind, |api| {
         package_version(authority, api)
     })
 }
@@ -22,6 +22,7 @@ pub(super) fn eligible(authority: &TypeScriptAuthority, id: &DeclarationId) -> O
 #[cfg(feature = "angular")]
 pub(in crate::angular_meta) fn eligible_decorator<'a>(
     authority: &TypeScriptAuthority,
+    owner: &DeclarationId,
     decorator: &DecoratorFacet,
     kind: ClassKind,
     version: impl FnOnce(&DeclarationId) -> Option<&'a str>,
@@ -35,9 +36,9 @@ pub(in crate::angular_meta) fn eligible_decorator<'a>(
     let [argument] = decorator.arguments.as_slice() else {
         return None;
     };
-    let fields = object(authority, argument)?;
+    let fields = object(authority, owner, argument)?;
     let ([standalone], opaque) = select_fields(fields, [super::metadata_fields().standalone]);
-    eligible_with_version(authority, decorator, (standalone, opaque), version)
+    eligible_with_version(authority, owner, decorator, (standalone, opaque), version)
 }
 
 #[cfg(feature = "angular")]
@@ -50,11 +51,11 @@ pub(super) fn eligible_selection(
 ) -> Option<bool> {
     match embedded {
         Some(cache) => cache.standalone_from_fields(owner, |cache| {
-            eligible_with_version(authority, decorator, selection, |api| {
+            eligible_with_version(authority, owner, decorator, selection, |api| {
                 cache.package_version(api)
             })
         }),
-        None => eligible_with_version(authority, decorator, selection, |api| {
+        None => eligible_with_version(authority, owner, decorator, selection, |api| {
             package_version(authority, api)
         }),
     }
@@ -68,6 +69,7 @@ fn package_version<'a>(authority: &'a TypeScriptAuthority, api: &DeclarationId) 
 
 fn eligible_with_version<'a>(
     authority: &TypeScriptAuthority,
+    owner: &DeclarationId,
     decorator: &DecoratorFacet,
     (standalone, opaque): (Result<&ExpressionFacet, Refusal>, bool),
     version: impl FnOnce(&DeclarationId) -> Option<&'a str>,
@@ -78,34 +80,17 @@ fn eligible_with_version<'a>(
     }
     let recipe = super::metadata_fields();
     match standalone {
-        Ok(value) => match &initializer_terminal(authority, value)?.value {
-            ExpressionValue::Boolean(value) => Some(*value),
-            _ => None,
-        },
+        Ok(value) => {
+            let [metadata] = decorator.arguments.as_slice() else { return None };
+            immutable_boolean(authority, owner, metadata, value)
+        }
         Err(Refusal::MissingProof) => {
             let ExpressionValue::Reference(Resolution::Resolved(api)) = &decorator.callee.value
             else {
                 return None;
             };
-            stable_major(version(api)?).map(|major| major >= recipe.standalone_default_major)
+            recipe.standalone_default_major.applies(version(api)?)
         }
         _ => None,
     }
-}
-
-#[cfg(feature = "angular")]
-fn stable_major(version: &str) -> Option<u32> {
-    let mut parts = version.split('.');
-    let major = stable_version_part(parts.next()?)?;
-    stable_version_part(parts.next()?)?;
-    stable_version_part(parts.next()?)?;
-    parts.next().is_none().then_some(major)
-}
-
-#[cfg(feature = "angular")]
-fn stable_version_part(part: &str) -> Option<u32> {
-    if (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    part.parse().ok()
 }

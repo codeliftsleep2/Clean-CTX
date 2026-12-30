@@ -6,6 +6,7 @@ use crate::ir::typescript_resolution::declaration_facets::{
 };
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
+use crate::semantic_intelligence::typescript::{proves_reference, proves_structure};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Project composition from an admitted operation and a selected written
@@ -27,7 +28,7 @@ pub(crate) fn project_selected(
     let [argument] = decorator.arguments.as_slice() else {
         return result;
     };
-    let Some(fields) = object(authority, argument) else {
+    let Some((origin, fields)) = object_with_origin(authority, &owner.declaration, argument) else {
         return result;
     };
     // A declaration may appear in both declarations and exports. Its exact
@@ -67,6 +68,7 @@ pub(crate) fn project_selected(
         let mut leaves = BTreeSet::new();
         collect(
             authority,
+            origin,
             value,
             &mut BTreeSet::new(),
             &mut leaves,
@@ -131,11 +133,26 @@ pub(crate) fn project_selected(
 #[cfg(feature = "angular")]
 pub(super) fn object<'a>(
     authority: &'a TypeScriptAuthority,
+    owner: &DeclarationId,
     expression: &'a ExpressionFacet,
 ) -> Option<&'a [(String, ExpressionFacet)]> {
-    let terminal = crate::semantic_intelligence::typescript::initializer_terminal(authority, expression)?;
+    object_with_origin(authority, owner, expression).map(|(_, fields)| fields)
+}
+
+#[cfg(feature = "angular")]
+pub(super) type MetadataObject<'a> = (&'a DeclarationId, &'a [(String, ExpressionFacet)]);
+
+#[cfg(feature = "angular")]
+pub(super) fn object_with_origin<'a>(
+    authority: &'a TypeScriptAuthority,
+    owner: &DeclarationId,
+    expression: &'a ExpressionFacet,
+) -> Option<MetadataObject<'a>> {
+    let owner = &authority.declaration_facet(owner)?.declaration;
+    let (origin, terminal) = crate::semantic_intelligence::typescript::immutable_initializer(authority, owner, expression)?;
     match &terminal.value {
-        ExpressionValue::Object(fields) => Some(fields),
+        ExpressionValue::Object(fields)
+            if proves_structure(authority, origin, terminal) => Some((origin, fields)),
         _ => None,
     }
 }
@@ -143,28 +160,34 @@ pub(super) fn object<'a>(
 #[cfg(feature = "angular")]
 fn collect(
     authority: &TypeScriptAuthority,
+    origin: &DeclarationId,
     expression: &ExpressionFacet,
     active: &mut BTreeSet<DeclarationId>,
     leaves: &mut BTreeSet<DeclarationId>,
     unresolved: &mut Vec<String>,
 ) {
     match &expression.value {
-        ExpressionValue::Array(items) => {
+        ExpressionValue::Array(items) if proves_structure(authority, origin, expression) => {
             for item in items {
-                collect(authority, item, active, leaves, unresolved);
+                collect(authority, origin, item, active, leaves, unresolved);
             }
         }
-        ExpressionValue::Spread(value) => collect(authority, value, active, leaves, unresolved),
-        ExpressionValue::Reference(Resolution::Resolved(id)) => {
+        ExpressionValue::Spread(value) if proves_structure(authority, origin, expression) => collect(authority, origin, value, active, leaves, unresolved),
+        ExpressionValue::Reference(Resolution::Resolved(id)) if proves_reference(authority, origin, expression, id) => {
             if !active.insert(id.clone()) {
                 unresolved.push(format!("Cyclic composition: {}", id.name));
                 return;
             }
-            if let Some(initializer) = authority
+            if authority
                 .declaration_facet(id)
                 .and_then(|facet| facet.initializer.as_ref())
+                .is_some()
             {
-                collect(authority, initializer, active, leaves, unresolved);
+                if let Some(initializer) = crate::semantic_intelligence::typescript::declared_initializer(authority, id) {
+                    collect(authority, id, initializer, active, leaves, unresolved);
+                } else {
+                    unresolved.push(format!("Unproven composition initializer: {}", id.name));
+                }
             } else {
                 leaves.insert(id.clone());
             }
@@ -172,11 +195,12 @@ fn collect(
         }
         // Preserve the established router module factory forms, using actual
         // RouterModule package/export identity rather than written import text.
-        ExpressionValue::Call(function, _) => {
+        ExpressionValue::Call(function, _) if proves_structure(authority, origin, expression) && proves_structure(authority, origin, function) => {
             let router = crate::angular_meta::routing::fields::fields();
             if let ExpressionValue::Member(object, member) = &function.value
                 && crate::angular_meta::routing::fields::is_registration_method(member)
                 && let ExpressionValue::Reference(Resolution::Resolved(id)) = &object.value
+                && proves_reference(authority, origin, object, id)
                 && roles::public_api(authority, id, router.router_package, router.router_module)
             {
                 leaves.insert(id.clone());

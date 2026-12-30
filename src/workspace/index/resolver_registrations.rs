@@ -84,7 +84,7 @@ impl WorkspaceIndex {
                     resolver_registrations.as_ref(),
                     resolver_registration_scope == Some(true),
                     #[cfg(feature = "angular")]
-                    angular_route_projection.as_ref(),
+                    (angular_route_projection.as_ref(), true),
                 )
         } else {
             resolver_registrations.is_none()
@@ -113,6 +113,10 @@ impl WorkspaceIndex {
             .expect("inserted coverage");
         coverage.resolver_registration_admitted = false;
         coverage.resolver_registrations = resolver_registrations;
+        #[cfg(feature = "angular")]
+        {
+            coverage.angular_route_projection = angular_route_projection;
+        }
         #[cfg(feature = "typescript")]
         {
             coverage.resolver_registration_admitted = registrations_enabled

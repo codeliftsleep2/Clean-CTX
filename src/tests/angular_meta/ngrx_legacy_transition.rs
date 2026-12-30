@@ -208,7 +208,8 @@ fn ngrx_legacy_transition_compilation_identity_lifecycle() {
             &text,
             Some("/a/actions.ts"),
             &captures,
-            &state.ngrx_action_type_bindings
+            &state.ngrx_action_type_bindings,
+            crate::angular_meta::ngrx::factory_profile::profile(),
         )
         .is_empty()
     );
@@ -219,7 +220,8 @@ fn ngrx_legacy_transition_compilation_identity_lifecycle() {
             &text,
             Some("/a/actions.ts"),
             &captures,
-            &state.ngrx_action_type_bindings
+            &state.ngrx_action_type_bindings,
+            crate::angular_meta::ngrx::factory_profile::profile(),
         )
         .is_empty()
     );

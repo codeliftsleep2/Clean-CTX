@@ -311,9 +311,10 @@ fn issue_192_native_arrow_demands_are_independent_of_framework_role() {
         |_| Some(InstalledRolePlan {
             plan: None, class_enrolled: false, member_plan: None, scope: scope.clone(),
             dependencies: Vec::new(), member_dependencies: Vec::new(),
+            written_shapes: None,
             routes: Some(InstalledRouteProjection {
                 owner: owner.to_owned(), plan, guards_enrolled: false, resolvers_enrolled: false,
-                components_enrolled: true, children_enrolled: true, dependencies: vec![dependency.clone()],
+                components_enrolled: true, children_enrolled: true, providers_enrolled: false, dependencies: vec![dependency.clone()],
             }),
         }),
         #[cfg(feature = "csharp")]

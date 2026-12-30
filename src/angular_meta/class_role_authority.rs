@@ -24,16 +24,16 @@ mod embedded;
 #[cfg(feature = "angular")]
 pub(crate) use embedded::{InstalledRouteProjection, InstalledRolePlan};
 #[cfg(feature = "angular")]
-pub(crate) fn projection_digest(class: [u8; 32], member: [u8; 32], guards: [u8; 32], resolver: Option<[u8; 32]>, targets: [Option<[u8; 32]>; 2]) -> [u8; 32] {
+pub(crate) fn projection_digest(class: [u8; 32], member: [u8; 32], guards: [u8; 32], resolver: Option<[u8; 32]>, targets: [Option<[u8; 32]>; 3]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
     let targets_enrolled = targets.iter().any(Option::is_some);
-    digest.update(if targets_enrolled { b"angular-role-member-route-projection-v4" } else if resolver.is_some() { b"angular-role-member-route-projection-v3" } else { b"angular-role-member-route-projection-v2" });
+    digest.update(if targets[2].is_some() { b"angular-role-member-route-projection-v5" } else if targets_enrolled { b"angular-role-member-route-projection-v4" } else if resolver.is_some() { b"angular-role-member-route-projection-v3" } else { b"angular-role-member-route-projection-v2" });
     digest.update(class);
     digest.update(member);
     digest.update(guards);
     if targets_enrolled {
-        for revision in [resolver, targets[0], targets[1]] {
+        for revision in [resolver, targets[0], targets[1]].into_iter().chain(targets[2].map(Some)) {
             digest.update([u8::from(revision.is_some())]);
             if let Some(revision) = revision { digest.update(revision); }
         }
@@ -226,13 +226,15 @@ pub(crate) fn embedded_class_role_digest() -> [u8; 32] {
 
 #[cfg(feature = "angular")]
 pub(crate) fn embedded_role_digest() -> [u8; 32] {
-    projection_digest(
+    let base = projection_digest(
         embedded_class_role_digest(),
         super::member_authority::embedded_member_digest(),
         embedded_guard_digest(),
         None,
-        [None, None],
-    )
+        [None, None, None],
+    );
+    crate::semantic_intelligence::catalog::written_shapes::compatibility_digest(base, [false; 2], false, None)
+        .expect("embedded Angular form-shape descriptors")
 }
 
 #[cfg(feature = "angular")]

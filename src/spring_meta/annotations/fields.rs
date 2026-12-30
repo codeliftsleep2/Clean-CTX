@@ -1,7 +1,10 @@
 //! Field-level Spring annotation parsing.
 
-use super::{AnnotationKind, JvmRoleRecipe, classify_annotation, next_written_annotation};
-use crate::meta_util::borrow_call_expression;
+use super::{
+    AnnotationKind, JvmRoleRecipe, classify_annotation, next_code_annotation,
+    skip_written_whitespace, take_annotation_arguments,
+};
+use crate::semantic_intelligence::WrittenProperty;
 
 pub(crate) struct AutowiredField<'a> {
     pub(crate) name: &'a str,
@@ -15,7 +18,7 @@ pub(crate) struct FieldAnnotations<'a> {
     pub(crate) values: Vec<&'a str>,
 }
 
-pub(super) fn collect_field_annotations(body: &str) -> FieldAnnotations<'_> {
+pub(super) fn collect_field_annotations<'a>(body: &'a str, is_non_code: impl Fn(usize) -> bool) -> FieldAnnotations<'a> {
     #[cfg(test)]
     crate::work_observations_af_perf_002::update(|counts| {
         counts.spring_field_annotation_scans += 1;
@@ -24,37 +27,53 @@ pub(super) fn collect_field_annotations(body: &str) -> FieldAnnotations<'_> {
     let bytes = body.as_bytes();
     let mut cursor = 0;
 
-    while let Some(annotation) = next_written_annotation(body, &mut cursor) {
+    let mut pending: Option<[WrittenProperty<JvmRoleRecipe>; 2]> = None;
+    while let Some(annotation) = next_code_annotation(body, &mut cursor, &is_non_code) {
+        let Some(_) = take_annotation_arguments(body, &mut cursor) else { break };
         let (recipe, _) = classify_annotation(annotation);
-        let role @ (AnnotationKind::Autowired | AnnotationKind::Value) = recipe.role
-        else {
-            continue;
-        };
-
-        cursor = skip_whitespace(bytes, cursor);
-        if cursor < bytes.len() && bytes[cursor] == b'(' {
-            if let Some((consumed, _)) = borrow_call_expression(body, cursor) {
-                cursor += consumed;
-            } else {
-                continue;
-            }
+        if let Some(slot) = field_role_slot(recipe.role) {
+            pending.get_or_insert_with(Default::default)[slot].record(Some(recipe));
         }
-        cursor = skip_whitespace(bytes, cursor);
+        if pending.is_none() {
+            continue;
+        }
 
+        skip_written_whitespace(bytes, &mut cursor);
         let declaration_start = cursor;
-        while cursor < bytes.len() && !matches!(bytes[cursor], b';' | b'=' | b'\n' | b'\r') {
+        while let Some(&byte) = bytes.get(cursor) {
+            if matches!(byte, b'@' | b';' | b'=' | b'(' | b'{' | b'}') && !is_non_code(cursor) {
+                break;
+            }
             cursor += 1;
         }
-        if let Some((name, type_name)) = written_field_head(&body[declaration_start..cursor]) {
-            if role == AnnotationKind::Autowired {
-                fields.autowired.push(AutowiredField { name, type_name, recipe });
-            } else {
-                fields.values.push(name);
+        match bytes.get(cursor) {
+            Some(b'@') => continue,
+            Some(b';' | b'=') => {
+                if let Some((name, type_name)) = written_field_head(&body[declaration_start..cursor])
+                    && let Some([autowired, value]) = pending.take()
+                {
+                    if let Some(recipe) = autowired.unique() {
+                        fields.autowired.push(AutowiredField { name, type_name, recipe });
+                    }
+                    if value.unique().is_some() {
+                        fields.values.push(name);
+                    }
+                }
             }
+            _ => {}
         }
+        pending = None;
     }
 
     fields
+}
+
+fn field_role_slot(role: AnnotationKind) -> Option<usize> {
+    match role {
+        AnnotationKind::Autowired => Some(0),
+        AnnotationKind::Value => Some(1),
+        _ => None,
+    }
 }
 
 /// Compatibility presentation selection, independent of native type identity.
@@ -65,18 +84,11 @@ fn written_field_head(head: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, type_name))
 }
 
-fn skip_whitespace(bytes: &[u8], mut cursor: usize) -> usize {
-    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-        cursor += 1;
-    }
-    cursor
-}
-
 /// Observe written fields from the ordinary Java capture. Compiler identity
 /// and runtime injection binding are separate evidence.
 #[cfg(feature = "spring_boot")]
 struct CapturedField<'a> {
-    role: AnnotationKind,
+    recipe: JvmRoleRecipe,
     owner: &'a str,
     name: &'a str,
     type_name: &'a str,
@@ -92,30 +104,22 @@ fn visit_captured_fields<'a>(
     mut visit: impl FnMut(CapturedField<'a>),
 ) {
     for group in fields.chunk_by(|left, right| left.declarator == right.declarator) {
-        let mut roles = [
-            crate::semantic_intelligence::WrittenProperty::default(),
-            crate::semantic_intelligence::WrittenProperty::default(),
-        ];
+        let mut roles = [WrittenProperty::default(), WrittenProperty::default()];
         for field in group {
             let Some(name) = source.get(field.annotation_name.clone()) else { continue };
-            let slot = match classify_annotation(name).0.role {
-                AnnotationKind::Autowired => &mut roles[0],
-                AnnotationKind::Value => &mut roles[1],
-                _ => continue,
-            };
-            slot.record(Some(field));
+            let (recipe, _) = classify_annotation(name);
+            if let Some(slot) = field_role_slot(recipe.role) {
+                roles[slot].record(Some((field, recipe)));
+            }
         }
-        for (role, selected) in [AnnotationKind::Autowired, AnnotationKind::Value].into_iter()
-            .zip(roles.map(crate::semantic_intelligence::WrittenProperty::unique))
-        {
-            let Some(field) = selected else { continue };
+        for (field, recipe) in roles.into_iter().filter_map(WrittenProperty::unique) {
             let (Some(owner), Some(name), Some(type_name)) = (
                 source.get(field.owner_name.clone()),
                 source.get(field.name.clone()),
                 source.get(field.declared_type.clone()),
             ) else { continue };
             visit(CapturedField {
-                role, owner, name, type_name,
+                recipe, owner, name, type_name,
                 owner_span: field.owner.clone(), declarator_span: field.declarator.clone(),
                 annotation_span: field.annotation.clone(),
             });
@@ -127,48 +131,63 @@ fn visit_captured_fields<'a>(
 mod tests;
 
 #[cfg(feature = "spring_boot")]
-pub(crate) fn trace_captured_fields(
-    file: &str,
-    source: &str,
-    fields: &[crate::ir::java_field_evidence::JavaFieldSyntax],
-    captures: &[crate::compression::capture_pipeline::CapturedNode],
-) {
-    if tracing::enabled!(target: "clean_ctx::semantic_spring_fields", tracing::Level::TRACE) {
+pub(crate) struct FieldParity<'a> {
+    file: &'a str,
+    sites: Vec<Option<std::ops::Range<usize>>>,
+    by_class: std::collections::HashMap<std::ops::Range<usize>, Vec<CapturedField<'a>>>,
+}
+
+#[cfg(feature = "spring_boot")]
+impl<'a> FieldParity<'a> {
+    pub(crate) fn new(
+        file: &'a str,
+        source: &'a str,
+        fields: &[crate::ir::java_field_evidence::JavaFieldSyntax],
+        captures: impl Iterator<Item = &'a crate::compression::capture_pipeline::CapturedNode>,
+    ) -> Self {
         let mut by_class = std::collections::HashMap::<_, Vec<_>>::new();
         visit_captured_fields(source, fields, |field| {
             tracing::trace!(target: "clean_ctx::semantic_spring_fields",
-                file, role = ?field.role, owner = field.owner, name = field.name, ty = field.type_name,
+                file, recipe = ?field.recipe, owner = field.owner, name = field.name, ty = field.type_name,
                 owner_span = ?field.owner_span, declarator_span = ?field.declarator_span,
                 annotation_span = ?field.annotation_span, "Parser-owned Spring field operands");
             by_class.entry(field.owner_span.clone()).or_default().push(field);
         });
-        for class in captures.iter().filter(|capture| capture.name == "class.root") {
-            let span = class.start_byte..class.end_byte;
-            let Some(raw) = source.get(span.clone()) else { continue };
-            let observed = by_class.remove(&span).unwrap_or_default();
-            let written = written_field_baseline(raw);
-            if observed.is_empty() && written.autowired.is_empty() && written.values.is_empty() {
-                continue;
-            }
-            let (autowired_equal, values_equal) = compare_field_operands(&written, &observed);
-            tracing::trace!(target: "clean_ctx::semantic_spring_fields", file,
-                owner_span = ?span, autowired_equal, values_equal,
-                "Compared parser and compatibility Spring field operands");
+        let sites = captures.map(|capture| {
+            (capture.name == "class.root").then_some(capture.start_byte..capture.end_byte)
+        }).collect();
+        Self { file, sites, by_class }
+    }
+
+    pub(crate) fn compare(&self, ordinal: usize, capture: &super::capture::Capture<'_>) {
+        let Some(span) = self.sites.get(ordinal).and_then(Option::as_ref) else { return };
+        let observed = self.by_class.get(span).map_or(&[][..], Vec::as_slice);
+        let written = capture.fields();
+        if observed.is_empty() && written.autowired.is_empty() && written.values.is_empty() {
+            return;
         }
+        let (autowired_equal, values_equal) = compare_field_operands(written, observed);
+        tracing::trace!(target: "clean_ctx::semantic_spring_fields", file = self.file,
+            owner_span = ?span, autowired_equal, values_equal,
+            "Compared parser and compatibility Spring field operands");
     }
 }
 
-#[cfg(feature = "spring_boot")]
+#[cfg(all(test, feature = "spring_boot"))]
 fn written_field_baseline(class: &str) -> FieldAnnotations<'_> {
-    super::capture::written_class_body(class).map_or_else(FieldAnnotations::default, collect_field_annotations)
+    let regions = crate::meta_util::LexicalRegions::new(class);
+    super::capture::written_class_body(class, |offset| regions.contains(offset))
+        .map_or_else(FieldAnnotations::default, |(start, body)| {
+            collect_field_annotations(body, |offset| regions.contains(start + offset))
+        })
 }
 
 #[cfg(feature = "spring_boot")]
 fn compare_field_operands(written: &FieldAnnotations<'_>, observed: &[CapturedField<'_>]) -> (bool, bool) {
-    let autowired_equal = observed.iter().filter(|field| field.role == AnnotationKind::Autowired)
-        .map(|field| (field.name, field.type_name))
-        .eq(written.autowired.iter().map(|field| (field.name, field.type_name)));
-    let values_equal = observed.iter().filter(|field| field.role == AnnotationKind::Value)
+    let autowired_equal = observed.iter().filter(|field| field.recipe.role == AnnotationKind::Autowired)
+        .map(|field| (field.name, field.type_name, field.recipe))
+        .eq(written.autowired.iter().map(|field| (field.name, field.type_name, field.recipe)));
+    let values_equal = observed.iter().filter(|field| field.recipe.role == AnnotationKind::Value)
         .map(|field| field.name).eq(written.values.iter().copied());
     (autowired_equal, values_equal)
 }

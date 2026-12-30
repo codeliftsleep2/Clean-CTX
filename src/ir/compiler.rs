@@ -109,6 +109,8 @@ pub struct IRCompiler {
     pub(crate) angular_role_digest: Option<Option<[u8; 32]>>,
     #[cfg(feature = "angular")]
     pub(crate) angular_route_projection: Option<crate::angular_meta::class_role_authority::InstalledRouteProjection>,
+    #[cfg(feature = "angular")]
+    pub(crate) angular_written_projection: Option<crate::angular_meta::form_shapes::InstalledWrittenProjection>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
     pub(crate) installed_clr_roles: Option<crate::dotnet_meta::semantic::InstalledClrRolePlan>,
     #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -149,6 +151,8 @@ impl IRCompiler {
             angular_role_digest: None,
             #[cfg(feature = "angular")]
             angular_route_projection: None,
+            #[cfg(feature = "angular")]
+            angular_written_projection: None,
             #[cfg(all(feature = "angular", feature = "csharp"))]
             installed_clr_roles: None,
             #[cfg(all(feature = "angular", feature = "csharp"))]
@@ -321,6 +325,7 @@ impl IRCompiler {
                 roles.compatibility_digest()
             });
             self.angular_route_projection = ctx.installed_framework_roles.angular.as_ref().and_then(|roles| roles.routes.clone());
+            self.angular_written_projection = ctx.installed_framework_roles.angular.as_ref().and_then(|roles| roles.written_shapes.clone());
             #[cfg(feature = "csharp")]
             {
                 ctx.installed_framework_roles.clr = self.installed_clr_roles.take();

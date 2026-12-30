@@ -51,3 +51,17 @@ fn issue_192_spring_written_routes_consume_selected_endpoint_operands() {
         "/named"
     );
 }
+
+#[cfg(all(feature = "spring_boot", any(feature = "typescript", feature = "csharp")))]
+#[test]
+fn issue_192_spring_written_catalog_does_not_require_angular() {
+    use crate::spring_meta::annotations::{AnnotationKind, classify_annotation};
+
+    let (verb, endpoint) = classify_annotation("GetMapping");
+    assert_eq!(verb.role, AnnotationKind::Verb(Method::Get));
+    assert_eq!(endpoint.unwrap().method, Method::Get);
+
+    let (autowired, _) = classify_annotation("Autowired");
+    assert!(autowired.field_owner_matches(AnnotationKind::Controller));
+    assert!(autowired.field_owner_matches(AnnotationKind::RestController));
+}

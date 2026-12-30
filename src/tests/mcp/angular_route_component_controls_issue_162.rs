@@ -250,4 +250,23 @@ fn issue_192_route_provider_field_uses_compiled_membership_and_native_registrati
     assert!(matches!(registrations[0].subject.canonical, Some(CanonicalEndpoint::RouteOccurrence { .. })));
     assert!(crate::angular_meta::route_providers::project_with_plan(&native, &old).is_empty());
     assert_eq!(project(&native).len(), 1);
+
+    use crate::angular_meta::class_role_authority::InstalledRouteProjection;
+    let installed = InstalledRouteProjection {
+        owner: native.source.to_str().unwrap().to_owned(),
+        guards_enrolled: false,
+        resolvers_enrolled: false,
+        components_enrolled: false,
+        children_enrolled: false,
+        providers_enrolled: true,
+        plan: Some(std::sync::Arc::new(changed)),
+        dependencies: Vec::new(),
+    };
+    // Providers remain applicable when resolver registrations are disabled.
+    assert!(native.admits_projection_with_routes(&projection, None, false, (Some(&installed), true)));
+    assert!(!native.admits_projection_with_routes(&[], None, false, (Some(&installed), true)));
+    assert!(native.admits_projection_with_routes(&[], None, false, (Some(&installed), false)));
+    let withheld = InstalledRouteProjection { plan: None, ..installed };
+    assert!(native.admits_projection_with_routes(&[], None, false, (Some(&withheld), true)));
+    assert!(!native.admits_projection_with_routes(&projection, None, false, (Some(&withheld), true)));
 }

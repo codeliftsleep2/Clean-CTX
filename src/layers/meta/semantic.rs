@@ -43,6 +43,8 @@ impl SemanticDependency {
     }
 
     pub(crate) fn read_hash(path: &str) -> Option<String> {
+        #[cfg(test)]
+        crate::work_observations_af_perf_002::update(|counts| counts.semantic_dependency_hash_reads += 1);
         std::fs::read(path)
             .ok()
             .map(|bytes| crate::cache::content_hash(&bytes))
@@ -79,8 +81,13 @@ impl SemanticDependency {
     /// Confirm that every required revision was recorded before consulting
     /// the filesystem. Unrelated historical witnesses do not enter this check.
     #[cfg(feature = "angular")]
-    pub(crate) fn recorded_current(recorded: &[Self], required: &[Self]) -> bool {
-        if required.is_empty() {
+    pub(crate) fn recorded_current<'a, Required>(recorded: &[Self], required: Required) -> bool
+    where
+        Required: IntoIterator<Item = &'a Self>,
+        Required::IntoIter: Clone,
+    {
+        let required = required.into_iter();
+        if required.clone().next().is_none() {
             return true;
         }
         let recorded: std::collections::HashSet<_> = recorded
@@ -89,12 +96,12 @@ impl SemanticDependency {
                 (dependency.file_path.as_str(), dependency.source_hash.as_deref())
             })
             .collect();
-        required.iter().all(|dependency| {
+        required.clone().all(|dependency| {
             recorded.contains(&(
                 dependency.file_path.as_str(),
                 dependency.source_hash.as_deref(),
             ))
-        }) && Self::all_current(required)
+        }) && Self::revisions_current(required.map(Self::revision))
     }
 }
 /// A structured reference to a framework entity.

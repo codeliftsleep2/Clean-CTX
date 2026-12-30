@@ -54,6 +54,12 @@ fn angular_template_visibility_standalone_and_module_composition_reach_public_ed
 export class StandaloneHost {}
 @Component({selector:'direct-host', standalone:true, imports:[Child], template:'<visible-child></visible-child>'})
 export class DirectHost {}
+const exactImports = [Child];
+@Component({selector:'alias-host', standalone:true, imports:[...exactImports], template:'<visible-child></visible-child>'})
+export class AliasHost {}
+let mutableImports = [Child];
+@Component({selector:'mutable-host', standalone:true, imports:[...mutableImports], template:'<visible-child></visible-child>'})
+export class MutableHost {}
 @Component({selector:'module-host', template:'<visible-child></visible-child><local-child></local-child><internal-peer></internal-peer>'})
 export class ModuleHost {}
 @Component({selector:'internal-peer', template:''}) export class InternalPeer {}
@@ -93,6 +99,16 @@ export class ExcludedHost {}
         relation_edges(&reverse, "UsesDirective").len(),
         2,
         "{reverse}"
+    );
+
+    let alias = query(&state, root.path(), "Component", "AliasHost");
+    let edges = relation_edges(&alias, "UsesComponent");
+    assert_eq!(edges.len(), 1, "{alias}");
+    assert_eq!(edges[0]["object"]["name"], "Child", "{alias}");
+    let mutable = query(&state, root.path(), "Component", "MutableHost");
+    assert!(
+        relation_edges(&mutable, "UsesComponent").is_empty(),
+        "{mutable}"
     );
 
     for (owner, status, visibility) in [

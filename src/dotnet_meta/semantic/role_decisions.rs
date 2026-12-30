@@ -283,7 +283,7 @@ impl<'a> ClassRoleDecision<'a> {
                 decision.projection.get_or_init(|| {
                     #[cfg(test)]
                     crate::work_observations_af_perf_002::update(|counts| counts.csharp_property_rule_evaluations += 1);
-                    super::property_relationships::project(self, decision.property, file, plan)
+                    super::property_relationships::project(self, decision.property, plan)
                 }).as_ref()
             })
         })

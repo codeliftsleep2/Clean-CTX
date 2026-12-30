@@ -3,10 +3,13 @@ use super::canonical;
 use crate::angular_meta::{class_role_authority as roles, decorators::ClassKind};
 use crate::ir::typescript_resolution::declaration_facets::{ExpressionFacet, ExpressionValue};
 use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority};
-use crate::semantic_intelligence::{Refusal, typescript::select_fields};
+use crate::semantic_intelligence::{
+    Refusal,
+    typescript::{declared_initializer, proves_reference, proves_structure, select_fields},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
-type MetadataFields<'a> = [Result<&'a ExpressionFacet, Refusal>; 3];
+type MetadataFields<'a> = (&'a DeclarationId, [Result<&'a ExpressionFacet, Refusal>; 3]);
 
 enum MetadataSlot {
     Declarations,
@@ -148,13 +151,13 @@ impl<'a> Visibility<'a> {
             if !metadata_current(owner, argument) {
                 return None;
             }
-            let fields = canonical::object(self.authority, argument)?;
+            let (origin, fields) = canonical::object_with_origin(self.authority, owner, argument)?;
             let recipe = super::metadata_fields();
             let (slots, opaque_field) =
                 select_fields(fields, [recipe.declarations, recipe.imports, recipe.exports]);
-            (!opaque_field).then_some(slots)
+            (!opaque_field).then_some((origin, slots))
         });
-        let Some(fields) = *fields else {
+        let Some((origin, fields)) = *fields else {
             self.complete = false;
             return leaves;
         };
@@ -166,36 +169,42 @@ impl<'a> Visibility<'a> {
                 return leaves;
             }
         };
-        let mut pending = vec![(value, None, true)];
+        let mut pending = vec![(origin, value, None, true)];
         let mut active = BTreeSet::new();
         let mut done = BTreeSet::new();
         let mut complete = true;
-        while let Some((value, exit, array_required)) = pending.pop() {
+        while let Some((origin, value, exit, array_required)) = pending.pop() {
             if let Some(id) = exit {
                 active.remove(&(id, array_required));
                 done.insert((id, array_required));
                 continue;
             }
             match &value.value {
-                ExpressionValue::Array(items) => {
-                    pending.extend(items.iter().map(|item| (item, None, false)))
+                ExpressionValue::Array(items) if proves_structure(self.authority, origin, value) => {
+                    pending.extend(items.iter().map(|item| (origin, item, None, false)))
                 }
-                ExpressionValue::Spread(inner) if !array_required => {
-                    pending.push((inner, None, true))
+                ExpressionValue::Spread(inner)
+                    if !array_required && proves_structure(self.authority, origin, value) =>
+                {
+                    pending.push((origin, inner, None, true))
                 }
-                ExpressionValue::Reference(Resolution::Resolved(id)) => {
-                    if let Some(initializer) =
-                        self.facet(id).and_then(|facet| facet.initializer.as_ref())
-                    {
+                ExpressionValue::Reference(Resolution::Resolved(id))
+                    if proves_reference(self.authority, origin, value, id) =>
+                {
+                    if self.facet(id).is_some_and(|facet| facet.initializer.is_some()) {
                         if done.contains(&(id, array_required)) {
                             continue;
                         }
+                        let Some(initializer) = declared_initializer(self.authority, id) else {
+                            complete = false;
+                            continue;
+                        };
                         if !active.insert((id, array_required)) {
                             complete = false;
                             continue;
                         }
-                        pending.push((value, Some(id), array_required));
-                        pending.push((initializer, None, array_required));
+                        pending.push((origin, value, Some(id), array_required));
+                        pending.push((id, initializer, None, array_required));
                     } else if array_required {
                         complete = false;
                     } else {

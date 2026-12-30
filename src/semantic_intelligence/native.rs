@@ -58,9 +58,14 @@ pub(crate) mod typescript {
             .map(|(_, value)| value)
     }
 
-    pub(crate) use super::typescript_fields::select_fields;
+    pub(crate) use super::typescript_fields::{
+        has_unique_declaration_facet, proves_const_initializer, proves_reference, proves_structure,
+        select_fields,
+    };
     #[cfg(feature = "angular")]
-    pub(crate) use super::typescript_fields::{initializer_terminal, select_named_fields};
+    pub(crate) use super::typescript_fields::{
+        declared_initializer, immutable_boolean, immutable_initializer, select_named_fields, source_package_versions,
+    };
 
     use crate::ir::typescript_resolution::{DeclarationId, Resolution, TypeScriptAuthority, Witness};
     #[cfg(feature = "angular")]
@@ -494,13 +499,19 @@ pub(crate) mod csharp {
         Some(established.primary.claim.as_str())
     }
 
-    pub(crate) fn native_property_recipe<'a>(
+    pub(crate) fn select_native_property_argument<'a, 'evidence>(
         plan: &'a crate::semantic_intelligence::catalog::Plan<String>,
-        resolution: &CSharpResolution<CSharpTypeIdentity>,
+        property: &'evidence ResolvedProperty,
         slot: &str,
-    ) -> Option<(&'a crate::semantic_intelligence::catalog::PropertyRecipe, crate::semantic_intelligence::catalog::Resolved<'a, String>)> {
-        let established = native_type_claim(plan, resolution, slot, crate::semantic_intelligence::catalog::Output::NativePropertyGenericArgument)?;
-        Some((plan.property_recipe(&established.primary.claim)?, established))
+    ) -> Option<(QualifiedPropertyArgument<'evidence>, crate::semantic_intelligence::catalog::Resolved<'a, String>)> {
+        let established = native_type_claim(
+            plan,
+            &property.type_resolution,
+            slot,
+            crate::semantic_intelligence::catalog::Output::NativePropertyGenericArgument,
+        )?;
+        let recipe = plan.property_recipe(&established.primary.claim)?;
+        Some((property_generic_argument(property, recipe.argument)?, established))
     }
 
     fn native_type_claim<'a>(
@@ -536,7 +547,7 @@ pub(crate) mod csharp {
 
     /// Select a resolved generic argument of an exact property declaration.
     /// The native receiver and argument are independently qualified.
-    pub(crate) fn property_generic_argument(
+    fn property_generic_argument(
         property: &ResolvedProperty,
         index: usize,
     ) -> Option<QualifiedPropertyArgument<'_>> {

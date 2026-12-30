@@ -43,6 +43,15 @@ fn issue_192_written_mapping_operands_use_one_native_invocation_view() {
         ("Source".to_owned(), "Pair<Destination, int>".to_owned()),
         ("Source".to_owned(), "Destination".to_owned()),
     ]);
+    let ordinary = super::super::project_resolved_automapper_edges(&roles, evidence.source_id());
+    let has_destination = |name: &str| {
+        ordinary.iter().any(|edge| {
+            edge.relation == SemanticRelation::MapsTo && edge.object.name == name
+        })
+    };
+    assert!(has_destination("Destination"), "simple operands must agree");
+    assert!(has_destination("Pair<Destination, int"), "the written compatibility scanner stops at the first closing angle bracket");
+    assert!(!has_destination("Pair<Destination, int>"));
     assert_eq!(crate::compression::capture_pipeline::parse_count(), 0);
     assert_eq!(crate::work_observations_af_perf_002::snapshot().clr_written_invocation_owner_indexes, 1);
     let work = crate::work_observations_af_perf_002::snapshot();

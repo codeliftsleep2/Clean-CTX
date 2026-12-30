@@ -107,10 +107,7 @@ pub(crate) fn visit_written_mapping_operands(
         #[cfg(test)]
         crate::work_observations_af_perf_002::update(|counts| counts.clr_written_operand_validations += 1);
         let Some(arguments) = evidence.written_type_arguments_at(index) else { continue };
-        let operands = recipe.outputs.iter().filter_map(|output| {
-            let (span, written) = arguments.get(output.argument)?;
-            Some((output.relation, span, written))
-        }).collect();
+        let operands = recipe.project(&arguments);
         visit(WrittenMappingOperands { owner: &role.native.owner, invocation: occurrence, operands, origins, ancestry });
     }
 }

@@ -4,7 +4,7 @@ use super::{
     profile::{Profile, Role},
 };
 use crate::{
-    meta_util::{exact_delimited_body, split_top_level_borrowed},
+    meta_util::{exact_delimited_body, split_top_level_borrowed, written_object_member},
     semantic_intelligence::WrittenProperty,
 };
 use std::{borrow::Cow, collections::BTreeMap};
@@ -45,7 +45,7 @@ impl ShapeValue<'_, '_> {
                 profile,
                 node.named_children(&mut node.walk())
                     .filter_map(|property| {
-                        let key = native_property_name(property)?;
+                        let (key, _) = written_object_member(property)?;
                         static_property_name(source.get(key.byte_range())?)
                     }),
             ),
@@ -58,15 +58,6 @@ impl ShapeValue<'_, '_> {
 type SelectedProperties<'source, 'tree> =
     BTreeMap<Role, WrittenProperty<(usize, ShapeValue<'source, 'tree>)>>;
 
-fn native_property_name(property: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
-    match property.kind() {
-        "pair" => property.child_by_field_name("key"),
-        "shorthand_property_identifier" => Some(property),
-        "method_definition" => property.child_by_field_name("name"),
-        _ => None,
-    }
-}
-
 pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str, profile: &Profile) -> Vec<FormlyField> {
     array
         .named_children(&mut array.walk())
@@ -77,7 +68,7 @@ pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str, pro
                 if property.kind() == "spread_element" {
                     return None;
                 }
-                let Some(key) = native_property_name(property) else {
+                let Some((key, value)) = written_object_member(property) else {
                     continue;
                 };
                 if key.kind() == "computed_property_name" {
@@ -90,10 +81,7 @@ pub(super) fn native_field_array(array: tree_sitter::Node<'_>, source: &str, pro
                 else {
                     continue;
                 };
-                let value = (property.kind() == "pair")
-                    .then(|| property.child_by_field_name("value"))
-                    .flatten()
-                    .map(|value| (position, ShapeValue::Native(value, source)));
+                let value = value.map(|value| (position, ShapeValue::Native(value, source)));
                 selected.entry(role).or_default().record(value);
             }
             materialize_field(selected, profile)

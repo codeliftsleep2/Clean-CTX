@@ -2,7 +2,7 @@
 
 use super::{
     ConstructionKind, is_identifier,
-    profile::{Role, profile},
+    profile::{Profile, Role},
 };
 use crate::angular_meta::util::{consume_call_expression, extract_decl_name, split_top_level};
 
@@ -17,10 +17,11 @@ pub(super) struct ImportedForms {
 pub(super) fn extract_forms_imports(
     source: &str,
     lexical_regions: &crate::meta_util::LexicalRegions,
+    profile: &Profile,
 ) -> ImportedForms {
     let mut imports = ImportedForms::default();
     let mut search_from = 0usize;
-    let package = profile().module;
+    let package = profile.module.as_str();
     while let Some(relative) = source[search_from..].find(package) {
         let package_pos = search_from + relative;
         let Some(import_pos) = source[..package_pos].rfind("import") else {
@@ -39,7 +40,7 @@ pub(super) fn extract_forms_imports(
         if let (Some(open), Some(close)) = (prefix.find('{'), prefix.rfind('}')) {
             if close > open {
                 for item in split_top_level(&prefix[open + 1..close], ',') {
-                    collect_import(&item, &mut imports);
+                    collect_import(&item, &mut imports, profile);
                 }
             }
         }
@@ -48,7 +49,7 @@ pub(super) fn extract_forms_imports(
     imports
 }
 
-fn collect_import(item: &str, imports: &mut ImportedForms) {
+fn collect_import(item: &str, imports: &mut ImportedForms, profile: &Profile) {
     let words: Vec<&str> = item.split_whitespace().collect();
     let Some(imported) = words.first().copied() else {
         return;
@@ -58,7 +59,7 @@ fn collect_import(item: &str, imports: &mut ImportedForms) {
     } else {
         imported
     };
-    match profile().role(imported) {
+    match profile.role(imported) {
         Some(Role::Builder { written: true }) => push_unique(&mut imports.builders, local),
         Some(Role::Constructor {
             shape: ConstructionKind::Group,

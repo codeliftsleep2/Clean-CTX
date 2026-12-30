@@ -6,7 +6,7 @@
 // reparsing. Field-level declarations are delegated to `annotations::fields`.
 
 use crate::compression::Fidelity;
-use crate::layers::meta::http::{EndpointRecipe, Method};
+use crate::layers::meta::http::{EndpointRecipe, Method, is_path_member};
 use crate::semantic_intelligence::compile_reference_rows;
 use crate::meta_util::{borrow_call_expression, split_top_level_borrowed};
 use crate::spring_meta::markers::{
@@ -23,7 +23,7 @@ pub(crate) use recipe::{JvmProjection, JvmRoleRecipe};
 pub(crate) use capture::Capture;
 use fields::{FieldAnnotations, collect_field_annotations};
 #[cfg(feature = "spring_boot")]
-pub(crate) use fields::trace_captured_fields;
+pub(crate) use fields::FieldParity;
 
 /// Result of [`extract_annotations`]: the Φ marker lines.
 pub struct AnnotationsResult {
@@ -124,26 +124,12 @@ pub(crate) enum AnnotationKind {
     Other,
 }
 
-pub(crate) fn collect_annotations(head: &str) -> Vec<Annotation<'_>> {
+pub(crate) fn collect_annotations<'a>(head: &'a str, is_non_code: impl Fn(usize) -> bool) -> Vec<Annotation<'a>> {
     let mut annotations = Vec::new();
-    let bytes = head.as_bytes();
-    let len = bytes.len();
     let mut i = 0;
-
-    while let Some(name) = next_written_annotation(head, &mut i) {
+    while let Some(name) = next_code_annotation(head, &mut i, &is_non_code) {
+        let Some(arg) = take_annotation_arguments(head, &mut i) else { break };
         let (recipe, endpoint) = classify_annotation(name);
-        while i < len && (bytes[i] == b' ' || bytes[i] == b'\t' || bytes[i] == b'\n') {
-            i += 1;
-        }
-        let mut arg = "";
-        if i < len && bytes[i] == b'(' {
-            if let Some((consumed, arg_str)) = borrow_call_expression(head, i) {
-                i += consumed;
-                arg = arg_str;
-            } else {
-                i += 1;
-            }
-        }
         annotations.push(Annotation {
             arg,
             recipe,
@@ -196,30 +182,59 @@ fn next_written_annotation<'a>(source: &'a str, cursor: &mut usize) -> Option<&'
     None
 }
 
-fn classify_annotation(name: &str) -> (JvmRoleRecipe, Option<&'static EndpointRecipe>) {
+fn next_code_annotation<'a>(source: &'a str, cursor: &mut usize, is_non_code: &impl Fn(usize) -> bool) -> Option<&'a str> {
+    while let Some(name) = next_written_annotation(source, cursor) {
+        if !is_non_code(*cursor - name.len() - 1) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Advance over exactly one annotation operand list, including nested operands.
+fn take_annotation_arguments<'a>(source: &'a str, cursor: &mut usize) -> Option<&'a str> {
+    skip_written_whitespace(source.as_bytes(), cursor);
+    if source.as_bytes().get(*cursor) != Some(&b'(') {
+        return Some("");
+    }
+    let (length, arguments) = borrow_call_expression(source, *cursor)?;
+    *cursor += length;
+    Some(arguments)
+}
+
+fn skip_written_whitespace(bytes: &[u8], cursor: &mut usize) {
+    while bytes.get(*cursor).is_some_and(u8::is_ascii_whitespace) {
+        *cursor += 1;
+    }
+}
+
+type WrittenRecipe = (JvmRoleRecipe, Option<&'static EndpointRecipe>);
+const UNKNOWN_ANNOTATION: WrittenRecipe = (JvmRoleRecipe { role: AnnotationKind::Other, projection: None }, None);
+
+fn classify_annotation(name: &str) -> WrittenRecipe {
     let terminal = name.rsplit('.').next().unwrap_or(name);
     annotation_profile().get(terminal).filter(|row| {
         name == terminal || row.native.as_ref().is_some_and(|native| native.annotation == name)
             || row.http_annotation == Some(name)
-    }).map_or(
-        (JvmRoleRecipe { role: AnnotationKind::Other, projection: None }, None),
-        |row| {
-            #[cfg(all(feature = "angular", feature = "spring_boot"))]
-            if row.native.is_some() {
-                return (native_profile::written_role(terminal)
-                    .unwrap_or(JvmRoleRecipe { role: AnnotationKind::Other, projection: None }), None);
-            }
-            #[cfg(all(feature = "angular", feature = "spring_boot"))]
-            if row.http_annotation.is_some() && matches!(row.kind, AnnotationKind::Verb(_)) {
-                let endpoint = native_profile::written_http_recipe(terminal);
-                return (JvmRoleRecipe {
-                    role: endpoint.map_or(AnnotationKind::Other, |recipe| AnnotationKind::Verb(recipe.method)),
-                    projection: None,
-                }, endpoint);
-            }
-            (JvmRoleRecipe { role: row.kind, projection: row.native.as_ref().and_then(|native| native.projection) }, None)
-        },
-    )
+    }).map_or(UNKNOWN_ANNOTATION, |row| *row.recipe.get_or_init(|| compile_written_recipe(row)))
+}
+
+fn compile_written_recipe(row: &WrittenAnnotation<'_>) -> WrittenRecipe {
+    #[cfg(all(feature = "spring_boot", any(feature = "typescript", feature = "csharp")))]
+    if let Some(native) = row.native.as_ref() {
+        return native_profile::written_role(native).map_or(UNKNOWN_ANNOTATION, |recipe| (recipe, None));
+    }
+    #[cfg(all(feature = "spring_boot", any(feature = "typescript", feature = "csharp")))]
+    if let Some(annotation) = row.http_annotation
+        && matches!(row.kind, AnnotationKind::Verb(_))
+    {
+        let endpoint = native_profile::written_http_recipe(annotation);
+        return (JvmRoleRecipe {
+            role: endpoint.map_or(AnnotationKind::Other, |recipe| AnnotationKind::Verb(recipe.method)),
+            projection: None,
+        }, endpoint);
+    }
+    (row.role_recipe(), None)
 }
 
 pub(super) fn annotation_patterns(strong: bool) -> impl Iterator<Item = &'static str> {
@@ -237,6 +252,17 @@ struct WrittenAnnotation<'a> {
     #[serde(borrow)]
     native: Option<NativeAnnotation<'a>>,
     http_annotation: Option<&'a str>,
+    #[serde(skip)]
+    recipe: std::sync::OnceLock<WrittenRecipe>,
+}
+
+impl WrittenAnnotation<'_> {
+    fn role_recipe(&self) -> JvmRoleRecipe {
+        JvmRoleRecipe {
+            role: self.kind,
+            projection: self.native.as_ref().and_then(|native| native.projection),
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -305,7 +331,7 @@ fn written_profile() -> &'static WrittenProfile {
                 if let Some(native) = &row.native
                     && (native.artifact.is_empty()
                         || native.annotation.rsplit('.').next() != Some(name)
-                        || !(JvmRoleRecipe { role: row.kind, projection: native.projection }).valid_for(native.target))
+                        || !row.role_recipe().valid_for(native.target))
                 {
                     return None;
                 }
@@ -326,7 +352,7 @@ fn written_profile() -> &'static WrittenProfile {
     })
 }
 
-#[cfg(all(feature = "angular", feature = "spring_boot"))]
+#[cfg(all(feature = "spring_boot", any(feature = "typescript", feature = "csharp")))]
 #[path = "annotations/native_profile.rs"]
 mod native_profile;
 #[cfg(all(feature = "angular", feature = "spring_boot"))]
@@ -367,10 +393,7 @@ fn decode_verb_mappings(method: Method, arguments: &str, endpoint: Option<&Endpo
         });
     };
     if let Some(path) = mapping_literal(arguments)
-        && route_operands::accepts_shorthand(endpoint.map_or(
-            written_route_operands().path.as_slice(),
-            |recipe| recipe.path_members.as_slice(),
-        ))
+        && route_operands::accepts_shorthand(route_operands::path_members(endpoint))
     {
         push_mapping(path);
     }
@@ -396,11 +419,11 @@ fn visit_mapping_fields<'a>(arguments: &'a str, endpoint: Option<&EndpointRecipe
         return;
     };
     let operands = written_route_operands();
-    let paths = endpoint.map_or(operands.path.as_slice(), |recipe| recipe.path_members.as_slice());
+    let paths = route_operands::path_members(endpoint);
     for part in split_top_level_borrowed(body, ',') {
         let Some((key, value)) = part.trim().split_once(':') else { continue };
         let key = key.trim();
-        let operand = if paths.binary_search_by(|name| name.as_str().cmp(key)).is_ok() {
+        let operand = if is_path_member(paths, key) {
             MappingOperand::Path
         } else if key == operands.method {
             MappingOperand::Method
@@ -422,7 +445,7 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
     if let Some(mappings) = route_operands::java_mappings(arguments, None, None) {
         return mappings;
     }
-    let mut path = route_operands::accepts_shorthand(&written_route_operands().path)
+    let mut path = route_operands::accepts_shorthand(route_operands::path_members(None))
         .then(|| mapping_literal(arguments))
         .flatten();
     let mut method = None;
@@ -440,6 +463,7 @@ fn parse_request_mappings(arguments: &str) -> Vec<RequestMappingMapping> {
 
 fn visit_method_annotations<'a>(
     body: &'a str,
+    is_non_code: impl Fn(usize) -> bool,
     mut visit: impl FnMut(&'a str, JvmRoleRecipe, Option<&'static EndpointRecipe>, &'a str),
 ) {
     #[cfg(test)]
@@ -449,72 +473,44 @@ fn visit_method_annotations<'a>(
     });
     let bytes = body.as_bytes();
     let len = bytes.len();
-    let mut i = 0;
-
-    while let Some(name) = next_written_annotation(body, &mut i) {
+    let mut cursor = 0;
+    let mut pending = Vec::new();
+    while let Some(name) = next_code_annotation(body, &mut cursor, &is_non_code) {
         let (recipe, endpoint) = classify_annotation(name);
-        if recipe.projects_bean() || matches!(recipe.role, AnnotationKind::Verb(_) | AnnotationKind::RequestMapping) {
-            // Extract annotation arguments
-            let mut arg = "";
-            if i < len && bytes[i] == b'(' {
-                if let Some((consumed, arg_str)) = borrow_call_expression(body, i) {
-                    arg = arg_str;
-                    i += consumed;
-                } else {
-                    i += 1;
-                }
-            }
+        let relevant = recipe.projects_bean()
+            || matches!(recipe.role, AnnotationKind::Verb(_) | AnnotationKind::RequestMapping);
+        let Some(arguments) = take_annotation_arguments(body, &mut cursor) else { break };
+        if relevant {
+            pending.push((recipe, endpoint, arguments));
+        }
+        if pending.is_empty() {
+            continue;
+        }
 
-            // Scan forward to find method parameter list '('
-            // Skip everything until we hit '(' or ';' or '{'
-            while i < len {
-                match bytes[i] {
-                    b' ' | b'\t' | b'\n' | b'\r' => {
-                        i += 1;
-                    }
-                    b'"' | b'\'' => {
-                        let quote = bytes[i];
-                        i += 1;
-                        while i < len && bytes[i] != quote {
-                            if bytes[i] == b'\\' && i + 1 < len {
-                                i += 2;
-                            } else {
-                                i += 1;
-                            }
+        while cursor < len {
+            match bytes[cursor] {
+                // Continue the same declaration's annotation stack.
+                b'@' if !is_non_code(cursor) => break,
+                b'(' if !is_non_code(cursor) => {
+                    let head = body[..cursor].trim_end();
+                    let name = head.rsplit(|ch: char| {
+                        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$'))
+                    }).next().unwrap_or_default();
+                    for (recipe, endpoint, arguments) in pending.drain(..) {
+                        if !name.is_empty() {
+                            visit(name, recipe, endpoint, arguments);
                         }
-                        i += 1;
                     }
-                    b'(' => {
-                        // Found method params, backtrack to get method name
-                        let mut j = i;
-                        // Skip whitespace before '('
-                        while j > 0 && (bytes[j - 1] == b' ' || bytes[j - 1] == b'\t') {
-                            j -= 1;
-                        }
-                        // Find start of identifier
-                        let name_end = j;
-                        while j > 0
-                            && (bytes[j - 1].is_ascii_alphanumeric()
-                                || bytes[j - 1] == b'_'
-                                || bytes[j - 1] == b'$')
-                        {
-                            j -= 1;
-                        }
-                        let method_name = body[j..name_end].trim();
-                        if !method_name.is_empty() {
-                            visit(method_name, recipe, endpoint, arg);
-                        }
-                        break;
-                    }
-                    b';' | b'{' => {
-                        // End of annotation/method signature without finding method name
-                        break;
-                    }
-                    _ => {
-                        // Skip other characters (identifiers, <, >, etc.)
-                        i += 1;
-                    }
+                    cursor += 1;
+                    break;
                 }
+                // A field initializer or type body cannot own a method role.
+                b'=' | b';' | b'{' | b'}' if !is_non_code(cursor) => {
+                    pending.clear();
+                    cursor += 1;
+                    break;
+                }
+                _ => cursor += 1,
             }
         }
     }
@@ -528,14 +524,10 @@ fn visit_method_annotations<'a>(
 
 /// Find the byte offset of the `{` that opens the class body, not any `{`
 /// inside an annotation object literal. Scans from the type declaration keyword
-/// forward, tracking brace depth so that `@RequestMapping({...})` braces
-/// are skipped.
+/// forward, ignoring braces in comments and literals.
 ///
 /// Supports all type keywords: class, interface, enum, record, struct.
-/// The brace-depth + string-literal scan delegates to the shared
-/// `meta_util::find_first_top_level` primitive (Round-8 structural audit)
-/// — no hand-rolled scanner remains in this file.
-pub(crate) fn find_class_body_open(raw: &str) -> Option<usize> {
+fn find_class_body_open(raw: &str, is_non_code: &impl Fn(usize) -> bool) -> Option<usize> {
     const TYPE_KW: &[(&str, usize)] = &[
         ("class ", 6),
         ("interface ", 10),
@@ -543,21 +535,24 @@ pub(crate) fn find_class_body_open(raw: &str) -> Option<usize> {
         ("record ", 7),
         ("struct ", 7),
     ];
-    for (kw, kw_len) in TYPE_KW {
-        if let Some(pos) = raw.find(kw) {
-            return crate::meta_util::find_first_top_level(raw, '{', pos + kw_len);
+    for &(kw, kw_len) in TYPE_KW {
+        if let Some((pos, _)) = raw.match_indices(kw).find(|(pos, _)| !is_non_code(*pos)) {
+            return raw[pos + kw_len..].match_indices('{')
+                .map(|(offset, _)| pos + kw_len + offset)
+                .find(|&offset| !is_non_code(offset));
         }
     }
     None
 }
 
-pub(crate) fn written_class_head(raw: &str) -> Option<(&str, Option<&str>)> {
+fn written_class_head<'a>(raw: &'a str, is_non_code: &impl Fn(usize) -> bool) -> Option<(&'a str, Option<&'a str>)> {
     let mut annotation_head = None;
     for (keyword, delimiter) in [("class ", '<'), ("interface ", '<'), ("record ", '(')] {
-        let Some((head, after)) = raw.split_once(keyword) else {
+        let Some((start, _)) = raw.match_indices(keyword).find(|(start, _)| !is_non_code(*start)) else {
             continue;
         };
-        let head = *annotation_head.get_or_insert(head);
+        let after = &raw[start + keyword.len()..];
+        let head = *annotation_head.get_or_insert(&raw[..start]);
         let trimmed = after.trim_start();
         let end = trimmed
             .find(|c: char| c.is_whitespace() || c == delimiter || c == '{' || c == ',')
@@ -567,7 +562,7 @@ pub(crate) fn written_class_head(raw: &str) -> Option<(&str, Option<&str>)> {
             return Some((head, Some(name)));
         }
     }
-    annotation_head.or_else(|| raw.split_once('{').map(|(head, _)| head))
+    annotation_head.or_else(|| raw.match_indices('{').find(|(start, _)| !is_non_code(*start)).map(|(start, _)| &raw[..start]))
         .map(|head| (head, None))
 }
 

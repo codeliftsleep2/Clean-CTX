@@ -33,7 +33,7 @@ pub(crate) mod direct_imports;
 pub(crate) mod discriminants;
 mod extract;
 mod extract_selectors;
-mod factory_profile;
+pub(crate) mod factory_profile;
 #[cfg(test)]
 mod extraction_metrics;
 #[cfg(feature = "typescript")]
@@ -68,8 +68,10 @@ pub(crate) mod type_binding;
 // (`crate::angular_meta::ngrx::extract_ngrx_shape`) is unchanged by the split.
 pub use extract::extract_ngrx_shape;
 pub(crate) use extract::extract_ngrx_shape_with_regions;
-#[cfg(feature = "angular")]
+#[cfg(all(test, feature = "angular"))]
 pub(crate) use extract::extract_ngrx_shape_with_sites;
+#[cfg(feature = "angular")]
+pub(crate) use extract::extract_ngrx_shape_with_profile;
 #[cfg(all(test, feature = "angular"))]
 pub(crate) use extraction_metrics::{extraction_count, reset_extraction_count};
 

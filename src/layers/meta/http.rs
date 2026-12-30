@@ -98,6 +98,27 @@ pub(crate) fn normalize_path_members(members: &mut [String]) -> Option<()> {
         .then_some(())
 }
 
+/// Query the normalized path-member set used by compiled endpoint recipes.
+pub(crate) fn is_path_member(members: &[String], name: &str) -> bool {
+    members
+        .binary_search_by(|member| member.as_str().cmp(name))
+        .is_ok()
+}
+
+/// Select a written path claim under the recipe's alias policy. The adapter
+/// supplies equivalence for its own evidence representation.
+pub(crate) fn select_path_alias<T>(
+    candidates: impl Iterator<Item = T>,
+    allow_equal_aliases: bool,
+    equivalent: impl Fn(&T, &T) -> bool,
+) -> Result<T, crate::semantic_intelligence::Refusal> {
+    if allow_equal_aliases {
+        crate::semantic_intelligence::reconcile_equivalent_by(candidates, equivalent)
+    } else {
+        crate::semantic_intelligence::select_unique(candidates)
+    }
+}
+
 #[derive(
     Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]

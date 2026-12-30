@@ -5,7 +5,7 @@
   {"name":"createFeatureSelector","module":"@ngrx/store","role":"selector"},
   {"name":"createReducer","module":"@ngrx/store","role":"reducer","written":"call","detect_call":true},
   {"name":"createFeature","module":"@ngrx/store","role":"feature","written":"object_call","detect_call":true,"feature_name_property":"name"},
-  {"name":"createEffect","module":"@ngrx/effects","role":"effect","written":"assigned_call","detect_call":true,"effect_options":{"dispatch":"dispatch_enabled","functional":"boolean","useEffectsErrorHandler":"boolean"}},
+  {"name":"createEffect","module":"@ngrx/effects","role":"effect","written":"assigned_call","detect_call":true,"effect_options":{"dispatch":"dispatch_enabled","functional":"boolean","useEffectsErrorHandler":"boolean"},"effect_chain":{"service_operators":["switchMap","mergeMap","concatMap","exhaustMap"],"error_operator":"catchError","error_wrapper":"of"}},
   {"name":"createEntityAdapter","module":"@ngrx/entity","role":"entity_adapter","written":"assigned_generic","detect_call":true,"entity_options":{"select_id":"selectId:","sort_comparer":"sortComparer:","selectors":["selectAll","selectEntities","selectIds","selectTotal"]}},
   {"name":"EntityCollectionServiceBase","module":"@ngrx/data","role":"entity_collection","written":"generic"},
   {"name":"ofType","module":"@ngrx/effects","role":"effect_action_filter","written":"call"},

@@ -22,9 +22,9 @@
 /// Increment marker and semantic generations independently when identical
 /// Spring inputs change that producer's durable markers or semantic edges.
 #[cfg(feature = "spring_boot")]
-pub(crate) const MARKER_PRODUCER_GENERATION: u32 = 2;
+pub(crate) const MARKER_PRODUCER_GENERATION: u32 = 3;
 #[cfg(feature = "spring_boot")]
-pub(crate) const SEMANTIC_PRODUCER_GENERATION: u32 = 2;
+pub(crate) const SEMANTIC_PRODUCER_GENERATION: u32 = 3;
 
 pub(crate) mod annotations;
 pub(crate) mod detect;
@@ -50,6 +50,8 @@ pub(crate) fn evaluate_captures(
     marker_captures: &[String],
     semantic_captures: &[(String, String)],
     fidelity: Fidelity,
+    field_parity: Option<&annotations::FieldParity<'_>>,
+    source_regions: Option<(&crate::meta_util::LexicalRegions, &[usize])>,
 ) -> (MetaBlock, Vec<crate::layers::meta::semantic::SemanticEdge>) {
     let mut block = MetaBlock::default();
     let mut edges = Vec::new();
@@ -57,10 +59,14 @@ pub(crate) fn evaluate_captures(
         .iter()
         .eq(semantic_captures.iter().map(|(_, text)| text))
     {
-        for capture in marker_captures
-            .iter()
-            .filter_map(|text| annotations::Capture::new(text))
-        {
+        for (ordinal, text) in marker_captures.iter().enumerate() {
+            let regions = source_regions.and_then(|(regions, offsets)| {
+                offsets.get(ordinal).copied().map(|start| (regions, start))
+            });
+            let Some(capture) = annotations::Capture::with_source_regions(text, regions) else { continue };
+            if let Some(parity) = field_parity {
+                parity.compare(ordinal, &capture);
+            }
             if let Some(result) = annotations::project_annotations(&capture, fidelity) {
                 block.lines.extend(result.lines);
             }

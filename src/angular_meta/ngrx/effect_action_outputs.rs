@@ -1,5 +1,5 @@
 //! Written direct RxJS map returns within an exact NgRx effect initializer.
-use super::super::factory_profile::{self, EffectOption, Role};
+use super::super::factory_profile::{EffectOption, Profile, Role};
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_value_import_binding::ValueImportIndex;
 use crate::layers::meta::semantic::{EntityRef, SemanticEdge, SemanticRelation};
@@ -12,6 +12,7 @@ pub(super) fn project(
     root: Node<'_>,
     imports: &ValueImportIndex<'_, '_>,
     local_actions: &[String],
+    profile: &Profile,
 ) -> Vec<SemanticEdge> {
     let mut effects = BTreeMap::new();
     let mut pending = vec![root];
@@ -26,7 +27,7 @@ pub(super) fn project(
         if !is_source_owned(node, root) {
             continue;
         }
-        if let Some((owner, operators)) = effect_pipe(source, imports, node) {
+        if let Some((owner, operators)) = effect_pipe(source, imports, node, profile) {
             effects
                 .entry(owner)
                 .and_modify(|entry| *entry = None)
@@ -39,7 +40,7 @@ pub(super) fn project(
             continue;
         };
         for operator in operators.named_children(&mut operators.walk()) {
-            let Some(callee) = returned_action(imports, operator) else {
+            let Some(callee) = returned_action(imports, operator, profile) else {
                 continue;
             };
             let Some((action, layer)) = target(file, source, root, imports, callee, local_actions)
@@ -89,6 +90,7 @@ fn effect_pipe<'tree, 'source>(
     source: &'source str,
     imports: &ValueImportIndex<'_, '_>,
     declaration: Node<'tree>,
+    profile: &Profile,
 ) -> Option<(&'source str, Node<'tree>)> {
     let owner = declaration.child_by_field_name("name")?;
     if !matches!(owner.kind(), "property_identifier" | "identifier") {
@@ -96,12 +98,13 @@ fn effect_pipe<'tree, 'source>(
     }
     let effect = declaration.child_by_field_name("value")?;
     let (callee, arguments) = call(effect)?;
-    let (factory, _) = super::super::selector_declarations::factory_import(
+    let (factory, _) = super::super::selector_declarations::factory_import_with_profile(
         imports,
         callee,
-        super::super::factory_profile::Role::Effect,
+        Role::Effect,
+        profile,
     )?;
-    let callback = effect_callback(arguments, source, factory)?;
+    let callback = effect_callback(arguments, source, factory, profile)?;
     let (pipe, operators) = call(arrow_body(callback)?)?;
     let member = pipe.child_by_field_name("property")?;
     (pipe.kind() == "member_expression"
@@ -113,9 +116,10 @@ fn effect_pipe<'tree, 'source>(
 fn returned_action<'tree>(
     imports: &ValueImportIndex<'_, '_>,
     operator: Node<'tree>,
+    profile: &Profile,
 ) -> Option<Node<'tree>> {
     let (callee, arguments) = call(operator)?;
-    if !has_import_role(imports, callee, Role::EffectOutputTransform) {
+    if !has_import_role(imports, callee, Role::EffectOutputTransform, profile) {
         return None;
     }
     let (action, _) = call(arrow_body(single_argument(arguments)?)?)?;
@@ -187,16 +191,17 @@ pub(super) fn has_import_role(
     imports: &ValueImportIndex<'_, '_>,
     callee: Node<'_>,
     role: Role,
+    profile: &Profile,
 ) -> bool {
     let Some(reference) = span(callee) else {
         return false;
     };
     imports
         .bind_callee(reference, callee.kind() == "member_expression")
-        .is_some_and(|(module, imported)| factory_profile::matches(module, imported, role))
+        .is_some_and(|(module, imported)| profile.matches(module, imported, role))
 }
 
-fn effect_callback<'tree>(arguments: Node<'tree>, source: &str, factory: &str) -> Option<Node<'tree>> {
+fn effect_callback<'tree>(arguments: Node<'tree>, source: &str, factory: &str, profile: &Profile) -> Option<Node<'tree>> {
     let mut cursor = arguments.walk();
     let mut entries = arguments
         .named_children(&mut cursor)
@@ -215,7 +220,7 @@ fn effect_callback<'tree>(arguments: Node<'tree>, source: &str, factory: &str) -
             let value = option.child_by_field_name("value")?;
             let key = key.utf8_text(source.as_bytes()).ok()?;
             if !keys.insert(key)
-                || !match factory_profile::effect_option(factory, key) {
+                || !match profile.effect_option(factory, key) {
                     Some(EffectOption::DispatchEnabled) => value.kind() == "true",
                     Some(EffectOption::Boolean) => matches!(value.kind(), "true" | "false"),
                     None => false,

@@ -162,6 +162,7 @@ pub(super) fn metadata_relationships(
     owner: &str,
     revision: &str,
     syntax: &crate::ir::java_field_evidence::JavaMetadataSyntax,
+    fidelity: crate::compression::Fidelity,
     mut emit: impl FnMut(crate::layers::meta::semantic::SemanticEdge, &[&NativeRole<'_>]),
 ) {
     use super::TypeOwner;
@@ -300,6 +301,9 @@ pub(super) fn metadata_relationships(
             }
             _ => {}
         }
+    }
+    if !crate::spring_meta::semantic::includes_autowired(fidelity) {
+        return;
     }
     let mut written_fields = None;
     let mut field_owners = std::collections::HashMap::new();

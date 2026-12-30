@@ -16,6 +16,14 @@ fn decode_claim(claim: &str) -> Option<String> {
 #[path = "catalog_clr_roles.rs"]
 mod clr_roles;
 
+#[cfg(feature = "typescript")]
+#[path = "catalog_form_shapes.rs"]
+mod form_shapes;
+
+#[cfg(feature = "angular")]
+#[path = "catalog_ngrx_release.rs"]
+mod ngrx_release;
+
 #[test]
 fn semantic_catalog_member_projection_validates_ordered_relationship_claims() {
     use crate::layers::meta::semantic::MemberRelationship::{Input, Output as OutputField};

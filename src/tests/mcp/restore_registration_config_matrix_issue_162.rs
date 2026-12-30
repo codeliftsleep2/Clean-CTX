@@ -71,6 +71,8 @@ fn issue_162_restore_registration_config_preservation_matrix() {
             loaded.fidelity,
             &config,
             authority,
+            #[cfg(feature = "angular")]
+            None,
         );
         assert_eq!(native_scope, native && enabled);
         assert_eq!(loaded.authority.resolver_registration_scope, None);

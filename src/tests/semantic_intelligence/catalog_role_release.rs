@@ -105,6 +105,7 @@ fn semantic_catalog_member_release_reuses_native_export_proof() {
                 dependencies: Vec::new(),
                 member_dependencies: vec![dependency.clone()],
                 routes: None,
+                written_shapes: None,
             }),
             #[cfg(feature = "csharp")]
             |_| None,

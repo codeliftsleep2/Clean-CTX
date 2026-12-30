@@ -49,7 +49,8 @@ pub(super) fn has_written_dbcontext(class_source: &str) -> bool {
 /// Extract relationships after a structured caller has independently proven
 /// that this exact class is an EF Core DbContext.
 #[cfg(any(feature = "csharp", test))]
-pub(crate) fn authorized_entity_edges(owner: &str, class_source: &str) -> Vec<SemanticEdge> {
+pub(crate) fn authorized_entity_edges(owner: &str, file: &str, class_source: &str) -> Vec<SemanticEdge> {
+    let owner = EntityRef::new("dotnet", "DbContext", owner).with_file(file.to_owned());
     entity_edges(owner, &extract_dbsets(class_source))
 }
 
@@ -98,13 +99,12 @@ fn project_efcore(
         MetaBlock::default()
     };
     let semantic_edges = relationship_owner
-        .map(|owner| entity_edges(owner, &dbsets))
+        .map(|owner| entity_edges(EntityRef::new("dotnet", "DbContext", owner), &dbsets))
         .unwrap_or_default();
     Some(EfCoreAnalysis { block, semantic_edges })
 }
 
-fn entity_edges(owner: &str, dbsets: &[(&str, &str)]) -> Vec<SemanticEdge> {
-    let dbcontext = EntityRef::new("dotnet", "DbContext", owner);
+fn entity_edges(dbcontext: EntityRef, dbsets: &[(&str, &str)]) -> Vec<SemanticEdge> {
     let mut entities = std::collections::HashSet::new();
     dbsets
         .iter()
@@ -115,10 +115,12 @@ fn entity_edges(owner: &str, dbsets: &[(&str, &str)]) -> Vec<SemanticEdge> {
 }
 
 pub(super) fn entity_edge(dbcontext: EntityRef, entity: &str) -> SemanticEdge {
+    let mut object = EntityRef::new("dotnet", "Entity", entity);
+    object.file = dbcontext.file.clone();
     SemanticEdge {
         relation: SemanticRelation::HasEntity,
         subject: dbcontext,
-        object: EntityRef::new("dotnet", "Entity", entity),
+        object,
         layer: "dotnet",
         call_evidence: None,
     }

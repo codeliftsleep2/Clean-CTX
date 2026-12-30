@@ -154,7 +154,9 @@ pub(crate) fn compile_source_artifact_in_operation(
             .filter(|roles| roles.scope.admits(request.canonical_owner));
     }
     #[cfg(feature = "angular")]
-    if compiler
+    if (matches!(extension, "ts" | "tsx" | "js" | "jsx" | "mts" | "cts")
+        && crate::semantic_intelligence::catalog::shadow::is_written_shape_enrolled(request.canonical_owner))
+        || compiler
         .typescript_authority
         .as_ref()
         .is_some_and(|authority| {

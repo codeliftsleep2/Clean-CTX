@@ -2,9 +2,11 @@
 use crate::ir::typescript_resolution::declaration_facets::{
     DeclarationFacet, ExpressionFacet, ExpressionValue,
 };
-use crate::ir::typescript_resolution::demanded_occurrences::DemandedValue;
-use crate::ir::typescript_resolution::{Namespace, Resolution, TypeScriptAuthority};
+use crate::ir::typescript_resolution::{DeclarationId, Namespace, Resolution, TypeScriptAuthority};
 use crate::layers::meta::semantic::{SemanticEdge, SemanticRelation};
+use crate::semantic_intelligence::typescript::{
+    proves_const_initializer, proves_reference, proves_structure,
+};
 
 #[cfg(feature = "angular")]
 #[path = "config_composition_evidence.rs"]
@@ -15,40 +17,15 @@ pub(super) fn result_args<'a>(
     facet: &'a DeclarationFacet,
 ) -> Option<&'a [ExpressionFacet]> {
     let initializer = facet.initializer.as_ref()?;
-    let id = &facet.declaration;
-    let operands = super::bootstrap_references::application_operands();
-    if !super::typed_provider_root::admits_qualified(
-        authority,
-        facet,
-        operands.config_package,
-        operands.config_type,
-    ) && !(facet.type_annotation.is_none()
-        && id.kind == "variable_declarator"
-        && id.start <= initializer.start
-        && initializer.start < initializer.end
-        && initializer.end <= id.end
-        && authority
-            .declaration_facets
-            .iter()
-            .filter(|other| other.declaration == *id)
-            .count()
-            == 1
-        && matches!(authority.demanded_at(&id.source, &id.source_hash, id.start, id.end),
-            Some(DemandedValue::Declaration { id: actual, is_const: true, annotation: None, initializer: Some(span), .. })
-                if actual == id && *span == (initializer.start, initializer.end))
-        && authority.admits_demanded_structure(&id.source, &id.source_hash, initializer))
-    {
-        return None;
-    }
     let ExpressionValue::Call(callee, args) = &initializer.value else {
         return None;
     };
     let ExpressionValue::Reference(Resolution::Resolved(api)) = &callee.value else {
         return None;
     };
+    let id = &facet.declaration;
     let (package, export) = super::bootstrap_references::BootstrapApi::MergeConfig.identity();
-    if authority.demanded_reference_at(&id.source, &id.source_hash, callee.start, callee.end)
-        != Some(api)
+    if !proves_reference(authority, id, callee, api)
         || !super::class_role_authority::public_entry_api(
             authority,
             api,
@@ -60,7 +37,34 @@ pub(super) fn result_args<'a>(
     {
         return None;
     }
-    Some(args)
+    let qualified = if facet.type_annotation.is_some() {
+        let operands = super::bootstrap_references::application_operands();
+        super::typed_provider_root::admits_qualified(
+            authority,
+            facet,
+            operands.config_package,
+            operands.config_type,
+        )
+    } else {
+        proves_const_initializer(authority, facet, initializer)
+            && proves_structure(authority, id, initializer)
+    };
+    qualified.then_some(args.as_slice())
+}
+
+/// Preserve written positions while qualifying each input independently.
+fn reference_arguments<'a>(
+    authority: &'a TypeScriptAuthority,
+    facet: &'a DeclarationFacet,
+    args: &'a [ExpressionFacet],
+) -> impl Iterator<Item = (usize, &'a ExpressionFacet, &'a DeclarationId)> {
+    args.iter().enumerate().filter_map(move |(index, argument)| {
+        let ExpressionValue::Reference(Resolution::Resolved(input)) = &argument.value else {
+            return None;
+        };
+        proves_reference(authority, &facet.declaration, argument, input)
+            .then_some((index, argument, input))
+    })
 }
 #[cfg(feature = "angular")]
 pub(crate) fn has_owner(authority: &TypeScriptAuthority) -> bool {
@@ -92,15 +96,7 @@ pub(crate) fn project(authority: &TypeScriptAuthority) -> Vec<SemanticEdge> {
         let Some(args) = result_args(authority, facet) else {
             continue;
         };
-        for arg in args {
-            let ExpressionValue::Reference(Resolution::Resolved(input)) = &arg.value else {
-                continue;
-            };
-            if authority.demanded_reference_at(&id.source, &id.source_hash, arg.start, arg.end)
-                != Some(input)
-            {
-                continue;
-            }
+        for (_, _, input) in reference_arguments(authority, facet, args) {
             let Some(leaf) = authority
                 .declaration_facets
                 .iter()

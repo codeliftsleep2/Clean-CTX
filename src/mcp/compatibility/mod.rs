@@ -113,7 +113,13 @@ struct FrameworkApplicability {
 impl FrameworkApplicability {
     fn derive(source: &str, path: &Path, config: &CleanCtxConfig) -> Self {
         let registry = crate::layers::LayerRegistry::global();
-        let angular = framework_applies(registry.meta_layers(), "angular", source, path, config);
+        #[cfg(feature = "angular")]
+        let enrolled_forms = matches!(path.extension().and_then(|ext| ext.to_str()), Some("ts" | "tsx" | "js" | "jsx" | "mts" | "cts"))
+            && config.meta_layers.get("angular").is_none_or(|layer| layer.enabled)
+            && path.to_str().is_some_and(crate::semantic_intelligence::catalog::shadow::is_written_shape_enrolled);
+        #[cfg(not(feature = "angular"))]
+        let enrolled_forms = false;
+        let angular = enrolled_forms || framework_applies(registry.meta_layers(), "angular", source, path, config);
         // Aliased decorators can produce Angular facts after canonical binding.
         // Include the producer/config conservatively; syntax grants no role.
         #[cfg(all(feature = "angular", feature = "typescript"))]

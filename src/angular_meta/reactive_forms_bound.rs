@@ -1,7 +1,7 @@
 //! Source-scoped Reactive Forms constructors and builder calls.
 use super::{
     ConstructionKind,
-    profile::{Role, profile},
+    profile::{Profile, Role},
 };
 use crate::ir::invocation_evidence::SourceSpan;
 use crate::ir::typescript_this_property_binding::{ReceiverDeclaration, receiver_declaration};
@@ -26,6 +26,7 @@ pub(super) fn candidates<'source, 'tree>(
     root: Node<'tree>,
     imports: &ValueImportIndex<'source, 'tree>,
     proofs: &mut ReceiverProofs<'source>,
+    profile: &Profile,
 ) -> Vec<NativeCandidate<'tree>> {
     let mut candidates = Vec::new();
     let mut pending = vec![root];
@@ -40,7 +41,7 @@ pub(super) fn candidates<'source, 'tree>(
         }) {
             continue;
         }
-        if let Some(candidate) = construction(source, root, node, imports, proofs) {
+        if let Some(candidate) = construction(source, root, node, imports, proofs, profile) {
             candidates.push(candidate);
         }
     }
@@ -54,16 +55,18 @@ pub(super) fn construction<'source, 'tree>(
     expression: Node<'tree>,
     imports: &ValueImportIndex<'source, 'tree>,
     proofs: &mut ReceiverProofs<'source>,
+    profile: &Profile,
 ) -> Option<NativeCandidate<'tree>> {
     let node = unwrapped_expression(expression)?;
     let kind = match node.kind() {
-        "new_expression" => constructor_kind(imports, node.child_by_field_name("constructor")?),
+        "new_expression" => constructor_kind(imports, node.child_by_field_name("constructor")?, profile),
         "call_expression" if !optional(node) => builder_kind(
             source,
             root,
             node.child_by_field_name("function")?,
             imports,
             proofs,
+            profile,
         ),
         _ => None,
     }?;
@@ -92,12 +95,13 @@ pub(super) fn unwrapped_expression(mut node: Node<'_>) -> Option<Node<'_>> {
 fn constructor_kind(
     imports: &ValueImportIndex<'_, '_>,
     callee: Node<'_>,
+    profile: &Profile,
 ) -> Option<ConstructionKind> {
     let (module, name) = binding(imports, callee)?;
-    if module != profile().module {
+    if module != profile.module {
         return None;
     }
-    match profile().role(name) {
+    match profile.role(name) {
         Some(Role::Constructor { shape, .. }) => Some(shape),
         _ => None,
     }
@@ -109,15 +113,16 @@ fn builder_kind<'source>(
     callee: Node<'_>,
     imports: &ValueImportIndex<'source, '_>,
     proofs: &mut ReceiverProofs<'source>,
+    profile: &Profile,
 ) -> Option<ConstructionKind> {
     let bytes = source.as_bytes();
     let (mut receiver, method) = member(callee, bytes)?;
-    let kind = match profile().role(method) {
+    let kind = match profile.role(method) {
         Some(Role::Method { shape }) => shape,
         _ => return None,
     };
     if let Some((object, property)) = member(receiver, bytes)
-        && matches!(profile().role(property), Some(Role::BuilderMember))
+        && matches!(profile.role(property), Some(Role::BuilderMember))
     {
         receiver = object;
     }
@@ -156,11 +161,11 @@ fn builder_kind<'source>(
                     SOURCE_ID, source, ty, root, true,
                 )
                 .is_some_and(|binding| {
-                    binding.module_specifier() == profile().module
-                        && builder_name(binding.imported_symbol_name())
+                    binding.module_specifier() == profile.module
+                        && builder_name(profile, binding.imported_symbol_name())
                 }),
                 Some(ReceiverDeclaration::Field(field)) => {
-                    injected_builder(imports, field).is_some()
+                    injected_builder(imports, field, profile).is_some()
                 }
                 None => false,
             }
@@ -168,7 +173,7 @@ fn builder_kind<'source>(
     proved.then_some(kind)
 }
 
-fn injected_builder(imports: &ValueImportIndex<'_, '_>, field: Node<'_>) -> Option<()> {
+fn injected_builder(imports: &ValueImportIndex<'_, '_>, field: Node<'_>, profile: &Profile) -> Option<()> {
     if field.kind() != "public_field_definition"
         || field
             .children(&mut field.walk())
@@ -191,11 +196,11 @@ fn injected_builder(imports: &ValueImportIndex<'_, '_>, field: Node<'_>) -> Opti
         .named_children(&mut cursor)
         .filter(|arg| arg.kind() != "comment");
     let (module, name) = binding(imports, args.next()?)?;
-    (args.next().is_none() && module == profile().module && builder_name(name)).then_some(())
+    (args.next().is_none() && module == profile.module && builder_name(profile, name)).then_some(())
 }
 
-fn builder_name(name: &str) -> bool {
-    matches!(profile().role(name), Some(Role::Builder { .. }))
+fn builder_name(profile: &Profile, name: &str) -> bool {
+    matches!(profile.role(name), Some(Role::Builder { .. }))
 }
 
 fn binding<'source>(

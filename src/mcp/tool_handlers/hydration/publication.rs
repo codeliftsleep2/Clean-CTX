@@ -330,8 +330,8 @@ fn commit_candidate(
                     .read_source(&publication.validated)
                     .map(|current| {
                         crate::cache::content_hash(current.as_bytes()) == expected_hash
-                            && expected_authority.is_current(&expected_hash)
-                            && crate::layers::meta::semantic::SemanticDependency::all_current(
+                            && expected_authority.is_current_with_dependencies(
+                                &expected_hash,
                                 &expected_dependencies,
                             )
                     })

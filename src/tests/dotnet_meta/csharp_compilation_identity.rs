@@ -84,7 +84,12 @@ fn issue_192_native_property_operand_retains_exact_cross_source_declaration_part
         assert!(evidence.iter().any(|proof| proof.file == part.file && proof.span == part.span));
     }
     assert_eq!(evidence.len(), 3);
-    assert_eq!(crate::semantic_intelligence::csharp::property_generic_argument(property, 0).map(|operand| (operand.identity.qualified_name.as_str(), operand.written, operand.evidence)), Some(("Model.Entity", "global::Model.Entity", evidence.as_slice())));
+    use crate::semantic_intelligence::{catalog::CLR_ENTITY_PROPERTY_SLOT, csharp::select_native_property_argument};
+    assert_eq!(
+        select_native_property_argument(plan, property, CLR_ENTITY_PROPERTY_SLOT)
+            .map(|(operand, _)| (operand.identity.qualified_name.as_str(), operand.written, operand.evidence)),
+        Some(("Model.Entity", "global::Model.Entity", evidence.as_slice()))
+    );
     let base_file = units[1].declaration_parts().next().unwrap().file.as_str();
     let revisions = std::collections::HashMap::from([
         (property.file.as_str(), "context-revision"),
@@ -96,6 +101,9 @@ fn issue_192_native_property_operand_retains_exact_cross_source_declaration_part
     let roles = RoleDecisions::with_plan(&classes, plan).with_source_revisions(Some(&revisions));
     let role = roles.iter().find(|role| role.native.owner == "Context").unwrap();
     let projection = role.property_relationships(&property.file).next().unwrap();
+    assert!(role.property_relationships("C:/repo/Unrelated.cs").next().is_none());
+    assert_eq!(projection.edge.subject.file.as_deref(), Some(property.file.as_str()));
+    assert_eq!(projection.edge.object.file.as_deref(), Some(property.file.as_str()));
     let dependencies = roles.property_dependencies(projection).unwrap();
     assert_eq!(dependencies.len(), 4);
     assert!(dependencies.iter().any(|dependency| dependency.file_path == base_file));
@@ -115,7 +123,7 @@ fn issue_192_native_property_operand_retains_exact_cross_source_declaration_part
             panic!("expected a resolved generic argument");
         };
         evidence.retain(|proof| (proof.file == property.file && proof.span == span) == retain_local);
-        assert!(crate::semantic_intelligence::csharp::property_generic_argument(&incomplete, 0).is_none());
+        assert!(select_native_property_argument(plan, &incomplete, CLR_ENTITY_PROPERTY_SLOT).is_none());
     }
 }
 
@@ -157,6 +165,24 @@ fn issue_192_clr_entity_property_recipe_requires_exact_native_type_and_operand()
     };
     let embedded = super::known_types::plan();
     assert_eq!(claims(embedded), [("Entities".to_owned(), "Entity".to_owned())]);
+    let roles = RoleDecisions::with_plan(&classes, embedded);
+    let context = roles.iter().find(|class| class.base() == Some(super::BaseRole::DbContext)).unwrap();
+    let file = &context.native.raw_parts[0].file;
+    let ordinary = super::project_resolved_dbcontext_edges(&roles, file);
+    let native = &context.property_relationships(file).next().unwrap().edge;
+    let ordinary_entities: Vec<_> = ordinary.iter()
+        .filter(|edge| edge.relation == SemanticRelation::HasEntity)
+        .collect();
+    assert_eq!(ordinary_entities.len(), 2);
+    assert_eq!(
+        super::property_relationships::compare_entity_edges(
+            ordinary_entities.iter().copied(),
+            [native, native].into_iter(),
+        ),
+        (1, 0),
+        "repeated native property evidence coalesces, but the unresolved written entity remains unmatched"
+    );
+    assert!(ordinary_entities.iter().any(|edge| edge.object.name == "Missing"));
     use crate::ir::csharp_resolution::{PropertyDemand, resolve_compilation_units_for_properties};
     let units = [compiler.csharp_compilation_unit.clone().unwrap()];
     let resolve_demand = |demand| resolve_compilation_units_for_properties(

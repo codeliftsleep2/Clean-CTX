@@ -33,6 +33,18 @@ pub(crate) struct PackageExportEvidence {
     pub public_entries: Vec<PublicEntryEvidence>,
 }
 
+#[cfg(feature = "angular")]
+impl PackageExportEvidence {
+    pub(crate) fn direct_entries<'a>(
+        &'a self,
+        request: &'a Path,
+    ) -> impl Iterator<Item = &'a PublicEntryEvidence> + 'a {
+        self.public_entries.iter().filter(move |entry| {
+            entry.route.request == request && entry.route.specifier == self.name
+        })
+    }
+}
+
 pub(super) fn capture(
     resolver: &mut Resolver,
     request: &Path,

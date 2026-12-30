@@ -22,7 +22,8 @@ mod tests {
                 }
             }
         "#;
-        let edges = crate::dotnet_meta::efcore::authorized_entity_edges("AppDbContext", source);
+        let file = "AppDbContext.cs";
+        let edges = crate::dotnet_meta::efcore::authorized_entity_edges("AppDbContext", file, source);
         let targets: Vec<_> = edges
             .iter()
             .map(|edge| {
@@ -31,13 +32,15 @@ mod tests {
                     crate::layers::meta::semantic::SemanticRelation::HasEntity
                 );
                 assert_eq!(edge.subject.name, "AppDbContext");
+                assert_eq!(edge.subject.file.as_deref(), Some(file));
+                assert_eq!(edge.object.file.as_deref(), Some(file));
                 edge.object.name.as_str()
             })
             .collect();
         assert_eq!(targets, vec!["User", "Order"]);
         let misleading = format!("// public class OtherContext {{}}\n{source}");
         let retained =
-            crate::dotnet_meta::efcore::authorized_entity_edges("AppDbContext", &misleading);
+            crate::dotnet_meta::efcore::authorized_entity_edges("AppDbContext", file, &misleading);
         assert_eq!(
             serde_json::to_value(&retained).unwrap(),
             serde_json::to_value(&edges).unwrap(),

@@ -26,6 +26,7 @@ pub(crate) fn collect(
     canonical_path: Option<&str>,
     captures: &[CapturedNode],
     tree: Option<&tree_sitter::Tree>,
+    profile: &super::factory_profile::Profile,
 ) -> Vec<SelectorDeclarationEvidence> {
     let Some(file) = canonical_path.filter(|path| !path.is_empty()) else {
         return Vec::new();
@@ -58,7 +59,7 @@ pub(crate) fn collect(
             let callee =
                 root.named_descendant_for_byte_range(factory.start_byte, factory.end_byte)?;
             let import_span =
-                factory_import_span(&imports, callee, super::factory_profile::Role::Selector)?;
+                factory_import_with_profile(&imports, callee, super::factory_profile::Role::Selector, profile)?.1;
             Some(SelectorDeclarationEvidence {
                 file: file.into(),
                 source_hash: source_hash.clone(),
@@ -73,18 +74,11 @@ pub(crate) fn collect(
         .collect()
 }
 
-pub(super) fn factory_import_span(
-    imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'_, '_>,
-    callee: tree_sitter::Node<'_>,
-    role: super::factory_profile::Role,
-) -> Option<SourceSpan> {
-    factory_import(imports, callee, role).map(|(_, span)| span)
-}
-
-pub(super) fn factory_import<'source>(
+pub(super) fn factory_import_with_profile<'source>(
     imports: &crate::ir::typescript_value_import_binding::ValueImportIndex<'source, '_>,
     callee: tree_sitter::Node<'_>,
     role: super::factory_profile::Role,
+    profile: &super::factory_profile::Profile,
 ) -> Option<(&'source str, SourceSpan)> {
     let call = callee.parent()?;
     if call
@@ -100,7 +94,7 @@ pub(super) fn factory_import<'source>(
         _ => return None,
     };
     let (module, name, import_span) = imports.callee_import(span, member)?;
-    super::factory_profile::matches(module, name, role).then_some((name, import_span))
+    profile.matches(module, name, role).then_some((name, import_span))
 }
 
 impl SelectorDeclarationEvidence {

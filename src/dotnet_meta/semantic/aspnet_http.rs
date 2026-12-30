@@ -6,6 +6,7 @@ use crate::{
     ir::csharp_resolution::{CSharpResolvedAttribute, CSharpSourceSpan},
     layers::meta::canonical_endpoint::CanonicalDeclaration,
     layers::meta::http::{Method, RouteShape},
+    semantic_intelligence::{csharp::attribute_positional_string, select_unique},
 };
 use std::borrow::Cow;
 
@@ -117,14 +118,6 @@ pub(crate) fn retain_occurrences(
     .collect()
 }
 
-pub(super) fn positional_literal<'a>(
-    attribute: &CSharpResolvedAttribute,
-    file: &str,
-    source: &'a str,
-) -> Option<(&'a str, (usize, usize))> {
-    crate::semantic_intelligence::csharp::attribute_positional_string(attribute, file, source)
-}
-
 fn class_prefix<'a>(
     class: &ClassRoleDecision<'_>,
     file: &str,
@@ -132,12 +125,11 @@ fn class_prefix<'a>(
 ) -> Option<(&'a str, (usize, usize))> {
     // Multiple declarations, including ones with unavailable arguments,
     // cannot establish a single class route prefix.
-    let mut attributes = class.route_attributes(None);
-    let attribute = attributes.next()?;
-    if attributes.next().is_some() {
-        return None;
-    }
-    positional_literal(attribute, file, source)
+    #[cfg(test)]
+    crate::work_observations_af_perf_002::update(|work| work.csharp_aspnet_class_prefix_checks += 1);
+    let attribute = select_unique(class.route_attributes(None)).ok()?;
+    let (literal, span) = attribute_positional_string(attribute, file, source)?;
+    Some((normalized_prefix(literal)?, span))
 }
 
 fn absolute_marker(template: &str) -> &str {
@@ -256,47 +248,50 @@ fn project_occurrences<'a, 'input, Evidence>(
     source: &'a str,
     mut select: impl FnMut(CSharpSourceSpan, &CSharpResolvedAttribute) -> Option<Evidence>,
 ) -> impl Iterator<Item = (EndpointOccurrence<'a>, Evidence)> {
+    let mut fallback = None;
+    let mut class_route = None;
     classes
         .iter()
         .filter(move |class| {
             class.native.files.iter().any(|owner| owner == file) && class.is_controller()
         })
         .flat_map(move |class| {
-            let prefix = class_prefix(class, file, source);
             class.native
                 .methods
                 .iter()
                 .filter(move |method| method.file == file)
-                .map(move |method| (method, prefix))
+                .map(move |method| (class, method))
         })
-        .flat_map(move |(method, prefix)| {
-            let mut fallback = None;
-            action_attributes(method.span, file, &method.attributes).map(move |attribute| {
-                let (exact, sibling_route) = if attribute.without_arguments {
-                    *fallback.get_or_insert_with(|| {
-                        action_route_fallback(classes.attribute_plan, action_attributes(
-                            method.span,
-                            file,
-                            &method.attributes,
-                        ))
-                    })
+        .flat_map(move |(class, method)| {
+            action_attributes(method.span, file, &method.attributes)
+                .map(move |attribute| (class, method, attribute))
+        })
+        .filter_map(
+            move |(class, method, attribute)| {
+                let span = attribute.span;
+                let evidence = select(method.span, attribute)?;
+                let (allows_route_fallback, sibling_route) = if attribute.without_arguments {
+                    match fallback {
+                        Some((owner, selected)) if std::ptr::eq(owner, method) => selected,
+                        _ => {
+                            let selected = action_route_fallback(
+                                classes.attribute_plan,
+                                action_attributes(method.span, file, &method.attributes),
+                            );
+                            fallback = Some((method, selected));
+                            selected
+                        }
+                    }
                 } else {
                     (false, None)
                 };
-                (method, prefix, exact, sibling_route, attribute)
-            })
-        })
-        .filter_map(
-            move |(method, prefix, allows_route_fallback, sibling_route, attribute)| {
-                let span = attribute.span;
-                let evidence = select(method.span, attribute)?;
                 let action = canonical_action(file, revision, method.span, &method.name);
-                let argument = positional_literal(attribute, file, source).or_else(|| {
+                let argument = attribute_positional_string(attribute, file, source).or_else(|| {
                     if !allows_route_fallback {
                         return None;
                     }
                     let route = sibling_route.filter(|candidate| candidate.span != span)?;
-                    positional_literal(route, file, source)
+                    attribute_positional_string(route, file, source)
                 });
                 let mut prefix_literal = None;
                 let suffix = argument
@@ -307,8 +302,15 @@ fn project_occurrences<'a, 'input, Evidence>(
                     if suffix.starts_with('/') {
                         return (!suffix.starts_with("//")).then_some(Cow::Borrowed(suffix));
                     }
+                    let prefix = match class_route {
+                        Some((owner, prefix)) if std::ptr::eq(owner, class) => prefix,
+                        _ => {
+                            let prefix = class_prefix(class, file, source);
+                            class_route = Some((class, prefix));
+                            prefix
+                        }
+                    };
                     let (prefix, span) = prefix?;
-                    let prefix = normalized_prefix(prefix)?;
                     prefix_literal = Some(span);
                     Some(Cow::Owned(if suffix.is_empty() {
                         format!("/{prefix}")

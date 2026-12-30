@@ -59,11 +59,16 @@ pub(crate) struct Counts {
     pub reactive_form_evaluations: usize,
     pub reactive_form_candidate_selections: usize,
     pub reactive_form_native_field_selections: usize,
+    pub reactive_native_validator_structures: usize,
+    pub reactive_written_validator_structures: usize,
     pub reactive_form_native_receiver_checks: usize,
     pub typescript_value_import_index_builds: usize,
     pub angular_signal_call_node_lookups: usize,
     pub ngrx_object_evidence_node_visits: usize,
     pub ngrx_hydration_map_scans: usize,
+    pub ngrx_registration_candidate_walks: usize,
+    pub angular_written_projection_witness_checks: usize,
+    pub semantic_dependency_hash_reads: usize,
     pub typescript_written_type_import_index_builds: usize,
     pub typescript_value_import_scope_checks: usize,
     pub typescript_value_import_scope_reuses: usize,
@@ -153,6 +158,7 @@ pub(crate) struct Counts {
     #[cfg(feature = "csharp")]
     pub csharp_aspnet_method_visits: usize,
     pub csharp_aspnet_route_fallback_scans: usize,
+    pub csharp_aspnet_class_prefix_checks: usize,
     #[cfg(feature = "csharp")]
     pub artifact_ir_instruction_clones: usize,
     #[cfg(feature = "csharp")]

@@ -1,33 +1,17 @@
 //! Native annotation roles use the same reference rows as written compatibility.
-use super::{
-    AnnotationKind, JvmRoleRecipe, annotation_profile, native_role_slot, written_route_operands,
-};
+use super::{AnnotationKind, annotation_profile, written_route_operands};
+use super::{JvmRoleRecipe, native_role_slot};
 use crate::layers::meta::http::EndpointRecipe;
-use crate::semantic_intelligence::{
-    JvmAnnotationTarget,
-    catalog::{Cardinality, Definition, Descriptor, Endpoint, HttpRoutePolicy, Output, Package, Plan},
+use crate::semantic_intelligence::JvmAnnotationTarget;
+use crate::semantic_intelligence::catalog::{
+    Cardinality, Definition, Descriptor, Endpoint, HttpRoutePolicy, Output, Package, Plan,
 };
 use std::{num::NonZeroUsize, sync::OnceLock};
 
 const HTTP_SLOT: &str = "spring-http:endpoint";
 
-pub(super) fn written_http_recipe(name: &str) -> Option<&'static EndpointRecipe> {
-    static RECIPES: OnceLock<std::collections::BTreeMap<&'static str, &'static EndpointRecipe>> =
-        OnceLock::new();
-    RECIPES.get_or_init(|| {
-        let plan = native_http_plan();
-        let artifact = &written_route_operands().artifact;
-        annotation_profile()
-            .iter()
-            .filter_map(|(&name, row)| {
-                let annotation = row.http_annotation?;
-                let recipe = plan.written_http_endpoint_recipe(artifact, annotation, HTTP_SLOT)?;
-                Some((name, recipe))
-            })
-            .collect()
-    })
-    .get(name)
-    .copied()
+pub(super) fn written_http_recipe(annotation: &str) -> Option<&'static EndpointRecipe> {
+    native_http_plan().written_http_endpoint_recipe(&written_route_operands().artifact, annotation, HTTP_SLOT)
 }
 
 fn native_http_plan() -> &'static Plan<String> {
@@ -88,16 +72,8 @@ fn native_http_plan() -> &'static Plan<String> {
     })
 }
 
-pub(super) fn written_role(name: &str) -> Option<JvmRoleRecipe> {
-    static RECIPES: OnceLock<std::collections::BTreeMap<&'static str, JvmRoleRecipe>> = OnceLock::new();
-    RECIPES.get_or_init(|| {
-        let plan = native_role_plan();
-        annotation_profile().iter().filter_map(|(&name, row)| {
-            let native = row.native.as_ref()?;
-            let recipe = plan.written_jvm_recipe(native.artifact, native.annotation, native.target)?;
-            Some((name, *recipe))
-        }).collect()
-    }).get(name).copied()
+pub(super) fn written_role(native: &super::NativeAnnotation<'_>) -> Option<JvmRoleRecipe> {
+    native_role_plan().written_jvm_recipe(native.artifact, native.annotation, native.target).copied()
 }
 
 pub(crate) fn native_role_plan() -> &'static Plan<String> {
@@ -127,11 +103,8 @@ pub(crate) fn native_role_plan() -> &'static Plan<String> {
                     export: native.annotation.to_owned(),
                     descriptor: native_role_slot(native.target).to_owned(),
                     descriptor_revision: 1,
-                    claim: serde_json::to_string(&JvmRoleRecipe {
-                        role: row.kind,
-                        projection: native.projection,
-                    })
-                    .expect("serializable annotation role recipe"),
+                    claim: serde_json::to_string(&row.role_recipe())
+                        .expect("serializable annotation role recipe"),
                     recognition: vec![Vec::new()],
                 })
             })
